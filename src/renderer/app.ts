@@ -24,6 +24,7 @@ import { insertPageDialog, newDocDialog } from './ui/pageDialogs';
 import { compressPdf, type CompressLevel } from './pdf/compress';
 import { pdfjsLib } from './pdf/pdfjs';
 import { describePages, extractPages, insertPdf, parsePageRange, unmarkInk } from './pdf/combine';
+import { SplitView } from './ui/splitView';
 import { DocViewer } from './pdf/viewer';
 import { cleanBookmarks, remapBookmarks, type Bookmark } from './pdf/bookmarks';
 import { movePage as movePageInDoc } from './pdf/templates';
@@ -1742,12 +1743,32 @@ export class App {
     showMenu(this.el.zoomBtn, items);
   }
 
+  /** Split views by tab (Ctrl+\\): the same PDF a second time, on the right. */
+  private splits = new Map<DocTab, SplitView>();
+
+  async toggleSplit() {
+    const tab = this.tab;
+    if (!this.doc || this.canvas) return;
+    const cur = this.splits.get(tab);
+    if (cur) {
+      cur.close();
+      this.splits.delete(tab);
+    } else {
+      const s = new SplitView(tab.pane, { view: tab.view, ann: tab.ann, password: () => tab.doc?.password });
+      this.splits.set(tab, s);
+      await s.load(tab.view.page);
+    }
+    // The left side changed width: fit its pages again.
+    tab.view.setScale(tab.view.scaleValue as any);
+  }
+
   private moreMenu() {
     const has = !!this.doc;
     const items: MenuItem[] = [
       { label: 'Open…', icon: 'folderOpen', hint: 'Ctrl+O', action: () => void this.openDialog() },
       { label: 'New PDF…', icon: 'newPdf', hint: 'Ctrl+Shift+N', action: () => void this.newDocDialog() },
       { label: 'New window', icon: 'newWindow', hint: 'Ctrl+N', action: () => api.newWindow() },
+      { label: 'Split view', icon: 'twoPage', hint: 'Ctrl+\\', checked: this.splits.has(this.tab) ? true : undefined, disabled: !has || !!this.canvas, action: () => void this.toggleSplit() },
       { label: 'Close tab', icon: 'close', hint: 'Ctrl+W', disabled: !has, action: () => void this.closeTab() },
       { separator: true },
       { label: 'Save', icon: 'save', hint: 'Ctrl+S', disabled: !has, action: () => void this.save() },
@@ -1862,6 +1883,7 @@ export class App {
       ]],
       ['Tabs', [
         ['Ctrl+O', 'Open a PDF in a new tab'], ['Ctrl+Tab · Ctrl+Shift+Tab', 'Next tab · previous tab'], ['Ctrl+W', 'Close tab'],
+        ['Ctrl+\\', 'Split view: the same PDF side by side'],
       ]],
       ['Handwriting', [['Z', 'Zoom box: write big, the ink lands small']]],
       ['Annotating', [
@@ -2020,6 +2042,7 @@ export class App {
     if (ctrl && e.shiftKey && k === 's') return run(() => void this.saveAs());
     if (ctrl && k === 's') return run(() => void this.save());
     if (ctrl && k === 'p') return run(() => void this.print());
+    if (ctrl && e.key === '\\' && !this.canvas) return run(() => void this.toggleSplit());
     if (ctrl && k === 'f' && !this.canvas) return run(() => this.openFind());
     if (e.key === 'F3' && !this.canvas) return run(() => (this.el.findbar.hidden ? this.openFind() : this.runFind(true, e.shiftKey)));
     if (ctrl && (k === '=' || k === '+')) return run(() => this.zoomBy(1));

@@ -2159,6 +2159,56 @@ await app.close();
   check('extracted pages reopen with editable annotations', JSON.stringify(await counts(re.win)) === JSON.stringify(Object.fromEntries([[0, srcCounts[0]], [1, srcCounts[1]], [2, 1]].filter(([, n]) => n))), JSON.stringify(await counts(re.win)));
   await re.app.close();
 }
+// ---------------------------------------------------------------- split view: the same PDF side by side
+{
+  const sFile = path.join(work, 'split.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), sFile);
+  const s0 = await launch(sFile);
+  const sw = s0.win;
+  await sw.keyboard.press('p');
+  let pb = await pageBox(sw, 1);
+  await stroke(sw, [[pb.x + 120, pb.y + 320], [pb.x + 280, pb.y + 350]]);
+  await sw.keyboard.press('Escape');
+  await sw.keyboard.press('Escape');
+  await sw.keyboard.press('Control+\\');
+  await sw.waitForSelector('.split-view .pdfViewer .page canvas', { timeout: 15000 });
+  await sw.waitForTimeout(800);
+  const right = () => sw.evaluate(() => {
+    const sv = window.__app.splits.get(window.__app.tab);
+    const l = sv?.ann.layers.get(0);
+    const left = document.querySelector('.doc-scroll:not(.split-view)').getBoundingClientRect(), r = document.querySelector('.split-view')?.getBoundingClientRect();
+    return { open: !!sv, pages: sv?.view.pageCount, page: sv?.view.page, onPage1: l ? l.canvas.getObjects().length : 0, leftW: Math.round(left.width), rightW: r ? Math.round(r.width) : 0, leftPage: window.__app.view.page };
+  });
+  const r1 = await right();
+  check('Ctrl+\\ opens the same PDF on the right, with your annotations', r1.open && r1.pages === 5 && r1.onPage1 === 1 && Math.abs(r1.leftW - r1.rightW) < 20, JSON.stringify(r1));
+  // Drawing on the left shows on the right too.
+  await sw.keyboard.press('p');
+  pb = await sw.locator('.doc-scroll:not(.split-view) .page[data-page-number="1"]').boundingBox();
+  await stroke(sw, [[pb.x + 60, pb.y + 420], [pb.x + 200, pb.y + 460]]);
+  await sw.keyboard.press('Escape');
+  await sw.waitForTimeout(700);
+  check('a change on the left shows on the right', (await right()).onPage1 === 2);
+  // Each side scrolls on its own.
+  await sw.evaluate(() => { window.__app.splits.get(window.__app.tab).view.page = 4; });
+  await sw.waitForTimeout(500);
+  const r3 = await right();
+  await sw.screenshot({ path: path.join(out, '58-split-view.png') });
+  check('each side has its own page', r3.page === 4 && r3.leftPage === 1, JSON.stringify(r3));
+  // The right side can't be drawn on: its layers let the pointer through.
+  const through = await sw.evaluate(() => getComputedStyle(document.querySelector('.split-view .ink-layer canvas.upper-canvas') ?? document.querySelector('.split-view .ink-layer')).pointerEvents);
+  // A page change on the left reloads the right side.
+  await sw.evaluate(() => window.__app.deletePage(5));
+  await sw.waitForFunction(() => window.__app.view.pageCount === 4 && window.__app.splits.get(window.__app.tab)?.view.pageCount === 4, null, { timeout: 15000 });
+  check('the right side is for reading only and follows page changes', through === 'none', through);
+  await sw.keyboard.press('Control+\\');
+  await sw.waitForTimeout(500);
+  const r4 = await right();
+  check('Ctrl+\\ closes it and the left side takes the whole width again', !r4.open && !(await sw.locator('.split-view').count()) && r4.leftW > r1.leftW * 1.8, JSON.stringify(r4));
+  check('no errors with split view', s0.errors.length === 0, s0.errors.slice(0, 3).join(' | '));
+  await sw.keyboard.press('Control+s');
+  await savedToast(sw);
+  await s0.app.close();
+}
 
 const canvasFile = path.join(work, 'canvas.pdf');
 ({ app, win, errors } = await launchBlank());
