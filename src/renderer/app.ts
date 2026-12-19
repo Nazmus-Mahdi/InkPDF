@@ -82,12 +82,9 @@ interface DocTab {
   dirty: boolean;
   /** Set while the document is an infinite canvas. */
   canvas: CanvasView | null;
-  /** Save automatically: the wait after the last change. */
-  autoTimer?: number;
+  /** Counts edits, so a save can tell whether something changed while it was running. */
+  rev: number;
 }
-
-/** Save automatically this long after the last change. */
-const AUTOSAVE_MS = 3000;
 
 /** Blank space around an infinite canvas drawing when it is saved as a page. */
 const CANVAS_MARGIN = 24;
@@ -109,7 +106,6 @@ export class App {
   /** Files opened from outside (Explorer, other windows) wait here while another one loads. */
   private openQueue: Promise<void> = Promise.resolve();
   private closingWindow = false;
-  private pointerDown = false;
   // The active tab's document and tools. Everything below works on the active tab.
   private get doc() { return this.tab.doc; }
   private set doc(d: OpenDoc | null) { this.tab.doc = d; }
@@ -155,8 +151,6 @@ export class App {
     this.ruler = new Ruler(this.el.stage);
     measureHook.scale = () => this.measureScale();
     // Saving by itself waits while the mouse or pen is down.
-    addEventListener('pointerdown', () => { this.pointerDown = true; }, true);
-    for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => { this.pointerDown = false; }, true);
     this.textBar = new TextBar(this.el.stage, () => this.el.container, () => !!this.doc && !this.canvas && !this.ann.annotating, c => void this.highlightText(c));
     this.activate(this.createTab());
     this.focusLine = new FocusLine(this.el.stage);
@@ -343,7 +337,7 @@ export class App {
       measureScale: how => void this.setMeasureScale(how),
     });
     const quick = rail.quickButtons(['pen', 'highlighter', 'eraser']);
-    const tab: DocTab = { id: this.nextTabId++, pane, container, view, ann, rail, sidebar, quick, doc: null, dirty: false, canvas: null };
+    const tab: DocTab = { id: this.nextTabId++, pane, container, view, ann, rail, sidebar, quick, doc: null, dirty: false, canvas: null, rev: 0 };
     sidebar.bookmarksSource = () => (tab.canvas ? [] : tab.doc?.bookmarks ?? []);
     sidebar.onBookmarkMenu = (i, x, y) => showMenu({ x, y }, [
       { label: 'Rename…', icon: 'text', action: () => void this.renameBookmark(i) },
@@ -1204,9 +1198,8 @@ export class App {
 
   private setDirty(d: boolean, tab = this.tab) {
     const changed = tab.dirty !== d;
+    if (d) tab.rev++;
     tab.dirty = d;
-    clearTimeout(tab.autoTimer);
-    if (d && this.autosave) tab.autoTimer = setTimeout(() => void this.autoSave(tab), AUTOSAVE_MS) as unknown as number;
     if (tab === this.tab) this.showDirty();
     if (changed) this.renderTabs();
     this.syncWindow();
@@ -1220,17 +1213,22 @@ export class App {
   }
 
   /** The current document with annotations and form values, as bytes. */
-  private async buildBytes(): Promise<Uint8Array> {
-    if (this.canvas) return this.buildCanvasBytes();
-    const d = this.doc!;
-    this.ann.finishEditing();
-    const pages = this.ann.snapshot();
-    const pdfDoc = this.view.doc!;
+  /** The file bytes of a tab (the active one by default). Reads everything from that tab, so switching tabs meanwhile is safe. */
+  private async buildBytes(tab = this.tab): Promise<Uint8Array> {
+    if (tab.canvas) {
+      if (tab !== this.tab) throw new Error('Show the canvas tab to save it.');
+      return this.buildCanvasBytes();
+    }
+    const d = tab.doc!;
+    const ann = tab.ann;
+    ann.finishEditing();
+    const pages = ann.snapshot();
+    const pdfDoc = tab.view.doc!;
     let base = d.base;
     if ((pdfDoc.annotationStorage as any).size > 0) base = await pdfDoc.saveDocument();
     if (!pages.size && !d.hadInk && !d.bookmarks.length && base === d.base) return base;
     const transforms = new Map<number, number[]>();
-    for (const i of pages.keys()) transforms.set(i, await this.ann.baseTransform(i));
+    for (const i of pages.keys()) transforms.set(i, await ann.baseTransform(i));
     return writeInk({ base, pages, transforms, password: d.password, meta: d.bookmarks.length ? { bookmarks: d.bookmarks } : undefined });
   }
 
@@ -1274,44 +1272,17 @@ export class App {
     }
   }
 
-  /** Save automatically (More → Save automatically). */
-  get autosave() {
-    return localStorage.getItem('ink.autosave') === '1';
-  }
-
-  private setAutosave(on: boolean) {
-    localStorage.setItem('ink.autosave', on ? '1' : '0');
-    for (const t of this.tabs) clearTimeout(t.autoTimer);
-    toast(on ? 'Files with a name now save by themselves a few seconds after each change.' : 'Saving by itself is off. Press Ctrl+S to save.');
-    if (on && this.dirty) void this.autoSave(this.tab);
-  }
-
-  /**
-   * Saves a tab quietly when it has a file and nothing is in the middle of a change: not while
-   * text is typed, a dialog is open, the mouse or pen is down, or another tab is showing.
-   */
-  private async autoSave(tab: DocTab) {
-    const later = () => { clearTimeout(tab.autoTimer); tab.autoTimer = setTimeout(() => void this.autoSave(tab), AUTOSAVE_MS) as unknown as number; };
-    if (!this.autosave || !tab.dirty || !tab.doc?.path || !this.tabs.includes(tab)) return;
-    const typing = [...tab.ann.layers.values()].some(l => (l.canvas.getActiveObject() as any)?.isEditing);
-    if (tab !== this.tab || this.busy || this.pointerDown || typing || document.querySelector('dialog[open]')) return later();
-    await this.save(true);
-  }
-
-  async save(quiet = false): Promise<boolean> {
+  async save(): Promise<boolean> {
     if (!this.doc || this.busy) return false;
-    if (!this.doc.path) return quiet ? false : this.saveAs();
+    if (!this.doc.path) return this.saveAs();
+    // The tab, file and edit count this save started with: the user may switch tabs or keep drawing meanwhile.
+    const tab = this.tab, path = this.doc.path, rev = tab.rev;
     this.busy = true;
     this.el.state.textContent = 'Saving…';
     try {
-      const bytes = await this.buildBytes();
-      const r = await api.save(this.doc.path, bytes);
-      if (!r.ok && quiet) {
-        // No dialog for a save nobody asked for: say it once, and leave the file edited.
-        this.el.state.textContent = this.dirty ? 'Edited' : '';
-        toast(`Couldn’t save by itself: ${r.error ?? 'the file could not be written'}. Press Ctrl+S to try again.`, 6000);
-        return false;
-      }
+      const bytes = await this.buildBytes(tab);
+      const r = await api.save(path, bytes);
+      if (tab !== this.tab) this.showDirty();
       if (!r.ok) {
         this.el.state.textContent = this.dirty ? 'Edited' : '';
         const choice = await showDialog({
@@ -1322,15 +1293,13 @@ export class App {
         this.busy = false;
         return choice === 'copy' ? this.saveAs() : false;
       }
-      this.setDirty(false);
-      if (!quiet) toast('Saved');
+      // Edits made while saving are not in the file: keep the tab edited.
+      if (tab.rev === rev) this.setDirty(false, tab);
+      else this.setDirty(true, tab);
+      toast('Saved');
       return true;
     } catch (err) {
       this.el.state.textContent = this.dirty ? 'Edited' : '';
-      if (quiet) {
-        toast(`Couldn’t save by itself: ${friendlyError(err)}`, 6000);
-        return false;
-      }
       await showDialog({ title: 'Couldn’t save', body: h('p', { class: 'msg' }, friendlyError(err)), actions: [{ id: 'ok', label: 'OK', primary: true }] });
       return false;
     } finally {
@@ -1343,20 +1312,23 @@ export class App {
     const untitled = !this.doc.path;
     const suggested = untitled ? this.doc.name + '.pdf' : this.doc.path.replace(/(\.pdf)?$/i, ' (annotated).pdf');
     const target = await api.saveAsDialog(suggested, untitled ? 'Save' : 'Save a copy');
-    if (!target) return false;
+    if (!target || !this.doc) return false;
+    const tab = this.tab, d = this.doc, rev = tab.rev;
     this.busy = true;
     try {
-      const bytes = await this.buildBytes();
+      const bytes = await this.buildBytes(tab);
       const r = await api.write(target, bytes);
       if (!r.ok) throw new Error(r.error);
-      this.doc.path = target;
-      this.doc.name = target.split(/[\\/]/).pop()!;
-      this.el.name.textContent = this.doc.name;
-      this.el.name.title = target;
-      api.setTitle(`${this.doc.name} – Ink PDF`);
-      this.setDirty(false);
+      d.path = target;
+      d.name = target.split(/[\\/]/).pop()!;
+      if (tab === this.tab) {
+        this.el.name.textContent = d.name;
+        this.el.name.title = target;
+        api.setTitle(`${d.name} – Ink PDF`);
+      }
+      this.setDirty(tab.rev !== rev, tab);
       this.renderTabs();
-      toast('Saved as ' + this.doc.name);
+      toast('Saved as ' + d.name);
       return true;
     } catch (err) {
       await showDialog({ title: 'Couldn’t save', body: h('p', { class: 'msg' }, friendlyError(err)), actions: [{ id: 'ok', label: 'OK', primary: true }] });
@@ -1981,7 +1953,6 @@ export class App {
       { separator: true },
       { label: 'Save', icon: 'save', hint: 'Ctrl+S', disabled: !has, action: () => void this.save() },
       { label: 'Save a copy…', hint: 'Ctrl+Shift+S', disabled: !has, action: () => void this.saveAs() },
-      { label: 'Save automatically', checked: this.autosave ? true : undefined, action: () => this.setAutosave(!this.autosave) },
       ...(this.canvas ? [] : [{ label: 'Save a smaller copy…', icon: 'export', disabled: !has, action: () => void this.saveSmallerCopy() }]),
       { label: 'Print…', icon: 'print', hint: 'Ctrl+P', disabled: !has, action: () => void this.print() },
       { label: 'Show in folder', icon: 'folderOpen', disabled: !has || !this.doc?.path, action: () => void api.showInFolder(this.doc!.path) },

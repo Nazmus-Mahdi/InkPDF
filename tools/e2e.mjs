@@ -2328,53 +2328,51 @@ await app.close();
   await app.close();
 }
 
-// ---------------------------------------------------------------- save automatically
+// ---------------------------------------------------------------- a save sticks to its tab and its edits
 {
-  const aFile = path.join(work, 'autosave.pdf');
-  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), aFile);
-  ({ app, win, errors } = await launch(aFile));
-  const state = () => win.evaluate(() => document.querySelector('.state')?.textContent ?? document.querySelector('#state')?.textContent ?? '');
-  const size0 = fs.statSync(aFile).size;
-  const moreItem = async label => {
-    await win.locator('.more, [aria-label="More options"]').first().click();
-    await win.locator('.menu .item', { hasText: label }).click();
-  };
-  await moreItem('Save automatically');
-  const onToast = await win.locator('#toast').textContent();
-  const b = await pageBox(win, 1);
+  const fa = path.join(work, 'tab-save-a.pdf'), fb = path.join(work, 'tab-save-b.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), fa);
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'mixed-pages.pdf'), fb);
+  const bBytes = fs.readFileSync(fb);
+  ({ app, win, errors } = await launch(fa));
+  const box = n => win.locator(`.tab-pane:not([hidden]) .pdfViewer .page[data-page-number="${n}"]`).boundingBox();
+  await win.evaluate(p => window.__app.openPath(p), fb);
+  await win.waitForFunction(() => window.__app.tabs.length === 2 && window.__app.tab.doc?.name === 'tab-save-b.pdf', null, { timeout: 15000 });
   await win.keyboard.press('p');
-  await stroke(win, [[b.x + 120, b.y + 400], [b.x + 260, b.y + 430], [b.x + 380, b.y + 400]]);
-  const edited = await win.evaluate(() => window.__app.dirty);
-  await win.waitForFunction(() => !window.__app.dirty, null, { timeout: 10000 }).catch(() => {});
-  const size1 = fs.statSync(aFile).size;
-  const toastAfter = await win.locator('#toast').textContent().catch(() => '');
-  check('with Save automatically on, a change saves itself a few seconds later', edited && size1 > size0 && !(await win.evaluate(() => window.__app.dirty)) && (onToast ?? '').includes('save by themselves'), `${size0} → ${size1}`);
-  check('saving by itself shows no "Saved" message', !/^Saved$/.test((toastAfter ?? '').trim()), toastAfter ?? '');
-  // Not while typing in a text box.
-  await win.keyboard.press('t');
-  await win.mouse.click(b.x + 150, b.y + 520);
-  await win.waitForTimeout(300);
-  await win.keyboard.type('Typed slowly');
-  await win.waitForTimeout(4500);
-  // Typing goes on undisturbed: the text box is still open with all the text.
-  const whileTyping = await win.evaluate(() => { const o = window.__app.ann.layers.get(0).canvas.getActiveObject(); return { editing: !!o?.isEditing, text: o?.text }; });
-  const sizeTyping = fs.statSync(aFile).size;
-  await win.keyboard.press('Escape');
-  await win.waitForTimeout(300);
-  await win.waitForFunction(() => !window.__app.dirty, null, { timeout: 10000 }).catch(() => {});
-  const sizeTyped = fs.statSync(aFile).size;
-  check('it waits while you type, and saves once you stop', whileTyping.editing && whileTyping.text === 'Typed slowly' && sizeTyped > sizeTyping && !(await win.evaluate(() => window.__app.dirty)), `${JSON.stringify(whileTyping)} ${sizeTyping} → ${sizeTyped}`);
-  // Off again: changes wait for Ctrl+S.
-  await win.keyboard.press('Escape');
-  await moreItem('Save automatically');
+  let b = await box(1);
+  await stroke(win, [[b.x + 100, b.y + 100], [b.x + 200, b.y + 140]]);
+  await win.evaluate(() => window.__app.selectTab(window.__app.tabs[0].id));
+  await win.waitForTimeout(400);
   await win.keyboard.press('p');
-  await stroke(win, [[b.x + 120, b.y + 600], [b.x + 260, b.y + 630]]);
-  await win.waitForTimeout(4500);
-  check('with it off, changes wait for Ctrl+S', await win.evaluate(() => window.__app.dirty), String(await win.evaluate(() => localStorage.getItem('ink.autosave'))));
-  await win.keyboard.press('Control+s');
-  await savedToast(win);
-  check('no errors saving by itself', errors.length === 0, errors.slice(0, 3).join(' | '));
-  await app.close();
+  b = await box(1);
+  await stroke(win, [[b.x + 100, b.y + 100], [b.x + 200, b.y + 140]]);
+  // Make building the file slow, then switch to the other tab while the save of tab A runs.
+  await win.evaluate(() => {
+    const a = window.__app, orig = a.buildBytes.bind(a);
+    a.buildBytes = async (...args) => { const r = await orig(...args); await new Promise(res => setTimeout(res, 900)); return r; };
+  });
+  await win.evaluate(() => { void window.__app.save(); });
+  await win.waitForTimeout(150);
+  await win.evaluate(() => window.__app.selectTab(window.__app.tabs[1].id));
+  await win.waitForFunction(() => !window.__app.busy, null, { timeout: 15000 });
+  await win.waitForTimeout(300);
+  const st = await win.evaluate(() => window.__app.tabs.map(t => [t.doc.name, t.dirty]));
+  const aText = fs.readFileSync(fa).toString('latin1');
+  check('switching tabs during a save leaves the other file untouched', Buffer.compare(fs.readFileSync(fb), bBytes) === 0 && aText.includes('/InkPDFData'), JSON.stringify(st));
+  check('the saved tab is clean, the other keeps its edits', st[0][1] === false && st[1][1] === true, JSON.stringify(st));
+  // An edit made while a save runs is not in that file: the tab stays edited.
+  await win.evaluate(() => window.__app.selectTab(window.__app.tabs[0].id));
+  await win.waitForTimeout(400);
+  await win.keyboard.press('p');
+  b = await box(1);
+  await stroke(win, [[b.x + 100, b.y + 300], [b.x + 200, b.y + 340]]);
+  await win.evaluate(() => { void window.__app.save(); });
+  await win.waitForTimeout(150);
+  await stroke(win, [[b.x + 100, b.y + 400], [b.x + 200, b.y + 440]]);
+  await win.waitForFunction(() => !window.__app.busy, null, { timeout: 15000 });
+  check('a stroke drawn while saving keeps the tab edited', await win.evaluate(() => window.__app.dirty));
+  check('no errors with saves across tabs', errors.length === 0, errors.slice(0, 3).join(' | '));
+  await app.evaluate(({ app }) => app.exit(0)).catch(() => {});
 }
 
 // ---------------------------------------------------------------- save pages as pictures

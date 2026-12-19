@@ -9,7 +9,7 @@ Windows PDF reader (Electron) with annotation tools in a hover rail. See README.
 | `npm install` then `node node_modules/electron/install.js` | Setup (npm may block Electron's postinstall) |
 | `npm run typecheck` | Must be clean before finishing |
 | `npm run build` | esbuild bundle to `dist/` |
-| `npm test` | Real-app end-to-end test (`tools/e2e.mjs`, 126 checks). Run after every change |
+| `npm test` | Real-app end-to-end test (`tools/e2e.mjs`, 301 checks). Run after every change |
 | `npm run test:unit` | Fast checks of `src/main/fileio.ts` (atomic save) |
 | `npm run dist` | NSIS installer to `release/` |
 | `node tools/check-dpi.mjs <file.pdf>` | Prints resolution of saved image stamps |
@@ -41,6 +41,8 @@ On Linux, run the e2e test as `xvfb-run -a npm test` (Edge screenshots are skipp
 ## Invariants (break these and saved files go wrong)
 
 - No backups or version copies: the owner wants the last save to be the only version. Don't add them back.
+- No autosave: the owner removed it; saving happens only on Ctrl+S / Save. Don't add it back.
+- A save works on the tab it started from (`buildBytes(tab)`, path captured first), so switching tabs while it runs can't write one tab's PDF into another's file. `DocTab.rev` counts edits; an edit made during a save keeps the tab marked edited.
 
 - Tabs: each tab (`DocTab` in `app.ts`) has its own pane (`.tab-pane`: scroll area, canvas host, rail), `DocViewer`, `Annotations`, `Sidebar` and undo history. Only the active pane is shown; `App.doc/view/ann/rail/canvas` are getters for the active tab and `el.container` is swapped on switch. Viewer/annotation events of a hidden tab must not touch the title bar (check `tab === this.tab`). Main keeps each window's open files (`win:set-files`) and asks the window to close (`app:close-request`), which asks about every edited tab.
 - Split view (`ui/splitView.ts`, `App.splits`): a second `DocViewer` + `Annotations` in the tab's pane (`.tab-pane.split`), opened from `doc.getData()` of the left view and reloaded on its `pagesinit`. It never annotates: left changes are mirrored page by page with `PageLayer.restore`, and `.split-view .ink-layer` takes no pointer events. Closing waits a second before destroying its document, so pdf.js doesn't log dropped page loads.

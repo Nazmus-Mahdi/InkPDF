@@ -10,7 +10,7 @@ A clean PDF reader for Windows with annotation tools that stay out of the way un
 
 ## 1. Install
 
-1. Download `Ink-PDF-Setup-1.0.3.exe` from the repository's **Releases** page, or build it (section 5).
+1. Download `Ink-PDF-Setup-1.0.4.exe` from the repository's **Releases** page, or build it (section 5).
 2. Run it.
 3. Windows SmartScreen may warn, because the installer is not signed. Click **More info**, then **Run anyway**.
 4. Choose the install folder (the default is your user folder, so no admin rights are needed).
@@ -63,7 +63,6 @@ PDFs you open in Edge from the web are not affected.
 | Tool options | Click the active tool again (the options drop down under a top-bar button), or right-click any tool |
 | Stamps | More → Add to page → Stamp, or the rail's picture button → Stamp. Pick Approved, Not approved, Draft, Final, Confidential, For comment, or Reviewed / Received with today's date. **Make a stamp…** makes your own (text, colour, date); the last five are kept in the menu. A stamp is a picture: move and resize it like one. Saved as a PDF stamp with its standard name, so other readers list it as Approved, Draft and so on |
 | Save / save a copy | Ctrl+S / Ctrl+Shift+S |
-| Save automatically | More → Save automatically. A file that has a name saves itself about three seconds after each change, without a message. It waits while you type in a text box, draw, or have a dialog open. Off by default; Ctrl+S still works. Saving replaces the file, as Ctrl+S does |
 | Save a smaller copy | More → Save a smaller copy…: big pictures are scaled down and stored as JPEG (**Balanced** about 200 dpi, **Smallest** about 130 dpi). Text, drawings and your notes stay sharp and editable; the open file is not changed |
 | Print | Ctrl+P |
 | Merge PDFs | More → Pages → Add pages from PDF…, pick one or more PDFs, then choose where the pages go (after this page, at the start or at the end). Their Ink PDF annotations stay editable. The files you pick are not changed. A toast offers Undo |
@@ -131,7 +130,7 @@ npm start
 | Command | Does |
 |---|---|
 | `npm run typecheck` | TypeScript check |
-| `npm test` | End-to-end test of the real app (126 checks; it borrows the clipboard and restores your text) |
+| `npm test` | End-to-end test of the real app (301 checks; it borrows the clipboard and restores your text) |
 | `npm run test:unit` | Quick checks of safe saving (no app window) |
 | `npm run dist` | Builds `release\Ink-PDF-Setup-<version>.exe` |
 | `node tools/make-icons.mjs` | Rebuilds `build\icon.png` and `build\icon.ico` |
