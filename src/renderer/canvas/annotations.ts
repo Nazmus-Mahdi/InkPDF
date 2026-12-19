@@ -5,7 +5,7 @@ import type { DocViewer } from '../pdf/viewer';
 import type { CanvasView } from './canvasView';
 import { invert, mul, PageLayer, type LayerHost, type Mat } from './layer';
 import { toolSettings } from './settings';
-import { makeTextHighlight, mergeLines, selectedTextRects, type Box } from './textHighlight';
+import { isCover, makeTextHighlight, mergeLines, selectedTextRects, togglePeek, type Box } from './textHighlight';
 import type { ToolName } from './tool';
 
 interface Step {
@@ -47,6 +47,23 @@ export class Annotations extends Emitter implements LayerHost {
     bus.on('spreadmodechanged', () => this.queueGeometry());
     this.mo = new MutationObserver(() => this.reattach());
     this.mo.observe(view.viewer.viewer!, { childList: true, subtree: true });
+    // While reading, a click on a cover peeks through it (see textHighlight.ts).
+    view.container.addEventListener('click', e => this.peekAt(e));
+  }
+
+  /** Peeks through (or covers again) the cover under a click while reading. */
+  private peekAt(e: MouseEvent) {
+    if (this.annotating || this.canvasView || e.button !== 0 || window.getSelection()?.toString()) return;
+    if ((e.target as HTMLElement).closest('a, .annotationLayer section')) return;
+    const pageEl = (e.target as HTMLElement).closest('.page') as HTMLElement | null;
+    const l = pageEl && this.layers.get(Number(pageEl.dataset.pageNumber) - 1);
+    if (!l) return;
+    const p = l.toScene(e.clientX, e.clientY);
+    const hit = l.canvas.getObjects().filter(isCover).reverse().find(o => {
+      const r = o.getBoundingRect();
+      return p.x >= r.left && p.x <= r.left + r.width && p.y >= r.top && p.y <= r.top + r.height;
+    });
+    if (hit) togglePeek(l.canvas, hit);
   }
 
   // ---------------------------------------------------------------- document lifecycle

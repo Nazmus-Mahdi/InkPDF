@@ -1,7 +1,7 @@
 // Highlights over selected PDF text. The user selects text in reading mode (pdf.js text layer);
 // each selected line becomes one rectangle. All rectangles on a page form one Fabric path of
 // kind 'texthl', which is saved as a standard PDF Highlight annotation (see pdfio.ts).
-import { Path } from 'fabric';
+import { Path, type Canvas, type FabricObject } from 'fabric';
 
 /** A rectangle in scene units (y down): left, top, right, bottom. */
 export interface Box {
@@ -85,16 +85,58 @@ function overlapY(a: Box, b: Box) {
 /** One path with a closed rectangle per line. */
 export function makeTextHighlight(boxes: Box[], color: string, opacity: number): Path | null {
   if (!boxes.length) return null;
+  const cover = color === COVER_COLOR;
   const f = (v: number) => (Math.round(v * 100) / 100).toString();
   const d = boxes.map(b => `M ${f(b.x0)} ${f(b.y0)} L ${f(b.x1)} ${f(b.y0)} L ${f(b.x1)} ${f(b.y1)} L ${f(b.x0)} ${f(b.y1)} Z`).join(' ');
   return new Path(d, {
     fill: color,
     stroke: null,
     strokeWidth: 0,
-    opacity,
-    globalCompositeOperation: 'multiply',
+    opacity: cover ? 1 : opacity,
+    // A cover hides the text (solid); a highlight lets it show through (Multiply).
+    globalCompositeOperation: cover ? 'source-over' : 'multiply',
     kind: 'texthl',
   } as any);
+}
+
+// ---------------------------------------------------------------- covers, for testing yourself
+// A cover is a text highlight drawn solid, like the tape in GoodNotes: it hides the words under it.
+// While reading, a click on a cover lets you peek through it; another click covers the words again.
+// Peeking is screen only: it never changes the object, so saving always keeps the words covered.
+
+/** Highlighting in this colour makes a cover. */
+export const COVER_COLOR = '#c9b27c';
+/** How much of a cover still shows while you peek. */
+const PEEK_OPACITY = 0.18;
+
+export function isCover(o: FabricObject): boolean {
+  return o.kind === 'texthl' && o.globalCompositeOperation !== 'multiply';
+}
+
+const peeking = new WeakSet<FabricObject>();
+const hooked = new WeakSet<Canvas>();
+
+export function isPeeking(o: FabricObject) {
+  return peeking.has(o);
+}
+
+/** Peeks through a cover, or covers it again. */
+export function togglePeek(canvas: Canvas, o: FabricObject) {
+  if (peeking.has(o)) peeking.delete(o);
+  else peeking.add(o);
+  if (!hooked.has(canvas)) {
+    hooked.add(canvas);
+    // Lower the opacity only while drawing, so the object (and what is saved) never changes.
+    const saved = new Map<FabricObject, number>();
+    canvas.on('before:render', () => {
+      for (const c of canvas.getObjects()) if (peeking.has(c)) { saved.set(c, c.opacity); c.opacity = PEEK_OPACITY; }
+    });
+    canvas.on('after:render', () => {
+      for (const [c, op] of saved) c.opacity = op;
+      saved.clear();
+    });
+  }
+  canvas.requestRenderAll();
 }
 
 /** The rectangles of a text highlight path, as [x, y] corners in the order TL, TR, BR, BL (path space). */
