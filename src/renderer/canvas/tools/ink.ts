@@ -107,6 +107,7 @@ export class InkTool implements Tool {
   private shape: Recognized | null = null;
   private still: { x: number; y: number } | null = null;
   private holdTimer: number | undefined;
+  private holdSeq = 0;
   /** Set when the stroke started next to the ruler: its edge in scene units. */
   private ruled: { ax: number; ay: number; dx: number; dy: number } | null = null;
 
@@ -130,8 +131,11 @@ export class InkTool implements Tool {
     const tol = HOLD_PX / this.board.zoom;
     if (this.still && Math.hypot(p.x - this.still.x, p.y - this.still.y) <= tol) return;
     this.still = { x: p.x, y: p.y };
+    const seq = ++this.holdSeq;
     clearTimeout(this.holdTimer);
-    this.holdTimer = setTimeout(() => this.onHold(), HOLD_MS) as unknown as number;
+    // After a busy moment, pen moves can still be waiting when the timer fires. They are handled
+    // before the next frame, so check there that the pen really stayed still.
+    this.holdTimer = setTimeout(() => requestAnimationFrame(() => { if (seq === this.holdSeq) this.onHold(); }), HOLD_MS) as unknown as number;
   }
 
   private onHold() {
