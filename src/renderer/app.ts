@@ -91,6 +91,13 @@ const CANVAS_MARGIN = 24;
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
+/** The developer's links in the About box. */
+const ABOUT_LINKS: [string, string][] = [
+  ['GitHub', 'https://github.com/Nazmus-Mahdi'],
+  ['LinkedIn', 'https://www.linkedin.com/in/nazmus-sakib-mahdi-b11112363/'],
+  ['Facebook', 'https://www.facebook.com/nazmus.sakib.mahdi/'],
+];
+
 export class App {
   private root = document.getElementById('app')!;
   /** Reading focus: dims all but a band of lines around the pointer (F). */
@@ -170,7 +177,7 @@ export class App {
     const tb = (name: string, title: string, onClick: (e: MouseEvent) => void, cls = '') =>
       h('button', { type: 'button', class: 'tb ' + cls, title, 'aria-label': title, onclick: onClick }, icon(name, 18));
 
-    const logo = h('div', { class: 'logo', 'aria-hidden': 'true' });
+    const logo = h('button', { type: 'button', class: 'logo', title: 'About Ink PDF', 'aria-label': 'About Ink PDF', onclick: () => this.about() });
     logo.innerHTML = LOGO_SVG;
     this.el.sideBtn = tb('sidebar', 'Pages and contents', () => this.toggleSidebar(), 'doc-only pdf-only');
     this.el.name = h('span', { class: 'docname' }, 'Ink PDF');
@@ -2107,8 +2114,15 @@ export class App {
     void showDialog({
       title: 'About Ink PDF',
       body: h('div', { class: 'stack' },
-        h('p', { class: 'msg' }, 'Ink PDF 1.0 — a clean PDF reader with annotation tools that stay out of the way.'),
-        h('p', { class: 'msg muted' }, 'Annotations are saved into the PDF as standard annotations, so other PDF readers show them too.  Saving replaces the file: no older versions are kept.'),
+        h('p', { class: 'msg about-version' }, `Ink PDF ${__VERSION__} — a clean PDF reader with annotation tools that stay out of the way.`),
+        h('p', { class: 'msg about-dev' }, 'Developed by Nazmus Sakib Mahdi'),
+        h('ul', { class: 'about-links' },
+          ...ABOUT_LINKS.map(([name, url]) => h('li', {},
+            h('span', { class: 'muted' }, name + ': '),
+            // target=_blank goes to the window-open handler in main, which opens http(s) links in the default browser.
+            h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', title: url }, url.replace(/^https:\/\/(www\.)?/, '').replace(/\/$/, '')),
+          )),
+        ),
       ),
       actions: [{ id: 'ok', label: 'Close', primary: true }],
     });

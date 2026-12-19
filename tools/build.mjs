@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
 const dist = path.join(root, 'dist');
 const nm = path.join(root, 'node_modules');
 const dev = process.argv.includes('--dev');
@@ -52,7 +53,7 @@ const common = {
   sourcemap: dev ? 'inline' : false,
   logLevel: 'warning',
   legalComments: 'none',
-  define: { __DEV__: String(dev) },
+  define: { __DEV__: String(dev), __VERSION__: JSON.stringify(version) },
 };
 
 await Promise.all([
