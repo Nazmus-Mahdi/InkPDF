@@ -855,6 +855,52 @@ await app.close();
 const sizeSaved3 = fs.statSync(five).size;
 check('open and save again keeps the same file size', Math.abs(sizeSaved3 - sizeSaved2) < sizeSaved2 * 0.01, `${sizeSaved2} → ${sizeSaved3} bytes`);
 
+// ---------------------------------------------------------------- back after following a link
+{
+  // A copy of the five-page fixture with a link on page 1 that jumps to page 4.
+  const jFile = path.join(work, 'links.pdf');
+  const jd = await PDFDocument.load(fs.readFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf')));
+  const p4 = jd.getPages()[3].ref;
+  const link = jd.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [100, 560, 320, 620], Border: [0, 0, 0], Dest: [p4, PDFName.of('XYZ'), null, null, null] });
+  jd.getPages()[0].node.set(PDFName.of('Annots'), jd.context.obj([jd.context.register(link)]));
+  fs.writeFileSync(jFile, await jd.save());
+  const j0 = await launch(jFile);
+  const jw = j0.win;
+  const where = () => jw.evaluate(() => ({ page: window.__app.view.page, top: Math.round(window.__app.view.container.scrollTop), chip: !document.querySelector('.jump-chip')?.hidden && document.querySelector('.jump-chip')?.isConnected ? document.querySelector('.jump-back').textContent : '' }));
+  await jw.evaluate(() => { window.__app.view.container.scrollTop = 120; });
+  await jw.waitForTimeout(400);
+  const start = await where();
+  const pb = await pageBox(jw, 1);
+  const k = pb.width / 595.28;
+  await jw.mouse.click(pb.x + 210 * k, pb.y + (841.89 - 590) * k);
+  await jw.waitForTimeout(700);
+  const jumped = await where();
+  check('following a link shows "Back to page 1"', jumped.page === 4 && jumped.chip === 'Back to page 1', JSON.stringify({ start, jumped }));
+  await jw.screenshot({ path: path.join(out, '54-back-after-link.png') });
+  await jw.keyboard.press('Alt+ArrowLeft');
+  await jw.waitForTimeout(500);
+  const back = await where();
+  check('Alt+← goes back to the same spot', back.page === 1 && Math.abs(back.top - start.top) <= 3 && back.chip === '', JSON.stringify(back));
+  await jw.keyboard.press('Alt+ArrowRight');
+  await jw.waitForTimeout(500);
+  const fwd = await where();
+  check('Alt+→ goes forward to the link target again', fwd.page === 4 && fwd.chip === 'Back to page 1', JSON.stringify(fwd));
+  await jw.locator('.jump-back').click();
+  await jw.waitForTimeout(500);
+  const viaChip = await where();
+  check('the Back button goes back too', viaChip.page === 1 && Math.abs(viaChip.top - start.top) <= 3, JSON.stringify(viaChip));
+  await jw.mouse.click(pb.x + 210 * k, pb.y + (841.89 - 590) * k);
+  await jw.waitForTimeout(600);
+  await jw.locator('.jump-close').click();
+  const hidden = await where();
+  await jw.keyboard.press('Alt+ArrowLeft');
+  await jw.waitForTimeout(500);
+  const afterHide = await where();
+  check('× hides the button; Alt+← still works', hidden.chip === '' && afterHide.page === 1, JSON.stringify({ hidden, afterHide }));
+  check('no errors with back after links', j0.errors.length === 0, j0.errors.slice(0, 3).join(' | '));
+  await j0.app.close();
+}
+
 // ---------------------------------------------------------------- text boxes are saved as real text
 {
   const tbFile = path.join(work, 'text-boxes.pdf');

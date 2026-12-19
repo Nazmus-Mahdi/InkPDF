@@ -3,6 +3,7 @@ import { pdfjsLib, PDF_DATA } from './pdfjs';
 import { EventBus, LinkTarget, PDFFindController, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs';
 import 'pdfjs-dist/web/pdf_viewer.css';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
+import { Jumps } from '../ui/jumps';
 
 export type ScaleValue = 'auto' | 'page-width' | 'page-fit' | 'page-actual' | number;
 
@@ -12,6 +13,8 @@ export class DocViewer {
   readonly findController: PDFFindController;
   readonly viewer: PDFViewer;
   doc: PDFDocumentProxy | null = null;
+  /** Back and forward after following a link (Alt+← / Alt+→). */
+  readonly jumps: Jumps;
   private task: ReturnType<typeof pdfjsLib.getDocument> | null = null;
 
   constructor(readonly container: HTMLDivElement, viewerEl: HTMLDivElement) {
@@ -31,6 +34,8 @@ export class DocViewer {
       enablePrintAutoRotate: false,
     } as any);
     this.linkService.setViewer(this.viewer);
+    this.jumps = new Jumps(this);
+    this.linkService.setHistory(this.jumps);
     container.addEventListener('wheel', e => this.onWheel(e), { passive: false });
   }
 
@@ -43,6 +48,7 @@ export class DocViewer {
     // pdf.js ignores a scale set before its pages are laid out, which left the
     // internal scale at 0 (zoom-in then jumped to 10%). Set it on 'pagesinit'.
     const ready = new Promise<void>(res => this.eventBus.on('pagesinit', () => res(), { once: true }));
+    this.jumps.reset();
     this.viewer.setDocument(doc);
     this.linkService.setDocument(doc, null);
     await ready;
@@ -53,6 +59,7 @@ export class DocViewer {
   close() {
     if (!this.doc && !this.task) return;
     this.viewer.setDocument(null as any);
+    this.jumps.reset();
     this.linkService.setDocument(null, null);
     this.task?.destroy();
     this.task = null;
