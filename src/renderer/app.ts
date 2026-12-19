@@ -36,6 +36,7 @@ import { closeMenu, showDialog, showMenu, toast, type MenuItem } from './ui/over
 import { placeFor, rememberPlace } from './ui/places';
 import { Rail } from './ui/rail';
 import { COMMENT_COLORS, makeComment } from './canvas/tools/comment';
+import { pagePng } from './pdf/pagePicture';
 import { NUMBER_PLACES, NUMBER_STYLES, addPageNumbers, numberText, type NumberPlace, type NumberStyle } from './pdf/pageNumbers';
 import { MEASURE_UNITS, PAPER_SCALE, formatScale, formatValue, measureHook, ratioFor, type MeasureScale, type MeasureUnit } from './canvas/tools/measure';
 import { Sidebar } from './ui/sidebar';
@@ -1043,6 +1044,58 @@ export class App {
     }
   }
 
+  /** Saves pages as PNG pictures (for slides, reports and chats), with or without the annotations. */
+  async pagePicturesFlow() {
+    if (!this.doc || this.canvas || this.busy) return;
+    const total = this.view.pageCount;
+    const range = h('input', { type: 'text', class: 'field', value: String(this.view.page), 'aria-label': 'Pages', placeholder: 'For example 1-3, 5' }) as HTMLInputElement;
+    const dpi = h('select', { class: 'field', 'aria-label': 'Sharpness' },
+      h('option', { value: '150', selected: true }, 'For the screen (150 dpi)'),
+      h('option', { value: '300' }, 'For printing (300 dpi)')) as HTMLSelectElement;
+    const ink = h('input', { type: 'checkbox', checked: true, 'aria-label': 'Include my annotations' }) as HTMLInputElement;
+    const err = h('p', { class: 'error' });
+    let idx: number[] | null = null;
+    const body = h('div', { class: 'stack' },
+      h('p', { class: 'msg' }, `Pages of ${total}: type numbers and ranges, like 1-3, 5, or all. Each page becomes a PNG file.`),
+      range, dpi, h('label', { class: 'check-row' }, ink, h('span', {}, 'Include my annotations')), err);
+    range.addEventListener('input', () => (err.textContent = ''));
+    const r = await showDialog({
+      title: 'Save pages as pictures', body,
+      actions: [{ id: 'cancel', label: 'Cancel' }, { id: 'ok', label: 'Choose folder…', primary: true }],
+      onAction: id => {
+        if (id !== 'ok') return true;
+        idx = parsePageRange(range.value, total);
+        err.textContent = idx ? '' : `Use page numbers from 1 to ${total}, like 1-3, 5.`;
+        return !!idx;
+      },
+    });
+    if (r !== 'ok' || !idx) return;
+    const pick: number[] = idx;
+    const folder = await api.pickFolder('Choose a folder for the pictures');
+    if (!folder) return;
+    const d = this.doc;
+    this.busy = true;
+    try {
+      this.ann.finishEditing();
+      const snap = ink.checked ? this.ann.snapshot() : new Map<number, string[]>();
+      const pdf = this.view.doc!;
+      const stem = d.name.replace(/\.pdf$/i, '');
+      const sep = folder.includes('\\') ? '\\' : '/';
+      let n = 0;
+      for (const i of pick) {
+        toast(`Saving page ${i + 1} (${++n} of ${pick.length})…`, 60000);
+        const png = await pagePng(await pdf.getPage(i + 1), snap.get(i), Number(dpi.value));
+        const w = await api.writeCopy(`${folder}${sep}${stem} (page ${i + 1}).png`, png, true);
+        if (!w.ok) throw new Error(w.error);
+      }
+      toast(`${pick.length === 1 ? '1 picture' : `${pick.length} pictures`} saved to ${folder.split(/[\\/]/).pop()}`, 4000, { label: 'Show', run: () => void api.showInFolder(folder) });
+    } catch (e) {
+      await showDialog({ title: 'Couldn’t save the pictures', body: h('p', { class: 'msg' }, friendlyError(e)), actions: [{ id: 'ok', label: 'OK', primary: true }] });
+    } finally {
+      this.busy = false;
+    }
+  }
+
   /** Shows new base bytes with these annotations, keeping zoom and annotate mode. */
   private async reloadPdf(bytes: Uint8Array, pages: Record<number, string[]>, goTo: number) {
     const scale = this.view.scaleValue;
@@ -1964,6 +2017,7 @@ export class App {
       { separator: true },
       { label: 'Add pages from PDF…', icon: 'newPdf', action: () => void this.addPagesFromPdf() },
       { label: 'Extract pages…', icon: 'file', action: () => void this.extractPagesFlow() },
+      { label: 'Save pages as pictures…', icon: 'image', action: () => void this.pagePicturesFlow() },
       { separator: true },
       { label: 'Add page numbers…', icon: 'pageNumbers', action: () => void this.pageNumbersFlow() },
       { label: this.pageBookmarked() ? 'Remove bookmark' : 'Bookmark this page', icon: 'bookmark', hint: 'Ctrl+D', action: () => void this.toggleBookmark() },

@@ -589,6 +589,7 @@ input.swatch.custom::-webkit-color-swatch { border: 0; opacity: 0; }
 .icon:hover { background: var(--hover); }
 .link { border: 0; background: none; color: var(--accent); padding: 0 4px; font-weight: 600; }
 
+.check-row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .form-row { display: grid; grid-template-columns: 120px 1fr; align-items: center; gap: 10px; font-size: 13px; }
 .field { width: 100%; height: 32px; padding: 0 10px; border: 1px solid var(--stroke-2); border-bottom-color: var(--text-3); border-radius: var(--r); background: var(--card); }
 textarea.field { height: auto; padding: 8px 10px; resize: vertical; line-height: 1.45; }
