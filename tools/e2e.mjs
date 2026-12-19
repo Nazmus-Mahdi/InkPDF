@@ -1584,9 +1584,11 @@ await app.close();
   const favCount = await win.locator('.flyout .fav:not(.add)').count();
   const addDisabled = await win.locator('.flyout .fav.add').isDisabled();
   await win.locator('.flyout .swatch').nth(3).click(); // green
-  await win.waitForTimeout(150);
+  // The options redraw after the pick; wait for + to turn on before pressing it.
+  await win.locator('.flyout .fav.add:not([disabled])').waitFor({ timeout: 2000 }).catch(() => {});
   await win.locator('.flyout .fav.add').click();
-  await win.waitForTimeout(250);
+  // The settings are saved a moment later; wait for that before reading them.
+  await win.waitForFunction(() => (JSON.parse(localStorage.getItem('ink.toolSettings') ?? '{}').pen?.favs ?? []).length === 4, null, { timeout: 3000 }).catch(() => {});
   const p3 = await pen();
   check('pen options list the favourites, and + saves the current pen', favCount === 3 && addDisabled && p3.favs.length === 4 && p3.favs[3] === '#0e7a0d/2', JSON.stringify({ favCount, addDisabled, favs: p3.favs }));
   // Right-click removes one.
