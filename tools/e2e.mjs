@@ -2328,6 +2328,57 @@ await app.close();
   await app.close();
 }
 
+// ---------------------------------------------------------------- page numbers
+{
+  const nFile = path.join(work, 'numbers.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), nFile);
+  ({ app, win, errors } = await launch(nFile));
+  // Page 3 is turned sideways first: its number must still read upright at the bottom.
+  await win.evaluate(() => window.__app.rotatePage(3, 1));
+  await win.waitForTimeout(1200);
+  const texts = () => win.evaluate(async () => {
+    const d = window.__app.view.doc, out = [];
+    for (let n = 1; n <= d.numPages; n++) {
+      const p = await d.getPage(n);
+      const vp = p.getViewport({ scale: 1 });
+      const tc = await p.getTextContent();
+      const it = tc.items.find(i => /^Page \d+ of \d+$/.test(i.str));
+      if (!it) { out.push(null); continue; }
+      const [a, b, c, dd, e, f] = vp.transform, [, , , , tx, ty] = it.transform;
+      // Where the text starts on the page as shown, and which way it runs.
+      out.push({ str: it.str, x: Math.round(a * tx + c * ty + e), y: Math.round(b * tx + dd * ty + f), w: Math.round(vp.width), h: Math.round(vp.height) });
+    }
+    return out;
+  });
+  await win.locator('.more, [aria-label="More options"]').first().click();
+  await win.locator('.menu .item', { hasText: /^Pages/ }).click();
+  await win.locator('.menu .item', { hasText: 'Add page numbers' }).click();
+  await win.locator('dialog select[aria-label="Style"]').selectOption('page-n-of');
+  await win.locator('dialog input[aria-label="First page with a number"]').fill('2');
+  await win.locator('dialog input[aria-label="First page with a number"]').dispatchEvent('input');
+  const prev = await win.locator('dialog .msg.muted').textContent();
+  await win.screenshot({ path: path.join(out, '63-page-numbers.png') });
+  await win.locator('dialog .btn.primary', { hasText: 'Add numbers' }).click();
+  await win.waitForFunction(() => /Page numbers added/.test(document.getElementById('toast')?.textContent ?? ''), null, { timeout: 15000 });
+  await win.waitForTimeout(500);
+  const t1 = await texts();
+  check('the dialog shows what the first numbered page will say', (prev ?? '').includes('Page 2 shows “Page 1 of 4”') && (prev ?? '').includes('page 1 gets no number'), prev ?? '');
+  check('page numbers start on the chosen page and count to the end', t1[0] === null && t1.slice(1).map(t => t?.str).join() === 'Page 1 of 4,Page 2 of 4,Page 3 of 4,Page 4 of 4', JSON.stringify(t1.map(t => t?.str ?? null)));
+  const p3 = t1[2];
+  check('a turned page gets its number upright at the bottom centre', !!p3 && p3.w > p3.h && p3.y > p3.h * 0.9 && Math.abs(p3.x - p3.w / 2) < 60, JSON.stringify(p3));
+  const p2 = t1[1];
+  check('an upright page gets its number at the bottom centre', !!p2 && p2.y > p2.h * 0.9 && Math.abs(p2.x - p2.w / 2) < 60, JSON.stringify(p2));
+  // Undo takes them away again.
+  await win.locator('#toast button', { hasText: 'Undo' }).click();
+  await win.waitForTimeout(1200);
+  const t2 = await texts();
+  check('Undo removes the page numbers', t2.every(t => t === null), JSON.stringify(t2.map(t => t?.str ?? null)));
+  check('no errors adding page numbers', errors.length === 0, errors.slice(0, 3).join(' | '));
+  await win.keyboard.press('Control+s');
+  await savedToast(win);
+  await app.close();
+}
+
 // ---------------------------------------------------------------- measure lengths and areas
 {
   const mFile = path.join(work, 'measure.pdf');
