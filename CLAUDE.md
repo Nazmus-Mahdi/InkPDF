@@ -9,7 +9,7 @@ Windows PDF reader (Electron) with annotation tools in a hover rail. See README.
 | `npm install` then `node node_modules/electron/install.js` | Setup (npm may block Electron's postinstall) |
 | `npm run typecheck` | Must be clean before finishing |
 | `npm run build` | esbuild bundle to `dist/` |
-| `npm test` | Real-app end-to-end test (`tools/e2e.mjs`, 301 checks). Run after every change |
+| `npm test` | Real-app end-to-end test (`tools/e2e.mjs`, 311 checks). Run after every change |
 | `npm run test:unit` | Fast checks of `src/main/fileio.ts` (atomic save) |
 | `npm run dist` | NSIS installer to `release/` |
 | `node tools/check-dpi.mjs <file.pdf>` | Prints resolution of saved image stamps |
@@ -42,6 +42,8 @@ On Linux, run the e2e test as `xvfb-run -a npm test` (Edge screenshots are skipp
 
 - No backups or version copies: the owner wants the last save to be the only version. Don't add them back.
 - No autosave: the owner removed it; saving happens only on Ctrl+S / Save. Don't add it back.
+- Default mode on every open (owner's wish): `App.resetModes()` runs in `showDoc` (open file / new document, not page reloads). It stops present, zoom box, ruler, reading focus, Hide my annotations, sets page colour Normal and calls `resetToolSettings()`. Kept: favourite pens, own colour, stamps, signature, theme, Recent, window size, per-file measure scale and last page. Page colour is never stored.
+- Full screen (F11, Present) hides Windows' caption buttons; main sends `app:fullscreen` and `#app.fullscreen` shows `.fs-controls` (Minimize, Exit full screen, Close). Esc leaves F11 full screen. More → Exit sends `app:quit` (each window still asks about unsaved changes).
 - A save works on the tab it started from (`buildBytes(tab)`, path captured first), so switching tabs while it runs can't write one tab's PDF into another's file. `DocTab.rev` counts edits; an edit made during a save keeps the tab marked edited.
 
 - Tabs: each tab (`DocTab` in `app.ts`) has its own pane (`.tab-pane`: scroll area, canvas host, rail), `DocViewer`, `Annotations`, `Sidebar` and undo history. Only the active pane is shown; `App.doc/view/ann/rail/canvas` are getters for the active tab and `el.container` is swapped on switch. Viewer/annotation events of a hidden tab must not touch the title bar (check `tab === this.tab`). Main keeps each window's open files (`win:set-files`) and asks the window to close (`app:close-request`), which asks about every edited tab.
@@ -54,7 +56,7 @@ On Linux, run the e2e test as `xvfb-run -a npm test` (Edge screenshots are skipp
 - Equation/graph/image become `/Stamp` with a 600 dpi PNG appearance (`RASTER` in `pdfio.ts`); bitmaps are not upsampled; 36 MP cap.
 - `/InkPDFData` is written as UTF-8 bytes (`flateStream` of a string keeps only the low byte of each character). `decodeData` reads older Latin-1-style data too.
 - pdf.js removes unknown children of a page div on reset; a MutationObserver re-attaches layers. Don't remove it.
-- Dark pages (`pages-dark` / `pages-auto` on `#app`, `ink.pageColor` in localStorage) is a CSS filter on `.canvasWrapper`, `.ink-layer`, `.annotationLayer` inside `.pdfViewer` and on thumbnails. Screen only: never change colours in the saved data for it.
+- Dark pages (`pages-dark` / `pages-auto` / `pages-warm` on `#app`, `App.pageColorNow`, not stored) is a CSS filter on `.canvasWrapper`, `.ink-layer`, `.annotationLayer` inside `.pdfViewer` and on thumbnails. Screen only: never change colours in the saved data for it.
 - Hide my annotations (`App.toggleInk`) is `#app.ink-hidden` → `.ink-layer { visibility: hidden }`, screen only. `setAnnotating(true)`, and any `mode`/`change` event of the tab's `Annotations` while hidden, remove it, so nothing is drawn or added unseen.
 - Reading mode: `.ink-layer` has `pointer-events:none` so text selection and links work.
 - Open order: `ann.reset()` must run before `view.open()`. `open()` resolves after 'pagesinit' (it sets the start zoom there; pdf.js ignores earlier scale changes), and 'pagesinit' starts the page observer that `reset()` would otherwise disconnect.

@@ -1,4 +1,5 @@
-// Tool options, remembered between sessions in localStorage.
+// Tool options. Favourite pens and your own colour are remembered in localStorage; the other
+// options go back to their defaults whenever a PDF is opened (resetToolSettings).
 
 export type ShapeKind = 'line' | 'arrow' | 'rect' | 'ellipse' | 'triangle';
 export type EraserMode = 'partial' | 'stroke';
@@ -38,6 +39,25 @@ export const toolSettings = {
 };
 
 export type ToolSettings = typeof toolSettings;
+
+/** The options a newly opened document starts with. */
+const DEFAULTS = JSON.stringify(toolSettings);
+
+/**
+ * Puts every tool option back to its default, so a newly opened PDF starts in default mode.
+ * Your favourite pens and your own colour are kept: they are things you made, not modes.
+ */
+export function resetToolSettings() {
+  const favs = toolSettings.pen.favs, custom = toolSettings.customColor;
+  const d = JSON.parse(DEFAULTS) as ToolSettings;
+  for (const k of Object.keys(d) as (keyof ToolSettings)[]) {
+    const v = d[k];
+    if (v && typeof v === 'object') Object.assign(toolSettings[k] as object, v);
+    else (toolSettings as any)[k] = v;
+  }
+  toolSettings.pen.favs = favs;
+  toolSettings.customColor = custom;
+}
 
 const KEY = 'ink.toolSettings';
 

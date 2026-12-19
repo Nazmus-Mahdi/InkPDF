@@ -10,7 +10,7 @@ A clean PDF reader for Windows with annotation tools that stay out of the way un
 
 ## 1. Install
 
-1. Download `Ink-PDF-Setup-1.0.4.exe` from the repository's **Releases** page, or build it (section 5).
+1. Download `Ink-PDF-Setup-1.0.5.exe` from the repository's **Releases** page, or build it (section 5).
 2. Run it.
 3. Windows SmartScreen may warn, because the installer is not signed. Click **More info**, then **Run anyway**.
 4. Choose the install folder (the default is your user folder, so no admin rights are needed).
@@ -48,8 +48,10 @@ PDFs you open in Edge from the web are not affected.
 | Reading focus | F, or More → View → Reading focus. Dims the page except one, three or five lines around the pointer, to keep your eyes on the line you read. Screen only; text under the band can still be selected |
 | Full screen | F11, or More → View → Full screen |
 | Ruler | R, or More → View → Ruler. Pen and highlighter strokes that start next to its top edge come out perfectly straight along it. Drag the ruler to move it; drag its round handle (or scroll over it) to turn it, with Shift for 15° steps |
-| Dark pages | More → View → Page colour → **Dark pages** shows white paper as dark grey and black text as light, on screen only. Colours keep their hue. **Dark with a dark theme** does this only while the app theme is dark. Saved files and printing are not changed |
+| Dark pages | More → View → Page colour → **Dark pages** shows white paper as dark grey and black text as light, on screen only. Colours keep their hue. **Dark with a dark theme** does this only while the app theme is dark. Saved files and printing are not changed. Each PDF opens with normal pages |
 | Warm paper | More → View → Page colour → **Warm paper** shows white paper as a soft cream, easier on the eyes for long reading. Black text stays black and your ink keeps its colours. Screen only: saving and printing are not affected |
+| Default mode | Every PDF you open starts fresh: normal page colour, no ruler, reading focus or zoom box, annotations shown, and tool options (pen colour and size, eraser, shapes…) back to their defaults. Favourite pens, your stamps and signature, the theme and Recent files are kept |
+| Window buttons | Minimize, maximize and close are at the top right. In full screen (F11) and Present (F5) Windows hides them, so Ink PDF shows its own there (Minimize, Exit full screen, Close); Esc also leaves full screen. More → **Exit** closes the app, asking about unsaved changes |
 | Present | F5, or More → View → Present. Full screen, one whole page at a time on black. ← → / Page Up / Page Down / Space, the mouse wheel or a click move between pages; Home / End jump to the first / last page; B or W blanks the screen to black or white. P, H and E still draw on the page (Esc stops drawing). Esc or F5 stops and puts the view back |
 | Go to page | Ctrl+G, or type in the page box |
 | Back after a link | After you click a link or a contents entry (for example a citation that jumps to the references), a **Back to page N** button shows at the bottom left. Click it, press Alt+←, or use the mouse's back button to return to the same spot. Alt+→ goes forward again |
@@ -130,7 +132,7 @@ npm start
 | Command | Does |
 |---|---|
 | `npm run typecheck` | TypeScript check |
-| `npm test` | End-to-end test of the real app (301 checks; it borrows the clipboard and restores your text) |
+| `npm test` | End-to-end test of the real app (311 checks; it borrows the clipboard and restores your text) |
 | `npm run test:unit` | Quick checks of safe saving (no app window) |
 | `npm run dist` | Builds `release\Ink-PDF-Setup-<version>.exe` |
 | `node tools/make-icons.mjs` | Rebuilds `build\icon.png` and `build\icon.ico` |

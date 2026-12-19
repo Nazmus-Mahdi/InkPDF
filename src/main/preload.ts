@@ -32,6 +32,11 @@ const api = {
   /** Puts a PNG on the system clipboard (Copy area as picture). */
   copyImage: (png: Uint8Array): Promise<boolean> => ipcRenderer.invoke('clipboard:write-image', png),
   closeNow: () => ipcRenderer.send('win:close-now'),
+  minimize: () => ipcRenderer.send('win:minimize'),
+  /** Closes the window, asking about unsaved changes. */
+  closeWindow: () => ipcRenderer.send('win:close'),
+  /** Closes every window (Exit), each asking about unsaved changes. */
+  quit: () => ipcRenderer.send('app:quit'),
   /** Opens a new window; with a spec, the window starts a new document. */
   newWindow: (newDoc?: unknown) => ipcRenderer.send('win:new', newDoc),
   setTheme: (t: string) => ipcRenderer.invoke('theme:set', t),
@@ -42,7 +47,7 @@ const api = {
   printJob: () => ipcRenderer.invoke('print:job'),
   printReady: (err?: string) => ipcRenderer.send('print:ready', err),
   pathForFile: (f: File) => webUtils.getPathForFile(f),
-  on: (channel: 'app:open-file' | 'app:close-request' | 'app:theme', fn: (...args: any[]) => void) => {
+  on: (channel: 'app:open-file' | 'app:close-request' | 'app:theme' | 'app:fullscreen', fn: (...args: any[]) => void) => {
     const h = (_e: unknown, ...args: any[]) => fn(...args);
     ipcRenderer.on(channel, h);
     return () => ipcRenderer.removeListener(channel, h);

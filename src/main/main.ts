@@ -134,6 +134,9 @@ function createWindow(file: string | null, newDoc: unknown = null): BrowserWindo
   win.once('ready-to-show', () => win.show());
   const wcId = win.webContents.id;
   win.on('focus', () => (lastFocused = wcId));
+  // Full screen hides Windows' own minimize/close buttons: the window shows its own then.
+  win.on('enter-full-screen', () => win.webContents.send('app:fullscreen', true));
+  win.on('leave-full-screen', () => win.webContents.send('app:fullscreen', false));
   win.on('close', e => {
     const i = wins.get(win.webContents.id);
     rememberBounds(win);
@@ -371,6 +374,11 @@ function wireIpc() {
   });
 
   ipcMain.on('win:new', (_e, newDoc?: unknown) => createWindow(null, newDoc ?? null));
+  ipcMain.on('win:minimize', e => winOf(e)?.minimize());
+  // Close asks about unsaved changes first (the 'close' handler above).
+  ipcMain.on('win:close', e => winOf(e)?.close());
+  // Exit: close every window; each one asks about its own unsaved changes.
+  ipcMain.on('app:quit', () => { for (const w of BrowserWindow.getAllWindows()) w.close(); });
 
   ipcMain.handle('win:toggle-fullscreen', e => {
   const w = BrowserWindow.fromWebContents(e.sender);

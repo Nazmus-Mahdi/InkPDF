@@ -4,7 +4,7 @@ import { FabricImage, type FabricObject } from 'fabric';
 import type { InkApi } from '../main/preload';
 import { Annotations } from './canvas/annotations';
 import type { PageLayer } from './canvas/layer';
-import { loadToolSettings, toolSettings, saveToolSettings } from './canvas/settings';
+import { loadToolSettings, resetToolSettings, toolSettings, saveToolSettings } from './canvas/settings';
 import type { ToolName } from './canvas/tool';
 import { makeGraph } from './math/graph';
 import { Presenter } from './ui/present';
@@ -146,11 +146,13 @@ export class App {
 
   async init() {
     loadToolSettings();
+    resetToolSettings();
+    // Page colour is no longer remembered between launches (an older version stored it).
+    localStorage.removeItem('ink.pageColor');
     this.buildShell();
     this.applyPageColor();
     this.ruler = new Ruler(this.el.stage);
     measureHook.scale = () => this.measureScale();
-    // Saving by itself waits while the mouse or pen is down.
     this.textBar = new TextBar(this.el.stage, () => this.el.container, () => !!this.doc && !this.canvas && !this.ann.annotating, c => void this.highlightText(c));
     this.activate(this.createTab());
     this.focusLine = new FocusLine(this.el.stage);
@@ -606,6 +608,7 @@ export class App {
 
   /** Title bar, rail and panels for the document that was just loaded. */
   private showDoc() {
+    this.resetModes();
     const d = this.doc!;
     this.setDirty(false);
     this.root.classList.remove('no-doc');
@@ -634,6 +637,25 @@ export class App {
       this.el.pageIn.value = String(at);
       toast(`Opened at page ${at}, where you left off.`, 6000, { label: 'Go to page 1', run: () => { this.view.page = 1; } });
     }
+  }
+
+  /**
+   * A newly opened or created document starts in default mode: modes and tool options used
+   * with an earlier document are switched off. Favourite pens, your own stamps and signature,
+   * the theme and Recent files are kept.
+   */
+  private resetModes() {
+    if (this.pres?.on) void this.pres.stop();
+    if (this.zb?.on) void this.zb.set(false);
+    if (this.ruler.visible) this.ruler.toggle(false);
+    if (this.focusLine?.on) this.focusLine.set(false);
+    this.inkWatch?.();
+    this.inkWatch = null;
+    this.root.classList.remove('ink-hidden');
+    this.pageColorNow = 'normal';
+    this.applyPageColor();
+    resetToolSettings();
+    for (const t of this.tabs) t.rail.refresh();
   }
 
   private afterPdfOpen() {
@@ -1975,6 +1997,8 @@ export class App {
       { separator: true },
       { label: 'Keyboard shortcuts', icon: 'keyboard', hint: 'F1', action: () => this.showShortcuts() },
       { label: 'About Ink PDF', icon: 'info', action: () => this.about() },
+      { separator: true },
+      { label: 'Exit', icon: 'close', hint: 'Alt+F4', action: () => api.quit() },
     ];
     showMenu(this.el.more, items);
   }
@@ -2050,7 +2074,7 @@ export class App {
    * while the app theme is dark. Only the view changes: saving and printing are not affected.
    */
   private pageColorMenu() {
-    const cur = pageColor();
+    const cur = this.pageColorNow;
     showMenu(this.el.more, [
       { label: 'Normal', checked: cur === 'normal' ? true : undefined, action: () => this.setPageColor('normal') },
       { label: 'Dark pages', checked: cur === 'dark' ? true : undefined, action: () => this.setPageColor('dark') },
@@ -2059,13 +2083,21 @@ export class App {
     ]);
   }
 
+  /** For tests: the live tool options. */
+  debugToolSettings() {
+    return toolSettings;
+  }
+
+  /** Page colour of this window; every newly opened PDF starts with Normal. */
+  private pageColorNow: PageColor = 'normal';
+
   setPageColor(c: PageColor) {
-    localStorage.setItem('ink.pageColor', c);
+    this.pageColorNow = c;
     this.applyPageColor();
   }
 
   private applyPageColor() {
-    const c = pageColor();
+    const c = this.pageColorNow;
     this.root.classList.toggle('pages-dark', c === 'dark');
     this.root.classList.toggle('pages-auto', c === 'auto');
     this.root.classList.toggle('pages-warm', c === 'warm');
@@ -2154,6 +2186,14 @@ export class App {
   private wireWindow() {
     api.on('app:open-file', (p: string) => void this.queueOpen(p));
     api.on('app:close-request', () => void this.closeWindow());
+    api.on('app:fullscreen', (on: boolean) => this.root.classList.toggle('fullscreen', on));
+    // Full screen hides Windows' minimize and close buttons, so the window shows its own.
+    const wb = (name: string, title: string, fn: () => void, cls = '') =>
+      h('button', { type: 'button', class: 'fs-btn ' + cls, title, 'aria-label': title, onclick: fn }, icon(name, 16));
+    this.root.append(h('div', { class: 'fs-controls', role: 'group', 'aria-label': 'Window' },
+      wb('minus', 'Minimize', () => api.minimize()),
+      wb('fullscreen', 'Exit full screen (Esc)', () => (this.pres?.on ? void this.pres.stop() : this.toggleFullScreen())),
+      wb('close', 'Close', () => api.closeWindow(), 'fs-close')));
     api.on('app:theme', (t: string) => localStorage.setItem('ink.theme', t));
 
     window.addEventListener('keydown', e => this.onKey(e, true));
@@ -2243,6 +2283,7 @@ export class App {
     if (ctrl && k === 'n') return run(() => api.newWindow());
     if (e.key === 'F1') return run(() => this.showShortcuts());
     if (e.key === 'F11') return run(() => this.toggleFullScreen());
+    if (e.key === 'Escape' && !typing && this.root.classList.contains('fullscreen') && !this.pres?.on && !this.ann.annotating) return run(() => this.toggleFullScreen());
     if (e.key === 'F5' && this.doc && !this.canvas) return run(() => void this.presenter.start());
     if (!this.doc) return;
     if (ctrl && e.key === 'Tab') return run(() => this.cycleTab(e.shiftKey ? -1 : 1));
@@ -2317,11 +2358,6 @@ export class App {
 // ---------------------------------------------------------------- helpers
 
 type PageColor = 'normal' | 'dark' | 'auto' | 'warm';
-
-function pageColor(): PageColor {
-  const c = localStorage.getItem('ink.pageColor');
-  return c === 'dark' || c === 'auto' || c === 'warm' ? c : 'normal';
-}
 
 function isPdf(b: Uint8Array) {
   const head = new TextDecoder().decode(b.subarray(0, Math.min(1024, b.length)));

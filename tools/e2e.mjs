@@ -1824,7 +1824,7 @@ await app.close();
   }
   s = await launch(file);
   const dark2 = await paper(s.win);
-  check('the page colour choice is remembered', dark2 < 50 && await s.win.evaluate(() => document.getElementById('app').classList.contains('pages-dark')), `paper ${dark2}`);
+  check('a reopened PDF starts with normal page colour (not remembered)', dark2 > 200 && !(await s.win.evaluate(() => document.getElementById('app').classList.contains('pages-dark'))), `paper ${dark2}`);
   await pageColour('Dark with a dark theme');
   await s.win.emulateMedia({ colorScheme: 'dark' });
   await s.win.waitForTimeout(300);
@@ -2375,6 +2375,68 @@ await app.close();
   await app.evaluate(({ app }) => app.exit(0)).catch(() => {});
 }
 
+// ---------------------------------------------------------------- window buttons in full screen, and Exit
+{
+  const wf = path.join(work, 'window-buttons.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), wf);
+  ({ app, win, errors } = await launch(wf));
+  const shown = () => win.evaluate(() => getComputedStyle(document.querySelector('.fs-controls')).display !== 'none');
+  const isFull = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen());
+  const before = await shown();
+  await win.keyboard.press('F11');
+  await win.waitForFunction(() => document.getElementById('app').classList.contains('fullscreen'), null, { timeout: 5000 }).catch(() => {});
+  const during = await shown();
+  const labels = await win.evaluate(() => [...document.querySelectorAll('.fs-controls button')].map(b => b.getAttribute('aria-label')));
+  check('full screen shows its own Minimize, Exit full screen and Close buttons', !before && during && labels.join('|') === 'Minimize|Exit full screen (Esc)|Close' && (await isFull()), labels.join('|'));
+  await win.keyboard.press('Escape');
+  await win.waitForFunction(() => !document.getElementById('app').classList.contains('fullscreen'), null, { timeout: 5000 }).catch(() => {});
+  check('Esc leaves full screen and hides those buttons', !(await isFull()) && !(await shown()));
+  await win.locator('.more, [aria-label="More options"]').first().click();
+  const exitItem = await win.locator('.menu .item', { hasText: 'Exit' }).count();
+  await win.keyboard.press('Escape');
+  check('More menu has Exit', exitItem === 1);
+  // Exit closes the app (no unsaved changes here).
+  const closed = new Promise(res => app.process().once('exit', () => res(true)));
+  await win.locator('.more, [aria-label="More options"]').first().click();
+  await win.locator('.menu .item', { hasText: 'Exit' }).click();
+  check('Exit closes the app', await Promise.race([closed, new Promise(res => setTimeout(() => res(false), 8000))]));
+  check('no errors with window buttons', errors.length === 0, errors.slice(0, 3).join(' | '));
+}
+
+// ---------------------------------------------------------------- a newly opened PDF starts in default mode
+{
+  const d1 = path.join(work, 'defaults-1.pdf'), d2 = path.join(work, 'defaults-2.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), d1);
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'mixed-pages.pdf'), d2);
+  ({ app, win, errors } = await launch(d1));
+  // Use some modes and change some tool options.
+  await win.evaluate(async () => {
+    const a = window.__app;
+    a.setPageColor('dark');
+    a.toggleRuler(true);
+    a.setAnnotating(false);
+    a.focusLine.set(true);
+    a.toggleInk();
+  });
+  await win.evaluate(() => { const ts = window.__app.debugToolSettings(); ts.pen.color = '#c4314b'; ts.pen.size = 6; ts.eraser.mode = 'stroke'; ts.pen.favs.push({ color: '#8a3ffc', size: 4 }); });
+  const on = await win.evaluate(() => ({ dark: document.getElementById('app').classList.contains('pages-dark'), ruler: window.__app.ruler.visible, focus: window.__app.focusLine.on, hidden: window.__app.inkHidden }));
+  await win.evaluate(p => window.__app.openPath(p), d2);
+  await win.waitForFunction(() => window.__app.tab.doc?.name === 'defaults-2.pdf', null, { timeout: 15000 });
+  await win.waitForTimeout(300);
+  const off = await win.evaluate(() => { const ts = window.__app.debugToolSettings(); return { dark: document.getElementById('app').classList.contains('pages-dark'), ruler: window.__app.ruler.visible, focus: window.__app.focusLine.on, hidden: window.__app.inkHidden, annotating: window.__app.ann.annotating, pen: ts.pen.color, size: ts.pen.size, eraser: ts.eraser.mode, favs: ts.pen.favs.length }; });
+  check('modes were on before', on.dark && on.ruler && on.focus && on.hidden, JSON.stringify(on));
+  check('opening another PDF starts in default mode', !off.dark && !off.ruler && !off.focus && !off.hidden && !off.annotating && off.pen === '#1f1f1f' && off.size === 2 && off.eraser === 'partial', JSON.stringify(off));
+  check('favourite pens are kept', off.favs === 4, JSON.stringify(off));
+  await win.evaluate(() => window.__app.setPageColor('warm'));
+  await win.waitForTimeout(400);
+  await app.evaluate(({ app }) => app.exit(0)).catch(() => {});
+  ({ app, win, errors } = await launch(d1));
+  const relaunch = await win.evaluate(() => { const ts = window.__app.debugToolSettings(); const c = document.getElementById('app').classList; return { warm: c.contains('pages-warm'), dark: c.contains('pages-dark'), pen: ts.pen.color, favs: ts.pen.favs.length }; });
+  check('after closing the app, a PDF opens in default mode too', !relaunch.warm && !relaunch.dark && relaunch.pen === '#1f1f1f', JSON.stringify(relaunch));
+  check('no errors with default mode', errors.length === 0, errors.slice(0, 3).join(' | '));
+  await app.close();
+}
+
 // ---------------------------------------------------------------- save pages as pictures
 {
   const pFile = path.join(work, 'pictures.pdf');
@@ -2696,7 +2758,7 @@ await app.close();
   await win.keyboard.press('p');
   await held(outline([[b.x + 80, b.y + 120], [b.x + 260, b.y + 120], [b.x + 260, b.y + 220], [b.x + 80, b.y + 220]]));
   const hr = await lastObj();
-  const penColor0 = await win.evaluate(() => JSON.parse(localStorage.getItem('ink.toolSettings') ?? '{}').pen?.color ?? '#1f1f1f');
+  const penColor0 = await win.evaluate(() => window.__app.debugToolSettings().pen.color);
   check('held rough rectangle becomes a clean rectangle in the pen colour', hr?.kind === 'shape' && hr.type === 'Rect' && hr.stroke === penColor0 && Math.abs(hr.width - 180 / (b.width / 612)) < 20, `${hr?.kind}/${hr?.type} ${hr?.stroke} w=${hr?.width?.toFixed(1)}`);
   const circle = Array.from({ length: 33 }, (_, i) => { const a = (i / 32) * 2 * Math.PI * 1.03; return wob(b.x + 420 + 70 * Math.cos(a), b.y + 170 + 60 * Math.sin(a), i); });
   await held(circle);
