@@ -1764,48 +1764,74 @@ export class App {
 
   private moreMenu() {
     const has = !!this.doc;
+    const sub = (label: string, icon: string, list: () => MenuItem[], disabled = false): MenuItem =>
+      ({ label, icon, hint: '›', disabled, action: () => showMenu(this.el.more, list()) });
     const items: MenuItem[] = [
       { label: 'Open…', icon: 'folderOpen', hint: 'Ctrl+O', action: () => void this.openDialog() },
       { label: 'New PDF…', icon: 'newPdf', hint: 'Ctrl+Shift+N', action: () => void this.newDocDialog() },
       { label: 'New window', icon: 'newWindow', hint: 'Ctrl+N', action: () => api.newWindow() },
-      { label: 'Split view', icon: 'twoPage', hint: 'Ctrl+\\', checked: this.splits.has(this.tab) ? true : undefined, disabled: !has || !!this.canvas, action: () => void this.toggleSplit() },
       { label: 'Close tab', icon: 'close', hint: 'Ctrl+W', disabled: !has, action: () => void this.closeTab() },
       { separator: true },
       { label: 'Save', icon: 'save', hint: 'Ctrl+S', disabled: !has, action: () => void this.save() },
       { label: 'Save a copy…', hint: 'Ctrl+Shift+S', disabled: !has, action: () => void this.saveAs() },
+      ...(this.canvas ? [] : [{ label: 'Save a smaller copy…', icon: 'export', disabled: !has, action: () => void this.saveSmallerCopy() }]),
       { label: 'Print…', icon: 'print', hint: 'Ctrl+P', disabled: !has, action: () => void this.print() },
-      { separator: true },
-      { label: 'Zoom box', icon: 'zoombox', hint: 'Z', disabled: !has || !!this.canvas, action: () => void this.toggleZoomBox() },
-      ...(this.canvas ? [
-        { label: 'Background', icon: 'canvas', action: () => this.canvasBgMenu() },
-      ] : [
-        { label: 'Stamp', icon: 'stamp', disabled: !has, action: () => this.stampMenu(this.el.more) },
-        { label: 'Insert page…', icon: 'pageAdd', disabled: !has, action: () => void this.insertPageFlow() },
-        { label: 'Delete this page', icon: 'pageRemove', disabled: !has || this.view.pageCount <= 1, action: () => void this.deletePage(this.view.page) },
-        { label: 'Duplicate this page', icon: 'copy', disabled: !has, action: () => void this.duplicatePage(this.view.page) },
-        { label: 'Add pages from PDF…', icon: 'newPdf', disabled: !has, action: () => void this.addPagesFromPdf() },
-        { label: 'Extract pages…', icon: 'file', disabled: !has, action: () => void this.extractPagesFlow() },
-        { label: 'Save a smaller copy…', icon: 'export', disabled: !has, action: () => void this.saveSmallerCopy() },
-        { label: 'Rotate clockwise', icon: 'rotateRight', disabled: !has, action: () => this.view.rotate(90) },
-        { label: 'Rotate counterclockwise', icon: 'rotateLeft', disabled: !has, action: () => this.view.rotate(-90) },
-        { label: this.pageBookmarked() ? 'Remove bookmark' : 'Bookmark this page', icon: 'bookmark', hint: 'Ctrl+D', disabled: !has, action: () => void this.toggleBookmark() },
-        { label: 'Notes list', icon: 'annotate', disabled: !has, action: () => this.showNotes() },
-        { label: 'Export notes…', icon: 'export', disabled: !has, action: () => void this.exportNotes() },
-        { label: 'Signature…', icon: 'signature', disabled: !has, action: () => void this.signatureMenu(this.el.more) },
-      ]),
-      { label: 'Ruler', icon: 'ruler', hint: 'R', checked: this.ruler.visible ? true : undefined, disabled: !has, action: () => this.toggleRuler() },
-      { label: 'Full screen', icon: 'fullscreen', hint: 'F11', action: () => this.toggleFullScreen() },
-      { label: 'Present', icon: 'present', hint: 'F5', disabled: !has || !!this.canvas, action: () => void this.presenter.start() },
       { label: 'Show in folder', icon: 'folderOpen', disabled: !has || !this.doc?.path, action: () => void api.showInFolder(this.doc!.path) },
-      { label: this.inkHidden ? 'Show my annotations' : 'Hide my annotations', icon: this.inkHidden ? 'eye' : 'eyeOff', disabled: !has || !!this.canvas, action: () => this.toggleInk() },
       { separator: true },
-      { label: 'Reading focus', icon: 'focus', hint: 'F', disabled: !has, action: () => this.focusMenu() },
-      { label: 'Theme', icon: 'theme', action: () => this.themeMenu() },
-      { label: 'Page colour', icon: 'file', action: () => this.pageColorMenu() },
+      ...(this.canvas ? [
+        { label: 'Background', icon: 'canvas', hint: '›', action: () => this.canvasBgMenu() },
+      ] : [
+        sub('Pages', 'pageAdd', () => this.pagesMenu(), !has),
+        sub('Add to page', 'stamp', () => [
+          { label: 'Stamp', icon: 'stamp', action: () => this.stampMenu(this.el.more) },
+          { label: 'Signature…', icon: 'signature', action: () => void this.signatureMenu(this.el.more) },
+        ], !has),
+        sub('Notes', 'annotate', () => [
+          { label: 'Notes list', icon: 'annotate', action: () => this.showNotes() },
+          { label: 'Export notes…', icon: 'export', action: () => void this.exportNotes() },
+          { label: this.inkHidden ? 'Show my annotations' : 'Hide my annotations', icon: this.inkHidden ? 'eye' : 'eyeOff', action: () => this.toggleInk() },
+        ], !has),
+      ]),
+      sub('View', 'eye', () => this.viewMenu()),
+      { separator: true },
       { label: 'Keyboard shortcuts', icon: 'keyboard', hint: 'F1', action: () => this.showShortcuts() },
       { label: 'About Ink PDF', icon: 'info', action: () => this.about() },
     ];
     showMenu(this.el.more, items);
+  }
+
+  private pagesMenu(): MenuItem[] {
+    const p = this.view.page;
+    return [
+      { label: 'Insert page…', icon: 'pageAdd', action: () => void this.insertPageFlow() },
+      { label: 'Duplicate this page', icon: 'copy', action: () => void this.duplicatePage(p) },
+      { label: 'Delete this page', icon: 'pageRemove', disabled: this.view.pageCount <= 1, action: () => void this.deletePage(p) },
+      { separator: true },
+      { label: 'Add pages from PDF…', icon: 'newPdf', action: () => void this.addPagesFromPdf() },
+      { label: 'Extract pages…', icon: 'file', action: () => void this.extractPagesFlow() },
+      { separator: true },
+      { label: this.pageBookmarked() ? 'Remove bookmark' : 'Bookmark this page', icon: 'bookmark', hint: 'Ctrl+D', action: () => void this.toggleBookmark() },
+    ];
+  }
+
+  private viewMenu(): MenuItem[] {
+    const has = !!this.doc, pdf = has && !this.canvas;
+    return [
+      { label: 'Split view', icon: 'twoPage', hint: 'Ctrl+\\', checked: this.splits.has(this.tab) ? true : undefined, disabled: !pdf, action: () => void this.toggleSplit() },
+      { label: 'Zoom box', icon: 'zoombox', hint: 'Z', disabled: !pdf, action: () => void this.toggleZoomBox() },
+      { label: 'Ruler', icon: 'ruler', hint: 'R', checked: this.ruler.visible ? true : undefined, disabled: !has, action: () => this.toggleRuler() },
+      { label: 'Reading focus', icon: 'focus', hint: 'F', disabled: !has, action: () => this.focusMenu() },
+      ...(this.canvas ? [] : [
+        { label: 'Rotate clockwise', icon: 'rotateRight', disabled: !has, action: () => this.view.rotate(90) },
+        { label: 'Rotate counterclockwise', icon: 'rotateLeft', disabled: !has, action: () => this.view.rotate(-90) },
+      ]),
+      { separator: true },
+      { label: 'Full screen', icon: 'fullscreen', hint: 'F11', action: () => this.toggleFullScreen() },
+      { label: 'Present', icon: 'present', hint: 'F5', disabled: !pdf, action: () => void this.presenter.start() },
+      { separator: true },
+      { label: 'Theme', icon: 'theme', hint: '›', action: () => this.themeMenu() },
+      { label: 'Page colour', icon: 'file', hint: '›', action: () => this.pageColorMenu() },
+    ];
   }
 
   private canvasBgMenu() {
