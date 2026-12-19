@@ -1281,6 +1281,30 @@ async function selectText(win, n, from, to = from, { fromX = 0, vertical = false
   await win.waitForTimeout(300);
   return win.evaluate(() => window.getSelection().toString());
 }
+// Clean copy: the text bar copies the selection as running text, or as a quote with its page.
+{
+  const cFile = path.join(work, 'clean-copy.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), cFile);
+  const c0 = await launch(cFile);
+  const cw = c0.win;
+  const clip = () => c0.app.evaluate(({ clipboard }) => clipboard.readText());
+  await c0.app.evaluate(({ clipboard }) => clipboard.writeText(''));
+  const raw = await selectText(cw, 2, 0, 1);
+  await cw.locator('.textbar button[aria-label="Copy as running text"]').click();
+  await cw.waitForTimeout(300);
+  const plain = await clip();
+  check('the text bar copies the selection as running text', raw.includes('\n') && plain === 'Fixture page 2 Selectable text line for the export check: alpha beta gamma.', JSON.stringify({ raw, plain }));
+  await cw.locator('.textbar button[aria-label="Copy as a quote"]').click();
+  await cw.waitForTimeout(300);
+  const quoted = await clip();
+  check('and as a quote with its page number', quoted === '“Fixture page 2 Selectable text line for the export check: alpha beta gamma.” (p. 2)', quoted);
+  await c0.app.evaluate(({ clipboard }) => clipboard.writeText(''));
+  await cw.keyboard.press('Control+Shift+C');
+  await cw.waitForTimeout(300);
+  check('Ctrl+Shift+C copies as running text too', (await clip()) === plain);
+  check('no errors with clean copy', c0.errors.length === 0, c0.errors.slice(0, 3).join(' | '));
+  await c0.app.close();
+}
 const hlObjects = (win, page) => win.evaluate(p => (window.__app.ann.snapshot().get(p) ?? []).map(s => JSON.parse(s)).filter(o => o.kind === 'texthl').map(o => ({ rects: o.path.filter(c => c[0] === 'M').length, fill: o.fill, left: o.left, top: o.top })), page);
 // Highlight boxes of a saved file in PDF user space, by page: [x0, y0, x1, y1] per box, plus the raw QuadPoints.
 function savedHighlights(doc) {
