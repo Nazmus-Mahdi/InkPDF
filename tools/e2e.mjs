@@ -1216,7 +1216,8 @@ await app.close();
   const sigBtn = win.locator('.rail button[data-action="signature"]');
   await sigBtn.click();
   await win.locator('dialog .sig-pad').waitFor({ timeout: 3000 });
-  const saveDisabled = await win.locator('dialog .btn.primary').isDisabled();
+  // The pad turns Save off on its first draw, just after it opens.
+  const saveDisabled = await win.locator('dialog .btn.primary[disabled]').waitFor({ timeout: 1000 }).then(() => true, () => false);
   const pad = await win.locator('dialog .sig-pad').boundingBox();
   // Two strokes: a loop and an underline.
   const loop = Array.from({ length: 24 }, (_, i) => [pad.x + 60 + i * 12, pad.y + 90 + Math.sin(i * 0.8) * 30]);
