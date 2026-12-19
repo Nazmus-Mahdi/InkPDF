@@ -13,6 +13,7 @@ import { EraserTool } from './tools/eraser';
 import { InkTool } from './tools/ink';
 import { SelectTool } from './tools/select';
 import { ShapeTool } from './tools/shapes';
+import { LaserTool } from './tools/laser';
 import { HandTool, TextTool } from './tools/text';
 
 export type Mat = number[];
@@ -93,6 +94,7 @@ export class PageLayer implements Surface {
       shape: new ShapeTool(this),
       text: new TextTool(this),
       hand: new HandTool(),
+      laser: new LaserTool(this),
     };
     this.tool = this.tools.select;
     this.wireFabric();

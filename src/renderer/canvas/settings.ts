@@ -4,6 +4,7 @@ export type ShapeKind = 'line' | 'arrow' | 'rect' | 'ellipse' | 'triangle';
 export type EraserMode = 'partial' | 'stroke';
 
 export const INK_COLORS = ['#1f1f1f', '#0f6cbd', '#c4314b', '#0e7a0d', '#8a3ffc', '#e8730c'];
+export const LASER_COLORS = ['#e81123', '#16c60c', '#0f6cbd', '#ff8c00'];
 export const HIGHLIGHT_COLORS = ['#ffe14d', '#7ee081', '#6cc4ff', '#ff8ac6', '#ffb347'];
 
 export const toolSettings = {
@@ -12,6 +13,7 @@ export const toolSettings = {
   eraser: { mode: 'partial' as EraserMode, size: 18 },
   shape: { kind: 'rect' as ShapeKind, color: INK_COLORS[2], size: 2, fill: false, snap: true },
   text: { color: INK_COLORS[0], size: 14 },
+  laser: { color: LASER_COLORS[0] },
   select: { lasso: false, snap: true },
   customColor: '#5c2e91',
 };

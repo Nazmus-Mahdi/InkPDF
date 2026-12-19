@@ -1281,6 +1281,49 @@ check('reopening the saved canvas restores it as an editable canvas', cvBack.n =
 await win.screenshot({ path: path.join(out, '15-canvas-reopened.png') });
 await app.close();
 
+// ---------------------------------------------------------------- laser pointer
+{
+  const laserFile = path.join(work, 'laser.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), laserFile);
+  ({ app, win, errors } = await launch(laserFile));
+  const b = await pageBox(win, 1);
+  const topPx = () => win.evaluate(() => { const c = window.__app.ann.layers.get(0).canvas.upperCanvasEl; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n; });
+  await win.keyboard.press('k');
+  await win.waitForTimeout(200);
+  const st = await win.evaluate(() => ({ on: window.__app.ann.annotating, tool: window.__app.ann.toolName, rail: document.querySelector('.rail').dataset.state, cursor: window.__app.ann.layers.get(0).canvas.upperCanvasEl.style.cursor }));
+  check('K picks the laser pointer without the side rail', st.on && st.tool === 'laser' && st.rail === 'hidden' && st.cursor.includes('data:image/svg'), JSON.stringify({ ...st, cursor: st.cursor.slice(0, 30) }));
+  const before = Object.values(await counts(win)).reduce((a, c) => a + c, 0);
+  await win.mouse.move(b.x + 150, b.y + 300);
+  await win.mouse.down();
+  for (let i = 1; i <= 10; i++) await win.mouse.move(b.x + 150 + i * 25, b.y + 300 + Math.sin(i) * 30, { steps: 3 });
+  await win.waitForTimeout(60);
+  const during = await topPx();
+  await win.screenshot({ path: path.join(out, '42-laser-trail.png') });
+  await win.mouse.up();
+  await win.waitForTimeout(1400);
+  const afterFade = await topPx();
+  check('the laser draws a glowing trail while pressed', during > 500, `${during} px`);
+  check('the trail fades away by itself', afterFade === 0, `${afterFade} px left`);
+  const after = Object.values(await counts(win)).reduce((a, c) => a + c, 0);
+  check('the laser adds nothing to the page and leaves the file unedited', after === before && !(await win.locator('.docstate.on').count()), `${before} → ${after}`);
+  // Options: colour choice changes the dot.
+  await win.keyboard.press('a');
+  await win.keyboard.press('a');
+  await win.waitForTimeout(200);
+  await win.evaluate(() => window.__app.rail.showFull?.());
+  await win.waitForTimeout(250);
+  await win.locator('.rbtn[data-tool="laser"]').click();
+  await win.waitForTimeout(150);
+  if (!(await win.locator('.flyout').isVisible())) { await win.locator('.rbtn[data-tool="laser"]').click(); await win.waitForTimeout(250); }
+  const sw = await win.locator('.flyout .swatch').count();
+  await win.locator('.flyout .swatch').nth(1).click();
+  await win.waitForTimeout(200);
+  const cur2 = await win.evaluate(() => decodeURIComponent(window.__app.ann.layers.get(0).canvas.upperCanvasEl.style.cursor));
+  check('laser options offer colours and the dot takes the colour', sw >= 4 && cur2.includes('#16c60c'), `${sw} swatches`);
+  check('no errors with the laser', errors.length === 0, errors.slice(0, 3).join(' | '));
+  await app.close();
+}
+
 // ---------------------------------------------------------------- a file that fails to open stays out of Recent
 {
   const broken = path.join(work, 'not-really.pdf');

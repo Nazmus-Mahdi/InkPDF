@@ -61,6 +61,7 @@ PDFs you open in Edge from the web are not affected.
 | Eraser | E | Partial (cuts strokes) or whole-object |
 | Shapes | S | Rectangle, ellipse, triangle, line, arrow; optional fill. **Snap to corners** (on by default): ends jump to nearby corners and line ends; a blue ring shows the target |
 | Text | T | Click to place a text box |
+| Laser pointer | K | For presenting or screen sharing: a glowing dot, and a trail that fades by itself. Nothing is added to the page. Four colours in its options |
 | Equation | Ctrl+E | LaTeX with live preview |
 | Graph | Ctrl+Shift+G | Plots functions with math.js |
 | Image | rail button, Ctrl+V, or drop | The button offers **From file…** or **Paste from clipboard**. Ctrl+V pastes a copied picture or screenshot, even while reading |

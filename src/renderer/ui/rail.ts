@@ -4,7 +4,7 @@
 // selection with the actions that apply to it.
 import type { FabricObject } from 'fabric';
 import type { Annotations } from '../canvas/annotations';
-import { HIGHLIGHT_COLORS, INK_COLORS, saveToolSettings, toolSettings, type ShapeKind } from '../canvas/settings';
+import { HIGHLIGHT_COLORS, INK_COLORS, LASER_COLORS, saveToolSettings, toolSettings, type ShapeKind } from '../canvas/settings';
 import type { ToolName } from '../canvas/tool';
 import { clear, h, icon } from './dom';
 
@@ -24,6 +24,7 @@ const TOOLS: { name: ToolName; icon: string; label: string; key: string }[] = [
   { name: 'eraser', icon: 'eraser', label: 'Eraser', key: 'E' },
   { name: 'shape', icon: 'shape', label: 'Shapes', key: 'S' },
   { name: 'text', icon: 'text', label: 'Text', key: 'T' },
+  { name: 'laser', icon: 'laser', label: 'Laser pointer', key: 'K' },
 ];
 
 const SHAPES: { kind: ShapeKind; icon: string; label: string }[] = [
@@ -299,7 +300,7 @@ export class Rail {
     const name = this.flyoutFor!;
     const rerender = () => {
       saveToolSettings();
-      if (name === 'pen' || name === 'highlighter') this.ann.setTool(name); // re-applies the tinted cursor
+      if (name === 'pen' || name === 'highlighter' || name === 'laser') this.ann.setTool(name); // re-applies the tinted cursor
       this.renderFlyout();
       this.positionFlyout();
       this.refresh();
@@ -349,6 +350,14 @@ export class Rail {
           section('Line width', slider(0.5, 12, 0.5, s.size, v => { s.size = v; saveToolSettings(); }, v => v.toFixed(1) + ' pt')),
           switchRow('Fill shape', s.fill, v => { s.fill = v; saveToolSettings(); }),
           switchRow('Snap to corners', s.snap, v => { s.snap = v; saveToolSettings(); }),
+        );
+        break;
+      }
+      case 'laser': {
+        const s = toolSettings.laser;
+        el.append(
+          section('Colour', colorGrid(LASER_COLORS, s.color, c => { s.color = c; rerender(); })),
+          h('div', { class: 'fly-note' }, 'Press and move to point. The trail fades by itself and is not saved.'),
         );
         break;
       }
@@ -442,6 +451,7 @@ function toolColor(name: ToolName) {
     case 'highlighter': return toolSettings.highlighter.color;
     case 'shape': return toolSettings.shape.color;
     case 'text': return toolSettings.text.color;
+    case 'laser': return toolSettings.laser.color;
     default: return 'transparent';
   }
 }

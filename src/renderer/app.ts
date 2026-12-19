@@ -1429,7 +1429,7 @@ export class App {
         ['Ctrl+O', 'Open a PDF in a new tab'], ['Ctrl+Tab · Ctrl+Shift+Tab', 'Next tab · previous tab'], ['Ctrl+W', 'Close tab'],
       ]],
       ['Annotating', [
-        ['A', 'Show or hide the tools'], ['V · L', 'Select · lasso'], ['P · H · E', 'Pen · highlighter · eraser'], ['S · T', 'Shapes · text'],
+        ['A', 'Show or hide the tools'], ['V · L', 'Select · lasso'], ['P · H · E', 'Pen · highlighter · eraser'], ['S · T', 'Shapes · text'], ['K', 'Laser pointer (for presenting)'],
         ['Ctrl+E · Ctrl+Shift+G', 'Equation · graph'], ['Ctrl+Z · Ctrl+Y', 'Undo · redo'], ['Ctrl+C · X · V · D', 'Copy · cut · paste · duplicate'],
         ['Delete', 'Delete selection'], ['Ctrl+] · Ctrl+[', 'Bring forward · send backward'], ['Space + drag · middle button', 'Pan'],
         ['Shift while drawing shapes', 'Square, circle, 15° angles'], ['Esc', 'Back to reading'],
@@ -1616,10 +1616,10 @@ export class App {
     if (ctrl || e.altKey) return;
     // H with text selected while reading highlights that text; otherwise it picks the highlighter.
     if (k === 'h' && !this.ann.annotating && !this.canvas && selectedTextRects(window.getSelection()).size) return run(() => void this.highlightText());
-    const tools: Record<string, ToolName> = { v: 'select', p: 'pen', h: 'highlighter', e: 'eraser', s: 'shape', t: 'text' };
+    const tools: Record<string, ToolName> = { v: 'select', p: 'pen', h: 'highlighter', e: 'eraser', s: 'shape', t: 'text', k: 'laser' };
     if (tools[k]) return run(() => {
-      // P, H and E behave like the title-bar quick tools: no rail. Other tools bring the rail.
-      const quick = k === 'p' || k === 'h' || k === 'e';
+      // P, H, E and K (laser) behave like the title-bar quick tools: no rail. Other tools bring the rail.
+      const quick = k === 'p' || k === 'h' || k === 'e' || k === 'k';
       if (quick && !this.ann.annotating) this.rail.quiet = true;
       this.useTool(tools[k]);
       if (!quick) this.rail.showFull();
