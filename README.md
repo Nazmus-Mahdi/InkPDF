@@ -135,7 +135,7 @@ npm start
 | `npm test` | End-to-end test of the real app (311 checks; it borrows the clipboard and restores your text) |
 | `npm run test:unit` | Quick checks of safe saving (no app window) |
 | `npm run dist` | Builds `release\Ink-PDF-Setup-<version>.exe` |
-| `node tools/make-icons.mjs` | Rebuilds `build\icon.png` and `build\icon.ico` |
+| `python tools/make-icons.py` | Rebuilds `build\icon.png` and `build\icon.ico` from `build\logo-4096.png` (needs Pillow) |
 | `node tools/check-dpi.mjs <file.pdf>` | Shows the resolution of saved image stamps |
 
 Test screenshots and saved sample files go to `test-output\`.

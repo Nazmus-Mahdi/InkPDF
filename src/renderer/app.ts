@@ -178,7 +178,7 @@ export class App {
       h('button', { type: 'button', class: 'tb ' + cls, title, 'aria-label': title, onclick: onClick }, icon(name, 18));
 
     const logo = h('button', { type: 'button', class: 'logo', title: 'About Ink PDF', 'aria-label': 'About Ink PDF', onclick: () => this.about() });
-    logo.innerHTML = LOGO_SVG;
+    logo.innerHTML = LOGO_HTML;
     this.el.sideBtn = tb('sidebar', 'Pages and contents', () => this.toggleSidebar(), 'doc-only pdf-only');
     this.el.name = h('span', { class: 'docname' }, 'Ink PDF');
     this.el.state = h('span', { class: 'docstate' });
@@ -250,7 +250,7 @@ export class App {
     this.el.start = h('div', { class: 'start' },
       h('div', { class: 'start-card' },
         h('div', { class: 'start-hero' },
-          h('div', { class: 'start-logo', innerHTML: LOGO_SVG }),
+          h('div', { class: 'start-logo' }, h('img', { src: 'icon.png', alt: '', draggable: 'false' })),
           h('h1', {}, 'Ink PDF'),
           h('p', {}, 'Read comfortably. Annotate when you need to.'),
           h('div', { class: 'start-actions' },
@@ -2116,12 +2116,13 @@ export class App {
       body: h('div', { class: 'stack' },
         h('p', { class: 'msg about-version' }, `Ink PDF ${__VERSION__} — a clean PDF reader with annotation tools that stay out of the way.`),
         h('p', { class: 'msg about-dev' }, 'Developed by Nazmus Sakib Mahdi'),
-        h('ul', { class: 'about-links' },
-          ...ABOUT_LINKS.map(([name, url]) => h('li', {},
-            h('span', { class: 'muted' }, name + ': '),
-            // target=_blank goes to the window-open handler in main, which opens http(s) links in the default browser.
-            h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', title: url }, url.replace(/^https:\/\/(www\.)?/, '').replace(/\/$/, '')),
-          )),
+        // The names are the links (no addresses shown). target=_blank goes to the window-open handler in main,
+        // which opens http(s) links in the default browser.
+        h('p', { class: 'msg about-links' }, 'Find me on ',
+          ...ABOUT_LINKS.flatMap(([name, url], i) => [
+            h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, name),
+            i === ABOUT_LINKS.length - 1 ? '.' : i === ABOUT_LINKS.length - 2 ? ' and ' : ', ',
+          ]),
         ),
       ),
       actions: [{ id: 'ok', label: 'Close', primary: true }],
@@ -2429,4 +2430,5 @@ function ago(t: number) {
   return new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-export const LOGO_SVG = `<svg viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="inklogo-bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e2e8f0"/></linearGradient><linearGradient id="inklogo-ink" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="0.5" stop-color="#6366f1"/><stop offset="1" stop-color="#a21caf"/></linearGradient></defs><rect x="9" y="9" width="238" height="238" rx="55" fill="url(#inklogo-bg)" stroke="#cbd5e1" stroke-width="2"/><path d="M128 32C128 32 62 110 62 154A66 66 0 0 0 194 154C194 110 128 32 128 32Z" fill="url(#inklogo-ink)"/><path d="M94 170C106 146 118 146 124 164S140 188 152 164S166 144 172 156" fill="none" stroke="#ffffff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/><ellipse cx="102" cy="118" rx="10" ry="20" transform="rotate(30 102 118)" fill="#ffffff" opacity="0.4"/></svg>`;
+/** The app logo (build/icon.png, made from build/logo-4096.png by tools/make-icons.py). */
+export const LOGO_HTML = '<img src="icon.png" alt="" draggable="false">';

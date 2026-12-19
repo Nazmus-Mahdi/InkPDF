@@ -320,6 +320,8 @@ await win.waitForTimeout(400);
   check('About says who developed it and lists GitHub, LinkedIn and Facebook, without the old saving note',
     about.text.includes('Developed by Nazmus Sakib Mahdi') && !/standard annotations/.test(about.text)
     && JSON.stringify(about.links) === JSON.stringify(['https://github.com/Nazmus-Mahdi', 'https://www.linkedin.com/in/nazmus-sakib-mahdi-b11112363/', 'https://www.facebook.com/nazmus.sakib.mahdi/']), JSON.stringify(about.links));
+  check('About shows the names as clickable words, not the addresses',
+    about.text.includes('Find me on GitHub, LinkedIn and Facebook.') && !/github\.com|linkedin\.com|facebook\.com/.test(about.text), about.text);
   await win.locator('dialog .about-links a', { hasText: 'linkedin' }).click();
   await win.waitForTimeout(500);
   const opened = await app.evaluate(() => globalThis.__opened);

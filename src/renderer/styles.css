@@ -104,7 +104,7 @@ input, textarea { user-select: text; }
 .no-doc .tb-center { visibility: hidden; }
 .wco { flex: none; width: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px))); min-width: 138px; }
 .logo { width: 20px; height: 20px; margin: 0 6px 0 2px; flex: none; padding: 0; border: 0; background: transparent; cursor: default; -webkit-app-region: no-drag; }
-.logo svg { width: 20px; height: 20px; }
+.logo svg, .logo img { width: 20px; height: 20px; display: block; }
 .title { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding-left: 4px; }
 .docname { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 32vw; }
 .docstate { font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
@@ -529,8 +529,8 @@ input.swatch.custom::-webkit-color-swatch { border: 0; opacity: 0; }
 .start { position: absolute; inset: 0; z-index: 5; overflow: auto; display: grid; place-items: center; padding: 32px; background: var(--layer); }
 .start-card { width: min(560px, 100%); display: flex; flex-direction: column; gap: 36px; }
 .start-hero { display: flex; flex-direction: column; align-items: center; text-align: center; }
-.start-logo { width: 72px; height: 72px; filter: drop-shadow(0 8px 18px rgba(15, 108, 189, 0.28)); }
-.start-logo svg { width: 72px; height: 72px; }
+.start-logo { width: 96px; height: 96px; filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.16)); }
+.start-logo img { width: 96px; height: 96px; display: block; }
 .start h1 { margin: 18px 0 6px; font: 600 28px/1.2 var(--font-display); letter-spacing: -0.01em; }
 .start-hero > p { margin: 0; color: var(--text-2); font-size: 14px; }
 .start-actions { display: flex; gap: 8px; margin-top: 26px; }
@@ -646,7 +646,7 @@ select.field { padding-right: 4px; }
 .stack { display: flex; flex-direction: column; gap: 12px; }
 .stack.tight { gap: 8px; }
 .msg { margin: 0; line-height: 1.5; }
-.about-links { margin: 0; padding: 0; list-style: none; line-height: 1.8; }
+.about-links { margin: 0; }
 .about-links a { color: var(--accent); text-decoration: none; }
 .about-links a:hover { text-decoration: underline; }
 .muted { color: var(--text-2); }
