@@ -30,10 +30,10 @@ PDFs you open in Edge from the web are not affected.
 | Open a PDF | Ctrl+O, drag a file onto the window, or pick from Recent |
 | Open where you left off | A PDF you open again goes to the page you were last on, and a toast says so (with **Go to page 1** if you want the start). Kept for your last 300 files, on this PC only |
 | Several PDFs in one window | When a PDF is open, the next one opens in a new tab (Open, New PDF, drag and drop, or a PDF opened from Explorer). Click a tab or press Ctrl+Tab / Ctrl+Shift+Tab to switch. Ctrl+W or the × closes a tab and asks first if it has unsaved changes. Middle-click or right-click a tab for more. The tab bar shows only while two or more PDFs are open |
-| Split view | Ctrl+\ or More → Split view shows the same PDF again on the right, so a figure, a table or the references stay in view while you read on the left. Each side scrolls on its own. The right side shows your annotations and follows your changes, but you draw and edit on the left. Ctrl+\ again closes it |
+| Split view | Ctrl+\ or More → View → Split view shows the same PDF again on the right, so a figure, a table or the references stay in view while you read on the left. Each side scrolls on its own. The right side shows your annotations and follows your changes, but you draw and edit on the left. Ctrl+\ again closes it |
 | New PDF | **New PDF** on the start screen, More → New PDF, or Ctrl+Shift+N. Pick **Pages** (A4, Letter, A5, Legal; portrait or landscape; blank, lined, grid or dotted; up to 500 pages) or **Infinite canvas** (blank, dotted or grid) |
-| Add or remove pages | More → Insert page… / Delete this page, or right-click a page in the sidebar. The new page matches the current page's size unless you pick another. A toast offers Undo |
-| Duplicate a page | More → Duplicate this page, or right-click a page in the sidebar → Duplicate page. The copy goes right after it, with its annotations. Handy for a filled-in template or a worksheet you want to try again. Links and form fields from the original are not copied. A toast offers Undo |
+| Add or remove pages | More → Pages → Insert page… / Delete this page, or right-click a page in the sidebar. The new page matches the current page's size unless you pick another. A toast offers Undo |
+| Duplicate a page | More → Pages → Duplicate this page, or right-click a page in the sidebar → Duplicate page. The copy goes right after it, with its annotations. Handy for a filled-in template or a worksheet you want to try again. Links and form fields from the original are not copied. A toast offers Undo |
 | Reorder pages | Open the sidebar and drag a page thumbnail to its new place (a blue line shows where it lands), or right-click it → Move page up / down. Annotations move with their page. A toast offers Undo |
 | Turn one page | Right-click a page in the sidebar → Turn page right / Turn page left, for a scan with a sideways page. Only that page turns, in the file itself, and its annotations turn with it. (The rotate button turns the view of every page and is not saved.) A toast offers Undo |
 | Find text | Ctrl+F, then Enter / Shift+Enter or F3 |
@@ -42,29 +42,29 @@ PDFs you open in Edge from the web are not affected.
 | Copy text cleanly | Select text: the bar over it also has **Copy as running text** (or Ctrl+Shift+C), which joins the PDF's lines into sentences and re-joins words cut by a hyphen at a line end, and **Copy as a quote**, which gives “the text” (p. 12) for your notes. Ctrl+C still copies the text exactly as the PDF has it |
 | Zoom | Ctrl+wheel, Ctrl+= / Ctrl+-, Ctrl+0 to reset, or the zoom menu |
 | Fit page / fit width | The ↕ / ↔ button (it shows what it will do next) |
-| Hide my annotations | More → Hide my annotations shows the PDF as it was, without your ink, highlights and boxes, on screen only. Picking a tool, adding anything, or More → Show my annotations brings them back. Saving and printing are not changed |
-| Rotate the page | The rotate button, or the More menu |
-| Reading focus | F, or More → Reading focus. Dims the page except one, three or five lines around the pointer, to keep your eyes on the line you read. Screen only; text under the band can still be selected |
-| Full screen | F11, or More → Full screen |
-| Ruler | R, or More → Ruler. Pen and highlighter strokes that start next to its top edge come out perfectly straight along it. Drag the ruler to move it; drag its round handle (or scroll over it) to turn it, with Shift for 15° steps |
-| Dark pages | More → Page colour → **Dark pages** shows white paper as dark grey and black text as light, on screen only. Colours keep their hue. **Dark with a dark theme** does this only while the app theme is dark. Saved files and printing are not changed |
-| Present | F5, or More → Present. Full screen, one whole page at a time on black. ← → / Page Up / Page Down / Space, the mouse wheel or a click move between pages; Home / End jump to the first / last page; B or W blanks the screen to black or white. P, H and E still draw on the page (Esc stops drawing). Esc or F5 stops and puts the view back |
+| Hide my annotations | More → Notes → Hide my annotations shows the PDF as it was, without your ink, highlights and boxes, on screen only. Picking a tool, adding anything, or More → Notes → Show my annotations brings them back. Saving and printing are not changed |
+| Rotate the page | The rotate button, or More → View |
+| Reading focus | F, or More → View → Reading focus. Dims the page except one, three or five lines around the pointer, to keep your eyes on the line you read. Screen only; text under the band can still be selected |
+| Full screen | F11, or More → View → Full screen |
+| Ruler | R, or More → View → Ruler. Pen and highlighter strokes that start next to its top edge come out perfectly straight along it. Drag the ruler to move it; drag its round handle (or scroll over it) to turn it, with Shift for 15° steps |
+| Dark pages | More → View → Page colour → **Dark pages** shows white paper as dark grey and black text as light, on screen only. Colours keep their hue. **Dark with a dark theme** does this only while the app theme is dark. Saved files and printing are not changed |
+| Present | F5, or More → View → Present. Full screen, one whole page at a time on black. ← → / Page Up / Page Down / Space, the mouse wheel or a click move between pages; Home / End jump to the first / last page; B or W blanks the screen to black or white. P, H and E still draw on the page (Esc stops drawing). Esc or F5 stops and puts the view back |
 | Go to page | Ctrl+G, or type in the page box |
 | Back after a link | After you click a link or a contents entry (for example a citation that jumps to the references), a **Back to page N** button shows at the bottom left. Click it, press Alt+←, or use the mouse's back button to return to the same spot. Alt+→ goes forward again |
 | Pages and contents | The sidebar button at the top left |
 | Your own bookmarks | Ctrl+D bookmarks the page you are on (again removes it), or right-click a page thumbnail. They are listed at the top of **Contents**, marked on the thumbnails, and saved into the PDF's own bookmarks, so Edge and Acrobat show them too. Right-click one to rename or remove it |
-| Notes list | More → Notes list, or the **Notes** tab in the sidebar. It lists every annotation by page, with its type, colour and text (highlights show the words they cover). Click one to jump to it. **Export…** (also in the More menu) saves the list as a Markdown file |
+| Notes list | More → Notes → Notes list, or the **Notes** tab in the sidebar. It lists every annotation by page, with its type, colour and text (highlights show the words they cover). Click one to jump to it. **Export…** (also in the More menu) saves the list as a Markdown file |
 | Search your notes | In the Notes list, type in **Search notes** to keep only the notes whose type, colour, text or page match every word, or pick a type (Highlights, Pen, Text, Shapes, Pictures and math). The count shows how many match |
 | Start annotating | A or the **Annotate** button (shows the tool rail), or hover the right edge |
 | Quick pen / highlighter / eraser | The three buttons in the top bar, or P / H / E. These draw without opening the side rail. Esc or the Annotate button stops drawing |
-| Write small by hand (zoom box) | Z, or More → Zoom box. A strip opens at the bottom and a dashed box sits on the page. Write big in the strip and the ink lands small inside the box, with the pen or highlighter you picked. Writing near the strip's right end moves the box along; ↵ starts a new line under the first one, and it goes on to the next page at the bottom. Drag the blue dot to move the box; the magnifier buttons make the writing bigger or smaller. Z or × closes it. Not in infinite canvas documents |
+| Write small by hand (zoom box) | Z, or More → View → Zoom box. A strip opens at the bottom and a dashed box sits on the page. Write big in the strip and the ink lands small inside the box, with the pen or highlighter you picked. Writing near the strip's right end moves the box along; ↵ starts a new line under the first one, and it goes on to the next page at the bottom. Drag the blue dot to move the box; the magnifier buttons make the writing bigger or smaller. Z or × closes it. Not in infinite canvas documents |
 | Tool options | Click the active tool again (the options drop down under a top-bar button), or right-click any tool |
-| Stamps | More → Stamp, or the rail's picture button → Stamp. Pick Approved, Not approved, Draft, Final, Confidential, For comment, or Reviewed / Received with today's date. **Make a stamp…** makes your own (text, colour, date); the last five are kept in the menu. A stamp is a picture: move and resize it like one. Saved as a PDF stamp with its standard name, so other readers list it as Approved, Draft and so on |
+| Stamps | More → Add to page → Stamp, or the rail's picture button → Stamp. Pick Approved, Not approved, Draft, Final, Confidential, For comment, or Reviewed / Received with today's date. **Make a stamp…** makes your own (text, colour, date); the last five are kept in the menu. A stamp is a picture: move and resize it like one. Saved as a PDF stamp with its standard name, so other readers list it as Approved, Draft and so on |
 | Save / save a copy | Ctrl+S / Ctrl+Shift+S |
 | Save a smaller copy | More → Save a smaller copy…: big pictures are scaled down and stored as JPEG (**Balanced** about 200 dpi, **Smallest** about 130 dpi). Text, drawings and your notes stay sharp and editable; the open file is not changed |
 | Print | Ctrl+P |
-| Merge PDFs | More → Add pages from PDF…, pick one or more PDFs, then choose where the pages go (after this page, at the start or at the end). Their Ink PDF annotations stay editable. The files you pick are not changed. A toast offers Undo |
-| Split a PDF | More → Extract pages…, type the pages (like 1-3, 5), then save them as one new PDF or one PDF per page. Annotations go with their pages. The open file is not changed, and a file that already exists in the folder is never replaced |
+| Merge PDFs | More → Pages → Add pages from PDF…, pick one or more PDFs, then choose where the pages go (after this page, at the start or at the end). Their Ink PDF annotations stay editable. The files you pick are not changed. A toast offers Undo |
+| Split a PDF | More → Pages → Extract pages…, type the pages (like 1-3, 5), then save them as one new PDF or one PDF per page. Annotations go with their pages. The open file is not changed, and a file that already exists in the folder is never replaced |
 | All shortcuts | F1 |
 
 ### Tools
@@ -85,7 +85,7 @@ PDFs you open in Edge from the web are not affected.
 | Graph | Ctrl+Shift+G | Plots functions with math.js |
 | Comment | N | Click the page to pin a sticky note and type a comment (Ctrl+Enter saves). Double-click a note to edit it, change its colour or delete it. Saved as standard PDF sticky notes, so Edge and Acrobat show them; listed in the Notes list |
 | Image | rail button, Ctrl+V, or drop | The button offers **From file…** or **Paste from clipboard**. Ctrl+V pastes a copied picture or screenshot, even while reading |
-| Signature | rail button or More → Signature… | Draw your signature once (black or blue); it is kept on this computer only. After that, one click places it on the page; move and resize it like a picture. **Forget my signature** removes it |
+| Signature | rail button or More → Add to page → Signature… | Draw your signature once (black or blue); it is kept on this computer only. After that, one click places it on the page; move and resize it like a picture. **Forget my signature** removes it |
 
 Selected items show a small bar with Edit (equations and graphs), colour, duplicate, bring forward, send backward, lock and delete. Undo is Ctrl+Z and redo is Ctrl+Y.
 

@@ -236,6 +236,7 @@ async function stroke(win, pts) {
   check('F dims the page except a band of three lines around the pointer', s1.on && Math.abs((s1.gapTop + s1.gapBottom) / 2 - (400 - st)) < 2 && Math.abs(s1.gapBottom - s1.gapTop - 78) < 2, JSON.stringify(s1));
   await fw.screenshot({ path: path.join(out, '49-reading-focus.png') });
   await fw.locator('button[title="More options"]').click();
+  await fw.locator('.menu .item', { hasText: 'View' }).click();
   await fw.locator('.menu .item', { hasText: 'Reading focus' }).click();
   await fw.locator('.menu .item', { hasText: 'One line' }).click();
   await fw.mouse.move(600, 420);
@@ -687,6 +688,7 @@ const text = (await import('node:child_process')).execSync; void text;
   await dw.keyboard.press('Escape');
   await dw.keyboard.press('Escape');
   await dw.locator('button[title="More options"]').click();
+  await dw.locator('.menu .item', { hasText: /^Pages/ }).click();
   await dw.locator('.menu .item', { hasText: 'Duplicate this page' }).click();
   await dw.waitForFunction(() => window.__app.view.pageCount === 6, null, { timeout: 15000 });
   await dw.waitForTimeout(800);
@@ -898,6 +900,7 @@ await win.screenshot({ path: path.join(out, '09-reopened.png') });
 // Notes list: every annotation with its page, type, colour and text; click to jump; export.
 {
   await win.locator('.more, [aria-label="More options"]').first().click();
+  await win.locator('.menu .item', { hasText: 'Notes' }).click();
   await win.locator('.menu .item', { hasText: 'Notes list' }).click();
   await win.waitForSelector('.notes .note', { timeout: 10000 });
   const listed = await win.evaluate(() => ({
@@ -1283,6 +1286,7 @@ check('rectangles align on rotated and cropped pages', frames.every(f => f && f.
   await sw.evaluate(() => localStorage.removeItem('ink.stamps'));
   const stampsOn = (w, page = 0) => w.evaluate(p => (window.__app.ann.snapshot().get(p) ?? []).map(s => JSON.parse(s)).filter(o => o.kind === 'image').map(o => decodeURIComponent(o.src)), page);
   await sw.locator('button[title="More options"]').click();
+  await sw.locator('.menu .item', { hasText: 'Add to page' }).click();
   await sw.locator('.menu .item', { hasText: /^Stamp$/ }).click();
   await sw.locator('.menu .item', { hasText: /^Approved$/ }).click();
   await sw.waitForTimeout(500);
@@ -1316,6 +1320,7 @@ check('rectangles align on rotated and cropped pages', frames.every(f => f && f.
   check('Make a stamp places your own stamp and remembers it', prevOk && a3.length === 3 && a3[2].includes('>PAID IN FULL<') && a3[2].includes('#c4314b') && !a3[2].includes(today) && mine.length === 1 && mine[0].text === 'Paid in full' && !mine[0].date, JSON.stringify(mine));
   await sw.keyboard.press('Escape');
   await sw.locator('button[title="More options"]').click();
+  await sw.locator('.menu .item', { hasText: 'Add to page' }).click();
   await sw.locator('.menu .item', { hasText: /^Stamp$/ }).click();
   const listed = await sw.locator('.menu .item', { hasText: /^Paid in full$/ }).count();
   await sw.keyboard.press('Escape');
@@ -1552,12 +1557,14 @@ await app.close();
   await hw.keyboard.press('Escape');
   const shown = () => hw.evaluate(() => getComputedStyle(document.querySelector('.ink-layer')).visibility);
   await hw.locator('button[title="More options"]').click();
+  await hw.locator('.menu .item', { hasText: 'Notes' }).click();
   await hw.locator('.menu .item', { hasText: 'Hide my annotations' }).click();
   await hw.waitForTimeout(200);
   const hidden = await shown();
   const kept = (await counts(hw))[0];
   await hw.screenshot({ path: path.join(out, '55-annotations-hidden.png') });
   await hw.locator('button[title="More options"]').click();
+  await hw.locator('.menu .item', { hasText: 'Notes' }).click();
   const label = await hw.locator('.menu .item', { hasText: 'Show my annotations' }).count();
   await hw.keyboard.press('Escape');
   check('More → Hide my annotations hides them on screen and keeps them', hidden === 'hidden' && kept === 1 && label === 1, JSON.stringify({ hidden, kept, label }));
@@ -1566,15 +1573,18 @@ await app.close();
   check('picking a tool shows them again', (await shown()) === 'visible');
   await hw.keyboard.press('Escape');
   await hw.locator('button[title="More options"]').click();
+  await hw.locator('.menu .item', { hasText: 'Notes' }).click();
   await hw.locator('.menu .item', { hasText: 'Hide my annotations' }).click();
   await hw.keyboard.press('Control+s');
   await savedToast(hw);
   await hw.locator('button[title="More options"]').click();
+  await hw.locator('.menu .item', { hasText: 'Notes' }).click();
   await hw.locator('.menu .item', { hasText: 'Show my annotations' }).click();
   await hw.waitForTimeout(200);
   check('Show my annotations brings them back', (await shown()) === 'visible');
   // Any change while they are hidden (here an undo; a pasted picture or an equation the same) shows them again.
   await hw.locator('button[title="More options"]').click();
+  await hw.locator('.menu .item', { hasText: 'Notes' }).click();
   await hw.locator('.menu .item', { hasText: 'Hide my annotations' }).click();
   await hw.evaluate(() => window.__app.ann.undo());
   await hw.waitForTimeout(300);
@@ -1685,6 +1695,7 @@ await win.keyboard.press('Escape');
 await win.evaluate(() => { window.__app.view.page = 2; });
 await win.waitForTimeout(300);
 await win.locator('.more, [aria-label="More options"]').first().click();
+await win.locator('.menu .item', { hasText: /^Pages/ }).click();
 await win.locator('.menu >> text=Insert page…').click();
 await win.locator('dialog .card-opt[data-id="grid"]').click();
 await win.locator('dialog button:has-text("Insert")').click();
@@ -1785,6 +1796,7 @@ await app.close();
   };
   const pageColour = async label => {
     await s.win.locator('.more, [aria-label="More options"]').first().click();
+    await s.win.locator('.menu .item', { hasText: 'View' }).click();
     await s.win.locator('.menu .item', { hasText: 'Page colour' }).click();
     await s.win.locator('.menu .item', { hasText: label }).click();
     await s.win.waitForTimeout(300);
@@ -1828,13 +1840,23 @@ await app.close();
   check('Normal shows white paper again, even with a dark theme', normal > 230 && s.errors.length === 0, `paper ${normal} ${s.errors.slice(0, 2).join(' | ')}`);
   // Submenus open from the More menu work with the mouse (Theme had the same problem as Page colour).
   await s.win.locator('.more, [aria-label="More options"]').first().click();
+  await s.win.locator('.menu .item', { hasText: 'View' }).click();
   await s.win.locator('.menu .item', { hasText: 'Theme' }).click();
   await s.win.locator('.menu .item', { hasText: 'Light' }).click();
   const themeSet = await s.win.evaluate(() => localStorage.getItem('ink.theme'));
   await s.win.locator('.more, [aria-label="More options"]').first().click();
+  await s.win.locator('.menu .item', { hasText: 'View' }).click();
   await s.win.locator('.menu .item', { hasText: 'Theme' }).click();
   await s.win.locator('.menu .item', { hasText: 'Use system setting' }).click();
   check('a submenu item can be clicked (Theme → Light)', themeSet === 'light' && (await s.win.evaluate(() => localStorage.getItem('ink.theme'))) === 'system', String(themeSet));
+  // The More menu is short enough to fit without scrolling; its groups open their own menus.
+  await s.win.locator('.more, [aria-label="More options"]').first().click();
+  const top = await s.win.evaluate(() => { const m = document.querySelector('.menu'); return { items: m.querySelectorAll('.item').length, fits: m.scrollHeight <= m.clientHeight + 1, labels: [...m.querySelectorAll('.item .ml')].map(e => e.textContent) }; });
+  await s.win.screenshot({ path: path.join(out, '59-more-menu.png') });
+  await s.win.locator('.menu .item', { hasText: 'View' }).click();
+  const view = await s.win.locator('.menu .item .ml').allTextContents();
+  await s.win.keyboard.press('Escape');
+  check('the More menu fits the window, with Pages, Add to page, Notes and View groups', top.items <= 16 && top.fits && ['Pages', 'Add to page', 'Notes', 'View'].every(g => top.labels.includes(g)) && view.includes('Split view') && view.includes('Theme'), JSON.stringify({ ...top, view }));
   await s.app.close();
 }
 ({ app, win, errors } = await launch(pagesFile));
@@ -2086,6 +2108,7 @@ await app.close();
   await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }); }, source);
   const more = async label => {
     await win.locator('.more, [aria-label="More options"]').first().click();
+    await win.locator('.menu .item', { hasText: /^Pages/ }).click();
     await win.locator('.menu .item', { hasText: label }).click();
   };
   await more('Add pages from PDF…');
