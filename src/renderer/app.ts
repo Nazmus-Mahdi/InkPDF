@@ -36,6 +36,7 @@ import { closeMenu, showDialog, showMenu, toast, type MenuItem } from './ui/over
 import { placeFor, rememberPlace } from './ui/places';
 import { Rail } from './ui/rail';
 import { COMMENT_COLORS, makeComment } from './canvas/tools/comment';
+import { NUMBER_PLACES, NUMBER_STYLES, addPageNumbers, numberText, type NumberPlace, type NumberStyle } from './pdf/pageNumbers';
 import { MEASURE_UNITS, PAPER_SCALE, formatScale, formatValue, measureHook, ratioFor, type MeasureScale, type MeasureUnit } from './canvas/tools/measure';
 import { Sidebar } from './ui/sidebar';
 import { FocusLine, type FocusSize } from './ui/focusLine';
@@ -826,7 +827,7 @@ export class App {
    * Edits the page list of the base document, moves annotations with their pages and reloads.
    * The change is part of the next save; a toast offers to undo it.
    */
-  private async changePages(edit: (doc: PDFDocument) => void, remap: (i: number) => number | null, goTo: number, label: string, extra: Record<number, string[]> = {}) {
+  private async changePages(edit: (doc: PDFDocument) => void | Promise<void>, remap: (i: number) => number | null, goTo: number, label: string, extra: Record<number, string[]> = {}) {
     const d = this.doc!;
     this.busy = true;
     try {
@@ -835,7 +836,7 @@ export class App {
       // Keep typed form values: they live in pdf.js until saved into the bytes.
       const base = (pdfDoc.annotationStorage as any).size > 0 ? await pdfDoc.saveDocument() : d.base;
       const doc = await PDFDocument.load(base, { updateMetadata: false, ignoreEncryption: true, password: d.password } as any);
-      edit(doc);
+      await edit(doc);
       // A deleted page's content and pictures would otherwise stay in the file.
       dropUnreachable(doc);
       const next = await doc.save({ useObjectStreams: false, updateFieldAppearances: false });
@@ -868,6 +869,44 @@ export class App {
     } finally {
       this.busy = false;
     }
+  }
+
+  /** Writes page numbers onto the pages (real text, so they print and show everywhere). */
+  async pageNumbersFlow() {
+    if (!this.doc || this.canvas || this.busy) return;
+    const count = this.view.pageCount;
+    const pick = <T extends string>(opts: [T, string][], cur: T, label: string) => {
+      const sel = h('select', { class: 'field', 'aria-label': label }) as HTMLSelectElement;
+      for (const [v, t] of opts) sel.append(h('option', { value: v, selected: v === cur }, t));
+      return sel;
+    };
+    const saved = JSON.parse(localStorage.getItem('ink.pageNumbers') ?? '{}');
+    const style = pick(NUMBER_STYLES, (saved.style as NumberStyle) ?? 'n', 'Style');
+    const place = pick(NUMBER_PLACES, (saved.place as NumberPlace) ?? 'bottom-center', 'Position');
+    const from = h('input', { class: 'field', type: 'number', min: '1', max: String(count), value: '1', 'aria-label': 'First page with a number' }) as HTMLInputElement;
+    const start = h('input', { class: 'field', type: 'number', min: '0', value: '1', 'aria-label': 'Number on that page' }) as HTMLInputElement;
+    const preview = h('p', { class: 'msg muted' });
+    const update = () => {
+      const f = Math.min(count, Math.max(1, Math.round(Number(from.value) || 1))), s = Math.max(0, Math.round(Number(start.value) || 0));
+      preview.textContent = `Page ${f} shows “${numberText(style.value as NumberStyle, s, s + count - f)}”${f === 2 ? '; page 1 gets no number' : f > 2 ? `; pages 1 to ${f - 1} get no number` : ''}.`;
+    };
+    for (const el of [style, place, from, start]) el.addEventListener('input', update);
+    update();
+    const row = (label: string, el: HTMLElement) => h('label', { class: 'form-row' }, h('span', {}, label), el);
+    const body = h('div', { class: 'stack' },
+      row('Style', style), row('Position', place), row('Start on page', from), row('First number', start), preview,
+      h('p', { class: 'msg small' }, 'The numbers become part of the pages. Undo right after if you change your mind.'));
+    const id = await showDialog({ title: 'Add page numbers', body, actions: [{ id: 'cancel', label: 'Cancel' }, { id: 'ok', label: 'Add numbers', primary: true }] });
+    if (id !== 'ok') return;
+    const spec = {
+      style: style.value as NumberStyle,
+      place: place.value as NumberPlace,
+      fromPage: Math.min(count, Math.max(1, Math.round(Number(from.value) || 1))),
+      startAt: Math.max(0, Math.round(Number(start.value) || 0)),
+      size: 10,
+    };
+    localStorage.setItem('ink.pageNumbers', JSON.stringify({ style: spec.style, place: spec.place }));
+    await this.changePages(doc => addPageNumbers(doc, spec), i => i, this.view.page - 1, 'Page numbers added');
   }
 
   // ================================================================== merge and split
@@ -1880,6 +1919,7 @@ export class App {
       { label: 'Add pages from PDF…', icon: 'newPdf', action: () => void this.addPagesFromPdf() },
       { label: 'Extract pages…', icon: 'file', action: () => void this.extractPagesFlow() },
       { separator: true },
+      { label: 'Add page numbers…', icon: 'pageNumbers', action: () => void this.pageNumbersFlow() },
       { label: this.pageBookmarked() ? 'Remove bookmark' : 'Bookmark this page', icon: 'bookmark', hint: 'Ctrl+D', action: () => void this.toggleBookmark() },
     ];
   }
