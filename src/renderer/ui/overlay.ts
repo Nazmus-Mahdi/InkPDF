@@ -52,6 +52,8 @@ export function showMenu(anchor: HTMLElement | { x: number; y: number }, items: 
   let x = anchor instanceof HTMLElement && r.right - mw > 4 ? r.right - mw : r.left;
   let y = r.bottom + 4;
   if (y + mh > innerHeight - 4) y = Math.max(4, r.top - mh - 4);
+  // A long menu that fits neither below nor above: keep it inside the window (it scrolls).
+  if (y + mh > innerHeight - 4) y = Math.max(4, innerHeight - 4 - mh);
   x = Math.min(Math.max(4, x), innerWidth - mw - 4);
   menu.style.left = x + 'px';
   menu.style.top = y + 'px';
