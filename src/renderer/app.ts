@@ -16,6 +16,8 @@ import { customStamps, forgetStamp, makeStamp, rememberStamp, stampName, STAMPS,
 import { stampDialog } from './ui/stampDialog';
 import { dropUnreachable, readInk, writeInk, type CanvasMeta } from './pdf/pdfio';
 import { CELL, displayedSize, drawTemplate, insertPage, makePagesPdf, setUserUnit, sizeFromChoice, type NewDocSpec } from './pdf/templates';
+import { duplicatePage as duplicatePageInDoc } from './pdf/templates';
+import { uid } from './core/util';
 import { insertPageDialog, newDocDialog } from './ui/pageDialogs';
 import { compressPdf, type CompressLevel } from './pdf/compress';
 import { pdfjsLib } from './pdf/pdfjs';
@@ -775,6 +777,15 @@ export class App {
     await this.changePages(doc => doc.removePage(i0), i => (i === i0 ? null : i > i0 ? i - 1 : i), Math.min(i0, this.view.pageCount - 2), `Page ${page} deleted`);
   }
 
+  /** Adds a copy of page `page` (1-based) right after it, with its annotations (as new objects). */
+  async duplicatePage(page: number) {
+    if (!this.doc || this.canvas || this.busy) return;
+    const i0 = page - 1;
+    this.ann.finishEditing();
+    const copy = (this.ann.snapshot().get(i0) ?? []).map(s => JSON.stringify({ ...JSON.parse(s), id: uid('o') }));
+    await this.changePages(doc => duplicatePageInDoc(doc, i0), i => (i > i0 ? i + 1 : i), i0 + 1, `Page ${page} duplicated`, copy.length ? { [i0 + 1]: copy } : {});
+  }
+
   /** Moves page `page` (1-based) so that it becomes page `to`. Its annotations move with it. */
   async movePage(page: number, to: number) {
     if (!this.doc || this.canvas || this.busy) return;
@@ -975,6 +986,7 @@ export class App {
     showMenu({ x, y }, [
       { label: 'Insert page before…', icon: 'pageAdd', action: () => void this.insertPageFlow(page, 'before') },
       { label: 'Insert page after…', icon: 'pageAdd', action: () => void this.insertPageFlow(page, 'after') },
+      { label: 'Duplicate page', icon: 'copy', action: () => void this.duplicatePage(page) },
       { separator: true },
       { label: 'Move page up', icon: 'chevronUp', disabled: page <= 1, action: () => void this.movePage(page, page - 1) },
       { label: 'Move page down', icon: 'chevronDown', disabled: page >= this.view.pageCount, action: () => void this.movePage(page, page + 1) },
@@ -1697,6 +1709,7 @@ export class App {
         { label: 'Stamp', icon: 'stamp', disabled: !has, action: () => this.stampMenu(this.el.more) },
         { label: 'Insert page…', icon: 'pageAdd', disabled: !has, action: () => void this.insertPageFlow() },
         { label: 'Delete this page', icon: 'pageRemove', disabled: !has || this.view.pageCount <= 1, action: () => void this.deletePage(this.view.page) },
+        { label: 'Duplicate this page', icon: 'copy', disabled: !has, action: () => void this.duplicatePage(this.view.page) },
         { label: 'Add pages from PDF…', icon: 'newPdf', disabled: !has, action: () => void this.addPagesFromPdf() },
         { label: 'Extract pages…', icon: 'file', disabled: !has, action: () => void this.extractPagesFlow() },
         { label: 'Save a smaller copy…', icon: 'export', disabled: !has, action: () => void this.saveSmallerCopy() },

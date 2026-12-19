@@ -1,7 +1,7 @@
 // Page backgrounds (blank, lined, grid, dotted) drawn as real PDF content, and the page
 // operations built on them: new documents, inserted pages, deleted pages.
 // Grid and dots use a PDF tiling pattern, so a page of any size costs a few hundred bytes.
-import { PDFDict, PDFDocument, PDFName, PDFNumber, type PDFPage } from '@cantoo/pdf-lib';
+import { PDFDict, PDFDocument, PDFName, PDFNumber, type PDFPage, type PDFPageLeaf } from '@cantoo/pdf-lib';
 
 export type Template = 'blank' | 'lined' | 'grid' | 'dotted';
 
@@ -153,6 +153,29 @@ export function movePage(doc: PDFDocument, from: number, to: number) {
   (doc as any).pageCount = n - 1;
   (doc as any).pageCache.invalidate();
   doc.insertPage(to, page);
+}
+
+/**
+ * Adds a copy of page `from` (0-based) right after it. The copy shares the page's content and
+ * resources, so the file barely grows. The page's own annotations (links, form fields and notes
+ * from other apps) are not copied: each belongs to one page.
+ */
+export function duplicatePage(doc: PDFDocument, from: number) {
+  const page = doc.getPage(from);
+  const node = page.node.clone(doc.context) as PDFPageLeaf;
+  for (const key of ['Resources', 'MediaBox', 'CropBox', 'Rotate']) {
+    const name = PDFName.of(key);
+    if (node.has(name)) continue;
+    const v = (page.node as any).getInheritableAttribute(name);
+    if (v) node.set(name, v);
+  }
+  node.delete(PDFName.of('Annots'));
+  node.delete(PDFName.of('StructParents')); // the tagged structure points to the original only
+  const ref = doc.context.register(node);
+  const parent = doc.catalog.insertLeafNode(ref, from + 1);
+  node.setParent(parent);
+  (doc as any).pageCount = undefined;
+  (doc as any).pageCache.invalidate();
 }
 
 /** Size of a page as it is displayed (rotation applied, crop box). */

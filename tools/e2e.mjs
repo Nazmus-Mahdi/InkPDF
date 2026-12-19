@@ -609,6 +609,52 @@ const payload = data instanceof PDFRawStream ? JSON.parse(new TextDecoder().deco
 check('saved file keeps the editable data', !!payload && Object.values(payload.pages).flat().length === totalBefore);
 const text = (await import('node:child_process')).execSync; void text;
 
+// ---------------------------------------------------------------- duplicate a page
+{
+  const dFile = path.join(work, 'duplicate.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), dFile);
+  const d0 = await launch(dFile);
+  const dw = d0.win;
+  const texts = () => dw.evaluate(async () => { const doc = window.__app.view.doc; const out = []; for (let i = 1; i <= doc.numPages; i++) out.push((await (await doc.getPage(i)).getTextContent()).items[0].str.replace('Fixture page ', '')); return out.join(''); });
+  const ids = p => dw.evaluate(p => (window.__app.ann.snapshot().get(p) ?? []).map(s => JSON.parse(s).id), p);
+  await dw.evaluate(() => { window.__app.view.page = 2; });
+  await dw.waitForTimeout(500);
+  await dw.keyboard.press('p');
+  const pb = await pageBox(dw, 2);
+  await stroke(dw, [[pb.x + 120, pb.y + 300], [pb.x + 260, pb.y + 330]]);
+  await dw.keyboard.press('Escape');
+  await dw.keyboard.press('Escape');
+  await dw.locator('button[title="More options"]').click();
+  await dw.locator('.menu .item', { hasText: 'Duplicate this page' }).click();
+  await dw.waitForFunction(() => window.__app.view.pageCount === 6, null, { timeout: 15000 });
+  await dw.waitForTimeout(800);
+  const order = await texts();
+  const [a, b] = [await ids(1), await ids(2)];
+  check('Duplicate this page adds a copy right after it, with its annotations as new objects', order === '122345' && a.length === 1 && b.length === 1 && a[0] !== b[0] && (await dw.evaluate(() => window.__app.view.page)) === 3, JSON.stringify({ order, a, b }));
+  // The page menu in the sidebar offers it too; Undo takes it back.
+  await dw.locator('button[title="Pages and contents"]').click();
+  await dw.waitForTimeout(800);
+  await dw.locator('.thumb').nth(4).click({ button: 'right' });
+  await dw.locator('.menu .item', { hasText: 'Duplicate page' }).click();
+  await dw.waitForFunction(() => window.__app.view.pageCount === 7, null, { timeout: 15000 });
+  const order2 = await texts();
+  await dw.locator('#toast button', { hasText: 'Undo' }).click();
+  await dw.waitForFunction(() => window.__app.view.pageCount === 6, null, { timeout: 15000 });
+  check('the page menu duplicates a page too, and Undo takes it back', order2 === '1223445' && (await texts()) === '122345', order2);
+  await dw.keyboard.press('Control+s');
+  await savedToast(dw);
+  check('no errors when duplicating pages', d0.errors.length === 0, d0.errors.slice(0, 3).join(' | '));
+  await d0.app.close();
+  const before = fs.statSync(path.join(root, 'test-fixtures', 'five-pages.pdf')).size, after = fs.statSync(dFile).size;
+  const sd = await PDFDocument.load(fs.readFileSync(dFile));
+  const n = sd.getPageCount();
+  const shared = String(sd.getPages()[1].node.get(PDFName.of('Contents'))) === String(sd.getPages()[2].node.get(PDFName.of('Contents')));
+  const r = await launch(dFile);
+  const back = await r.win.evaluate(() => [1, 2].map(p => (window.__app.ann.snapshot().get(p) ?? []).length));
+  await r.app.close();
+  check('saved with 6 pages; the copy shares the page content, and both pages keep their ink', n === 6 && shared && back.join() === '1,1' && after - before < 20000, JSON.stringify({ n, shared, back, grew: after - before }));
+}
+
 // ---------------------------------------------------------------- reorder pages: drag a thumbnail
 {
   const file = path.join(work, 'reorder.pdf');
