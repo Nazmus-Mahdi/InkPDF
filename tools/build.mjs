@@ -29,6 +29,7 @@ const r = path.join(root, 'src', 'renderer');
 for (const f of ['index.html', 'print.html', 'mathjax-config.js']) copy(path.join(r, f), path.join(dist, f));
 copy(path.join(root, 'build', 'icon.png'), path.join(dist, 'icon.png'));
 copy(path.join(root, 'build', 'icon.ico'), path.join(dist, 'icon.ico'));
+for (const n of [20, 25, 30, 35, 40]) copy(path.join(root, 'build', `logo-${n}.png`), path.join(dist, `logo-${n}.png`));
 
 // pdf.js worker and data files
 const pdfjs = path.join(nm, 'pdfjs-dist');

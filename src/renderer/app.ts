@@ -2430,5 +2430,8 @@ function ago(t: number) {
   return new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-/** The app logo (build/icon.png, made from build/logo-4096.png by tools/make-icons.py). */
-export const LOGO_HTML = '<img src="icon.png" alt="" draggable="false">';
+/**
+ * The title-bar logo (20 px): a ready-made file for each display scale (build/logo-20..40.png, made
+ * from build/logo-4096.png by tools/make-icons.py), so it stays sharp instead of shrinking icon.png.
+ */
+export const LOGO_HTML = '<img src="logo-20.png" srcset="logo-20.png 1x, logo-25.png 1.25x, logo-30.png 1.5x, logo-35.png 1.75x, logo-40.png 2x" width="20" height="20" alt="" draggable="false">';
