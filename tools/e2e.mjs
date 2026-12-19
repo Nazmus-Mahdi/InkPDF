@@ -428,6 +428,77 @@ await win.waitForTimeout(300);
 await win.screenshot({ path: path.join(out, '08-dark.png') });
 await app.close();
 
+// ---------------------------------------------------------------- sticky-note comments
+{
+  const cmFile = path.join(work, 'comments.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), cmFile);
+  const s1 = { app, win, errors };
+  ({ app, win, errors } = await launch(cmFile));
+  const comments = () => win.evaluate(() => (window.__app.ann.snapshot().get(0) ?? []).map(x => JSON.parse(x)).filter(o => o.kind === 'comment').map(o => ({ note: o.note, fill: o.fill })));
+  const b = await pageBox(win, 1);
+  await win.keyboard.press('n');
+  await win.waitForTimeout(200);
+  check('N picks the comment tool', await win.evaluate(() => window.__app.ann.toolName === 'comment'));
+  await win.mouse.click(b.x + 520, b.y + 180);
+  await win.locator('dialog textarea').waitFor({ timeout: 3000 });
+  await win.keyboard.type('Check this formula');
+  await win.screenshot({ path: path.join(out, '46-comment-editor.png') });
+  await win.locator('dialog .btn.primary', { hasText: 'Save' }).click();
+  await win.waitForTimeout(300);
+  const c1 = await comments();
+  check('clicking the page pins a comment with its text', c1.length === 1 && c1[0].note === 'Check this formula', JSON.stringify(c1));
+  // Cancel on a new comment leaves nothing behind.
+  await win.mouse.click(b.x + 520, b.y + 420);
+  await win.locator('dialog textarea').waitFor({ timeout: 3000 });
+  await win.locator('dialog .btn', { hasText: 'Cancel' }).click();
+  await win.waitForTimeout(300);
+  check('cancelling a new comment leaves nothing behind', (await comments()).length === 1);
+  // Double-click to edit: new text and colour.
+  await win.keyboard.press('v');
+  await win.waitForTimeout(150);
+  await win.mouse.dblclick(b.x + 522, b.y + 170);
+  await win.locator('dialog textarea').waitFor({ timeout: 3000 });
+  await win.locator('dialog textarea').fill('Check this formula again');
+  await win.locator('dialog .swatch').nth(2).click();
+  await win.locator('dialog .btn.primary', { hasText: 'Save' }).click();
+  await win.waitForTimeout(300);
+  const c2 = await comments();
+  check('double-clicking a comment edits its text and colour', c2.length === 1 && c2[0].note === 'Check this formula again' && c2[0].fill === '#6cc4ff', JSON.stringify(c2));
+  await win.screenshot({ path: path.join(out, '47-comment.png') });
+  const notes = await win.evaluate(async () => (await window.__app.notes()).map(n => `${n.label}: ${n.text}`));
+  check('comments show in the notes list with their text', notes.includes('Comment: Check this formula again'), notes.join(' | '));
+  await win.keyboard.press('Control+s');
+  await win.waitForTimeout(1500);
+  check('no errors with comments', errors.length === 0, errors.slice(0, 3).join(' | '));
+  await app.close();
+  {
+    const d = await PDFDocument.load(fs.readFileSync(cmFile));
+    const annots = d.getPage(0).node.Annots();
+    const texts = [];
+    for (let i = 0; i < (annots?.size() ?? 0); i++) {
+      const a = annots.lookup(i);
+      if (a.get(PDFName.of('Subtype'))?.toString() === '/Text') texts.push(`${a.lookup(PDFName.of('Contents')).decodeText()}|${a.get(PDFName.of('Name'))}|${a.has(PDFName.of('AP'))}`);
+    }
+    check('a comment saves as a standard sticky note other readers show', texts.length === 1 && texts[0] === 'Check this formula again|/Comment|true', texts.join(', '));
+  }
+  ({ app, win, errors } = await launch(cmFile));
+  await win.waitForTimeout(500);
+  const back = await comments();
+  const dup = await win.locator('.page[data-page-number="1"] .annotationLayer section').count();
+  check('reopening restores the comment as editable, shown once', back.length === 1 && back[0].note === 'Check this formula again' && dup === 0, JSON.stringify({ back, dup }));
+  // Delete from the editor.
+  await win.keyboard.press('v');
+  await win.waitForTimeout(150);
+  await win.mouse.dblclick(b.x + 522, b.y + 170);
+  await win.locator('dialog .btn', { hasText: 'Delete' }).click();
+  await win.waitForTimeout(300);
+  check('a comment can be deleted from its editor', (await comments()).length === 0);
+  await win.keyboard.press('Control+s');
+  await win.waitForTimeout(1200);
+  await app.close();
+  ({ app, win, errors } = s1);
+}
+
 // ---------------------------------------------------------------- inspect the saved file
 const saved = await PDFDocument.load(fs.readFileSync(five));
 const perPage = saved.getPages().map(p => {

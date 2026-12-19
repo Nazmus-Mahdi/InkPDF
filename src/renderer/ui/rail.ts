@@ -28,6 +28,7 @@ const TOOLS: { name: ToolName; icon: string; label: string; key: string }[] = [
   { name: 'text', icon: 'text', label: 'Text', key: 'T' },
   { name: 'laser', icon: 'laser', label: 'Laser pointer', key: 'K' },
   { name: 'snip', icon: 'snip', label: 'Copy area as picture', key: 'C' },
+  { name: 'comment', icon: 'comment', label: 'Comment', key: 'N' },
 ];
 
 const SHAPES: { kind: ShapeKind; icon: string; label: string }[] = [
@@ -412,7 +413,7 @@ export class Rail {
     }
     clear(bar);
     const single = sel.length === 1 ? sel[0] : null;
-    if (single && (single.kind === 'equation' || single.kind === 'graph')) {
+    if (single && (single.kind === 'equation' || single.kind === 'graph' || single.kind === 'comment')) {
       bar.append(h('button', { type: 'button', class: 'sb text', onclick: () => this.actions.edit(single) }, icon('edit', 16), h('span', {}, 'Edit')), h('div', { class: 'vsep' }));
     }
     const recolorable = sel.filter(o => ['ink', 'shape', 'text', 'highlight', 'texthl'].includes(o.kind ?? ''));
@@ -467,6 +468,7 @@ function toolColor(name: ToolName) {
     case 'shape': return toolSettings.shape.color;
     case 'text': return toolSettings.text.color;
     case 'laser': return toolSettings.laser.color;
+    case 'comment': return toolSettings.comment.color;
     default: return 'transparent';
   }
 }

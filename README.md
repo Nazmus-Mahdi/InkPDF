@@ -69,6 +69,7 @@ PDFs you open in Edge from the web are not affected.
 | Copy area as picture | C | Drag a box over a page: it goes to the clipboard as a sharp picture (220 dpi) with your annotations. Paste it in Word, OneNote, an email or a chat. Switch off **Include my annotations** for the page alone |
 | Equation | Ctrl+E | LaTeX with live preview |
 | Graph | Ctrl+Shift+G | Plots functions with math.js |
+| Comment | N | Click the page to pin a sticky note and type a comment (Ctrl+Enter saves). Double-click a note to edit it, change its colour or delete it. Saved as standard PDF sticky notes, so Edge and Acrobat show them; listed in the Notes list |
 | Image | rail button, Ctrl+V, or drop | The button offers **From file…** or **Paste from clipboard**. Ctrl+V pastes a copied picture or screenshot, even while reading |
 | Signature | rail button or More → Signature… | Draw your signature once (black or blue); it is kept on this computer only. After that, one click places it on the page; move and resize it like a picture. **Forget my signature** removes it |
 

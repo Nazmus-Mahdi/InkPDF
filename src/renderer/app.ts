@@ -25,6 +25,7 @@ import { equationDialog, graphDialog } from './ui/mathDialogs';
 import { collectNotes, notesToMarkdown, type Note, type PageText } from './notes';
 import { closeMenu, showDialog, showMenu, toast, type MenuItem } from './ui/overlay';
 import { Rail } from './ui/rail';
+import { COMMENT_COLORS, makeComment } from './canvas/tools/comment';
 import { Sidebar } from './ui/sidebar';
 import { TextBar } from './ui/textBar';
 import { forgetSignature, savedSignature, signatureDialog } from './ui/signature';
@@ -1448,11 +1449,53 @@ export class App {
     if (o.kind === 'equation' && o.eq) {
       const data = await equationDialog(o.eq);
       if (data) next = (await makeEquation(data)).img;
+    } else if (o.kind === 'comment') {
+      return this.editComment(layer, o);
     } else if (o.kind === 'graph' && o.graph) {
       const cfg = await graphDialog(o.graph);
       if (cfg) next = await makeGraph(cfg);
     }
     if (next) this.ann.replace(layer, o, next);
+  }
+
+  /** The sticky-note editor: type the comment, pick its colour, or delete it. */
+  private async editComment(layer: PageLayer, o: FabricObject) {
+    const isNew = !o.note;
+    let color = (o.fill as string) || toolSettings.comment.color;
+    const area = h('textarea', { class: 'field comment-text', rows: '5', placeholder: 'Type your comment', 'aria-label': 'Comment' }) as HTMLTextAreaElement;
+    area.value = o.note ?? '';
+    const swatches = COMMENT_COLORS.map(c => {
+      const b = h('button', { type: 'button', class: 'swatch' + (c === color ? ' on' : ''), title: c, 'aria-label': `Colour ${c}`, style: { '--c': c } as any, onclick: () => {
+        color = c;
+        swatches.forEach(s => s.classList.toggle('on', s === b));
+      } });
+      return b;
+    });
+    area.addEventListener('keydown', e => {
+      // Ctrl+Enter saves, as in chat and mail apps.
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) (area.closest('dialog')?.querySelector('.btn.primary') as HTMLButtonElement | null)?.click();
+    });
+    setTimeout(() => area.focus(), 0);
+    const body = h('div', { class: 'comment-edit' }, area, h('div', { class: 'swatches' }, ...swatches));
+    const actions = [
+      ...(isNew ? [] : [{ id: 'delete', label: 'Delete', danger: true }]),
+      { id: 'cancel', label: 'Cancel' },
+      { id: 'save', label: 'Save', primary: true },
+    ];
+    const id = await showDialog({ title: isNew ? 'New comment' : 'Comment', body, actions });
+    const text = area.value.trim();
+    if (!layer.canvas.getObjects().includes(o)) return;
+    if (id === 'delete' || (isNew && (id !== 'save' || !text))) {
+      layer.canvas.remove(o);
+      layer.commit();
+      return;
+    }
+    if (id !== 'save' || (text === (o.note ?? '') && color === o.fill)) return;
+    const next = makeComment(0, 0, text, color);
+    next.set({ left: o.left, top: o.top, originX: o.originX, originY: o.originY, angle: o.angle });
+    toolSettings.comment.color = color;
+    saveToolSettings();
+    this.ann.replace(layer, o, next);
   }
 
   // ================================================================== viewer wiring
@@ -1651,6 +1694,8 @@ export class App {
       ['Annotating', [
         ['A', 'Show or hide the tools'], ['V · L', 'Select · lasso'], ['P · H · E', 'Pen · highlighter · eraser'], ['S · T', 'Shapes · text'], ['K', 'Laser pointer (for presenting)'], ['C', 'Copy an area as a picture'],
         ['Ctrl+E · Ctrl+Shift+G', 'Equation · graph'], ['Ctrl+Z · Ctrl+Y', 'Undo · redo'], ['Ctrl+C · X · V · D', 'Copy · cut · paste · duplicate'],
+        ['A', 'Show or hide the tools'], ['V · L', 'Select · lasso'], ['P · H · E', 'Pen · highlighter · eraser'], ['S · T', 'Shapes · text'],
+        ['N', 'Comment (sticky note)'], ['Ctrl+E · Ctrl+Shift+G', 'Equation · graph'], ['Ctrl+Z · Ctrl+Y', 'Undo · redo'], ['Ctrl+C · X · V · D', 'Copy · cut · paste · duplicate'],
         ['Delete', 'Delete selection'], ['Ctrl+] · Ctrl+[', 'Bring forward · send backward'], ['Space + drag · middle button', 'Pan'],
         ['1 – 9', 'Favourite pens'], ['Shift while drawing shapes', 'Square, circle, 15° angles'], ['Esc', 'Back to reading'],
       ]],
@@ -1838,7 +1883,7 @@ export class App {
     if (ctrl || e.altKey) return;
     // H with text selected while reading highlights that text; otherwise it picks the highlighter.
     if (k === 'h' && !this.ann.annotating && !this.canvas && selectedTextRects(window.getSelection()).size) return run(() => void this.highlightText());
-    const tools: Record<string, ToolName> = { v: 'select', p: 'pen', h: 'highlighter', e: 'eraser', s: 'shape', t: 'text', k: 'laser', c: 'snip' };
+    const tools: Record<string, ToolName> = { v: 'select', p: 'pen', h: 'highlighter', e: 'eraser', s: 'shape', t: 'text', k: 'laser', c: 'snip', n: 'comment' };
     if (tools[k]) return run(() => {
       // P, H, E and K (laser) behave like the title-bar quick tools: no rail. Other tools bring the rail.
       const quick = k === 'p' || k === 'h' || k === 'e' || k === 'k';
