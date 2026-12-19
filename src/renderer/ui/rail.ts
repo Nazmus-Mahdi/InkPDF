@@ -8,6 +8,7 @@ import { HIGHLIGHT_COLORS, INK_COLORS, LASER_COLORS, saveToolSettings, toolSetti
 import type { ToolName } from '../canvas/tool';
 import { clear, h, icon } from './dom';
 import { MAX_FAVS } from '../canvas/settings';
+import { formatScale, measureHook } from '../canvas/tools/measure';
 
 export interface RailActions {
   equation(): void;
@@ -17,6 +18,8 @@ export interface RailActions {
   edit(o: FabricObject): void;
   done(): void;
   activate(tool: ToolName): void;
+  /** Measure: set the scale from a line of known length, or type it. */
+  measureScale(how: 'line' | 'type' | 'paper'): void;
 }
 
 const TOOLS: { name: ToolName; icon: string; label: string; key: string }[] = [
@@ -29,6 +32,7 @@ const TOOLS: { name: ToolName; icon: string; label: string; key: string }[] = [
   { name: 'laser', icon: 'laser', label: 'Laser pointer', key: 'K' },
   { name: 'snip', icon: 'snip', label: 'Copy area as picture', key: 'C' },
   { name: 'comment', icon: 'comment', label: 'Comment', key: 'N' },
+  { name: 'measure', icon: 'measure', label: 'Measure', key: 'M' },
 ];
 
 const SHAPES: { kind: ShapeKind; icon: string; label: string }[] = [
@@ -268,6 +272,11 @@ export class Rail {
     this.positionFlyout();
   }
 
+  /** Draws the open options again (after a setting changed elsewhere). */
+  rerenderFlyout() {
+    if (this.flyoutFor) this.renderFlyout();
+  }
+
   closeFlyout() {
     this.flyoutFor = null;
     this.flyoutAnchor = null;
@@ -366,6 +375,27 @@ export class Rail {
         el.append(
           section('Colour', colorGrid(LASER_COLORS, s.color, c => { s.color = c; rerender(); })),
           h('div', { class: 'fly-note' }, 'Press and move to point. The trail fades by itself and is not saved.'),
+        );
+        break;
+      }
+      case 'measure': {
+        const s = toolSettings.measure;
+        const modes = h('div', { class: 'chips' });
+        for (const [m, label] of [['distance', 'Distance'], ['area', 'Area']] as const) {
+          modes.append(h('button', { type: 'button', class: 'chip' + (s.mode === m ? ' on' : ''), onclick: () => { s.mode = m; rerender(); } }, label));
+        }
+        const scale = measureHook.scale();
+        el.append(
+          section('Measure', modes),
+          section('Colour', colorGrid(INK_COLORS, s.color, c => { s.color = c; rerender(); })),
+          section('Scale', h('div', { class: 'scale-row' },
+            h('span', { class: 'scale-now' }, `${formatScale(scale)} · ${scale.unit}`),
+            h('button', { type: 'button', class: 'chip', onclick: () => this.actions.measureScale('line') }, 'From a line…'),
+            h('button', { type: 'button', class: 'chip', onclick: () => this.actions.measureScale('type') }, 'Type it…'),
+          )),
+          h('div', { class: 'fly-note' }, s.mode === 'area'
+            ? 'Click each corner. Double-click, or click the first corner, to close the area.'
+            : 'Drag along what you want to measure. Hold Shift for steps of 15°.'),
         );
         break;
       }
@@ -469,6 +499,7 @@ function toolColor(name: ToolName) {
     case 'text': return toolSettings.text.color;
     case 'laser': return toolSettings.laser.color;
     case 'comment': return toolSettings.comment.color;
+    case 'measure': return toolSettings.measure.color;
     default: return 'transparent';
   }
 }

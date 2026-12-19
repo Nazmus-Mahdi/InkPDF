@@ -368,6 +368,21 @@ async function buildAnnotation(doc: PDFDocument, page: PDFPage, o: FabricObject,
     return buildFreeText(doc, o, objM, common, opacity, () => imageAppearance(doc, o, toUser, opacity));
   }
 
+  // ---- measurements: a picture of the line or area with its value; the value is also the comment text
+  if (o.kind === 'measure') {
+    const ap = await imageAppearance(doc, o, toUser, opacity);
+    if (!ap) return null;
+    return ctx.obj({
+      ...common,
+      Subtype: 'Stamp',
+      Name: 'Measurement',
+      Rect: ap.box.map(r3),
+      Contents: PDFHexString.fromText(o.measure?.label ?? ''),
+      CA: opacity,
+      AP: { N: ap.ref },
+    });
+  }
+
   // ---- equations, graphs, images: image appearance
   if (o instanceof FabricImage) {
     const ap = await imageAppearance(doc, o, toUser, opacity);

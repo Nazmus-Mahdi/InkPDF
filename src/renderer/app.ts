@@ -36,6 +36,7 @@ import { closeMenu, showDialog, showMenu, toast, type MenuItem } from './ui/over
 import { placeFor, rememberPlace } from './ui/places';
 import { Rail } from './ui/rail';
 import { COMMENT_COLORS, makeComment } from './canvas/tools/comment';
+import { MEASURE_UNITS, PAPER_SCALE, formatScale, formatValue, measureHook, ratioFor, type MeasureScale, type MeasureUnit } from './canvas/tools/measure';
 import { Sidebar } from './ui/sidebar';
 import { FocusLine, type FocusSize } from './ui/focusLine';
 import { TextBar } from './ui/textBar';
@@ -144,6 +145,7 @@ export class App {
     this.buildShell();
     this.applyPageColor();
     this.ruler = new Ruler(this.el.stage);
+    measureHook.scale = () => this.measureScale();
     this.textBar = new TextBar(this.el.stage, () => this.el.container, () => !!this.doc && !this.canvas && !this.ann.annotating, c => void this.highlightText(c));
     this.activate(this.createTab());
     this.focusLine = new FocusLine(this.el.stage);
@@ -327,6 +329,7 @@ export class App {
       edit: o => void this.editObject(this.ann.active!, o),
       done: () => this.setAnnotating(false),
       activate: t => this.useTool(t),
+      measureScale: how => void this.setMeasureScale(how),
     });
     const quick = rail.quickButtons(['pen', 'highlighter', 'eraser']);
     const tab: DocTab = { id: this.nextTabId++, pane, container, view, ann, rail, sidebar, quick, doc: null, dirty: false, canvas: null };
@@ -1373,6 +1376,73 @@ export class App {
     this.setAnnotating(true);
   }
 
+  /** The measure scale of the open document (kept per file on this computer). */
+  private measureScale(): MeasureScale {
+    const key = this.doc?.path ?? '';
+    try {
+      const s = JSON.parse(localStorage.getItem('ink.measureScales') ?? '{}')[key];
+      if (s && Number.isFinite(s.ratio) && s.ratio > 0 && MEASURE_UNITS.includes(s.unit)) return s;
+    } catch { /* fall through */ }
+    return PAPER_SCALE;
+  }
+
+  private saveMeasureScale(s: MeasureScale) {
+    let all: Record<string, MeasureScale> = {};
+    try { all = JSON.parse(localStorage.getItem('ink.measureScales') ?? '{}'); } catch { /* start over */ }
+    const key = this.doc?.path ?? '';
+    if (s.ratio === 1 && s.unit === 'mm') delete all[key];
+    else all[key] = s;
+    // Keep the list short: the 200 most recent files.
+    const keys = Object.keys(all);
+    for (const k of keys.slice(0, Math.max(0, keys.length - 200))) delete all[k];
+    localStorage.setItem('ink.measureScales', JSON.stringify(all));
+    this.rail.rerenderFlyout();
+    toast(s.ratio === 1 && s.unit === 'mm' ? 'Measuring real paper size.' : `Scale set: ${formatScale(s)}, in ${s.unit}.`);
+  }
+
+  /** Sets the scale: from a line drawn over a known length, typed as 1 : N, or back to paper size. */
+  private async setMeasureScale(how: 'line' | 'type' | 'paper') {
+    closeMenu();
+    measureHook.calibrate = null;
+    if (how !== 'paper') this.rail.closeFlyout();
+    if (how === 'paper') return this.saveMeasureScale(PAPER_SCALE);
+    const unitPick = (cur: MeasureUnit) => {
+      const sel = h('select', { class: 'field', 'aria-label': 'Unit' }) as HTMLSelectElement;
+      for (const u of MEASURE_UNITS) sel.append(h('option', { value: u, selected: u === cur }, u));
+      return sel;
+    };
+    const now = this.measureScale();
+    if (how === 'type') {
+      const ratio = h('input', { class: 'field', type: 'number', min: '0', step: 'any', value: String(now.ratio), 'aria-label': 'Scale' }) as HTMLInputElement;
+      const unit = unitPick(now.unit === 'mm' && now.ratio === 1 ? 'm' : now.unit);
+      setTimeout(() => ratio.select(), 0);
+      const body = h('div', { class: 'stack' },
+        h('p', { class: 'msg' }, 'The scale printed on the drawing or map, like 1 : 500. Use 1 to measure the paper itself.'),
+        h('div', { class: 'scale-row' }, h('span', {}, '1 :'), ratio, h('span', {}, 'show in'), unit));
+      const id = await showDialog({ title: 'Measure scale', body, actions: [{ id: 'paper', label: 'Paper size' }, { id: 'cancel', label: 'Cancel' }, { id: 'ok', label: 'Set scale', primary: true }] });
+      if (id === 'paper') return this.saveMeasureScale(PAPER_SCALE);
+      const r = Number(ratio.value);
+      if (id !== 'ok' || !(r > 0)) return;
+      return this.saveMeasureScale({ ratio: r, unit: unit.value as MeasureUnit });
+    }
+    // From a line: draw it, then say how long it really is.
+    this.useTool('measure');
+    toast('Drag a line over something of known length, like the scale bar.', 6000);
+    measureHook.calibrate = lengthPt => void (async () => {
+      const real = h('input', { class: 'field', type: 'number', min: '0', step: 'any', 'aria-label': 'Real length' }) as HTMLInputElement;
+      const unit = unitPick(now.ratio === 1 && now.unit === 'mm' ? 'm' : now.unit);
+      setTimeout(() => real.focus(), 0);
+      const body = h('div', { class: 'stack' },
+        h('p', { class: 'msg' }, `The line is ${formatValue(lengthPt * 25.4 / 72)} mm on the paper. How long is it in real life?`),
+        h('div', { class: 'scale-row' }, real, unit));
+      const id = await showDialog({ title: 'Set the scale', body, actions: [{ id: 'cancel', label: 'Cancel' }, { id: 'ok', label: 'Set scale', primary: true }] });
+      const v = Number(real.value);
+      if (id !== 'ok' || !(v > 0)) return;
+      const u = unit.value as MeasureUnit;
+      this.saveMeasureScale({ ratio: ratioFor(lengthPt, v, u), unit: u });
+    })();
+  }
+
   useTool(t: ToolName) {
     if (!this.doc) return;
     if (!this.ann.annotating) this.setAnnotating(true);
@@ -1915,10 +1985,9 @@ export class App {
       ]],
       ['Handwriting', [['Z', 'Zoom box: write big, the ink lands small']]],
       ['Annotating', [
-        ['A', 'Show or hide the tools'], ['V · L', 'Select · lasso'], ['P · H · E', 'Pen · highlighter · eraser'], ['S · T', 'Shapes · text'], ['K', 'Laser pointer (for presenting)'], ['C', 'Copy an area as a picture'],
-        ['Ctrl+E · Ctrl+Shift+G', 'Equation · graph'], ['Ctrl+Z · Ctrl+Y', 'Undo · redo'], ['Ctrl+C · X · V · D', 'Copy · cut · paste · duplicate'],
         ['A', 'Show or hide the tools'], ['V · L', 'Select · lasso'], ['P · H · E', 'Pen · highlighter · eraser'], ['S · T', 'Shapes · text'],
-        ['N', 'Comment (sticky note)'], ['Ctrl+E · Ctrl+Shift+G', 'Equation · graph'], ['Ctrl+Z · Ctrl+Y', 'Undo · redo'], ['Ctrl+C · X · V · D', 'Copy · cut · paste · duplicate'],
+        ['K', 'Laser pointer (for presenting)'], ['C', 'Copy an area as a picture'], ['N', 'Comment (sticky note)'], ['M', 'Measure lengths and areas'],
+        ['Ctrl+E · Ctrl+Shift+G', 'Equation · graph'], ['Ctrl+Z · Ctrl+Y', 'Undo · redo'], ['Ctrl+C · X · V · D', 'Copy · cut · paste · duplicate'],
         ['Delete', 'Delete selection'], ['Ctrl+] · Ctrl+[', 'Bring forward · send backward'], ['Space + drag · middle button', 'Pan'],
         ['1 – 9', 'Favourite pens'], ['Shift while drawing shapes', 'Square, circle, 15° angles'], ['Esc', 'Back to reading'],
       ]],
@@ -2113,7 +2182,7 @@ export class App {
     if (k === 'r' && !e.shiftKey) return run(() => this.toggleRuler());
     // H with text selected while reading highlights that text; otherwise it picks the highlighter.
     if (k === 'h' && !this.ann.annotating && !this.canvas && selectedTextRects(window.getSelection()).size) return run(() => void this.highlightText());
-    const tools: Record<string, ToolName> = { v: 'select', p: 'pen', h: 'highlighter', e: 'eraser', s: 'shape', t: 'text', k: 'laser', c: 'snip', n: 'comment' };
+    const tools: Record<string, ToolName> = { v: 'select', p: 'pen', h: 'highlighter', e: 'eraser', s: 'shape', t: 'text', k: 'laser', c: 'snip', n: 'comment', m: 'measure' };
     if (tools[k]) return run(() => {
       // P, H, E and K (laser) behave like the title-bar quick tools: no rail. Other tools bring the rail.
       const quick = k === 'p' || k === 'h' || k === 'e' || k === 'k';

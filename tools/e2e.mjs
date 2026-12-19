@@ -2328,6 +2328,102 @@ await app.close();
   await app.close();
 }
 
+// ---------------------------------------------------------------- measure lengths and areas
+{
+  const mFile = path.join(work, 'measure.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), mFile);
+  ({ app, win, errors } = await launch(mFile));
+  const labels = () => win.evaluate(() => (window.__app.ann.snapshot().get(0) ?? []).map(s => JSON.parse(s)).filter(o => o.kind === 'measure').map(o => o.measure.label));
+  const num = l => Number(String(l).replace(/,/g, '').split(' ')[0]);
+  await win.keyboard.press('m');
+  await win.waitForTimeout(200);
+  check('M picks the Measure tool', await win.evaluate(() => window.__app.ann.toolName === 'measure'));
+  const z = await win.evaluate(() => window.__app.ann.layers.get(0).zoom);
+  const b = await pageBox(win, 1);
+  const inch = 72 * z;
+  // 1 inch on the paper, with no scale set: 25.4 mm.
+  await stroke(win, [[b.x + 100, b.y + 420], [b.x + 100 + inch / 2, b.y + 420], [b.x + 100 + inch, b.y + 420]]);
+  let l = await labels();
+  check('a distance on the paper reads in mm (1 inch = 25.4 mm)', l.length === 1 && Math.abs(num(l[0]) - 25.4) < 0.4 && l[0].endsWith(' mm'), l.join());
+  // Type a scale: 1 : 500, in metres. 2 inches → 25.4 m.
+  await win.locator('.rbtn[data-tool="measure"]').click();
+  await win.waitForTimeout(200);
+  if (!(await win.locator('.flyout').isVisible())) { await win.locator('.rbtn[data-tool="measure"]').click(); await win.waitForTimeout(200); }
+  await win.screenshot({ path: path.join(out, '61-measure-options.png') });
+  await win.locator('.flyout .chip', { hasText: 'Type it' }).click();
+  await win.locator('dialog input[type="number"]').fill('500');
+  await win.locator('dialog select').selectOption('m');
+  await win.locator('dialog .btn.primary', { hasText: 'Set scale' }).click();
+  await win.waitForTimeout(300);
+  await stroke(win, [[b.x + 100, b.y + 480], [b.x + 100 + inch, b.y + 480], [b.x + 100 + 2 * inch, b.y + 480]]);
+  l = await labels();
+  check('with a typed scale of 1 : 500, 2 inches read 25.4 m', l.length === 2 && Math.abs(num(l[1]) - 25.4) < 0.4 && l[1].endsWith(' m'), l.join());
+  // Set the scale from a line: 1 inch is 10 m. Then 3 inches read 30 m.
+  await win.locator('.rbtn[data-tool="measure"]').click();
+  await win.waitForTimeout(200);
+  if (!(await win.locator('.flyout').isVisible())) { await win.locator('.rbtn[data-tool="measure"]').click(); await win.waitForTimeout(200); }
+  await win.locator('.flyout .chip', { hasText: 'From a line' }).click();
+  await win.waitForTimeout(200);
+  await stroke(win, [[b.x + 100, b.y + 540], [b.x + 100 + inch / 2, b.y + 540], [b.x + 100 + inch, b.y + 540]]);
+  await win.locator('dialog input[type="number"]').waitFor({ timeout: 3000 });
+  const lineMsg = await win.locator('dialog .msg').first().textContent();
+  await win.locator('dialog input[type="number"]').fill('10');
+  await win.locator('dialog select').selectOption('m');
+  await win.locator('dialog .btn.primary', { hasText: 'Set scale' }).click();
+  await win.waitForTimeout(300);
+  l = await labels();
+  check('the line for the scale is not kept as a measurement', l.length === 2 && /25\.\d+ mm on the paper/.test(lineMsg ?? ''), `${l.join()} | ${lineMsg}`);
+  await stroke(win, [[b.x + 100, b.y + 600], [b.x + 100 + 1.5 * inch, b.y + 600], [b.x + 100 + 3 * inch, b.y + 600]]);
+  l = await labels();
+  check('after setting the scale from a 10 m line, 3 inches read 30 m', l.length === 3 && Math.abs(num(l[2]) - 30) < 0.3, l.join());
+  // Area: a 1-inch square is 10 m × 10 m = 100 m².
+  await win.locator('.rbtn[data-tool="measure"]').click();
+  await win.waitForTimeout(200);
+  if (!(await win.locator('.flyout').isVisible())) { await win.locator('.rbtn[data-tool="measure"]').click(); await win.waitForTimeout(200); }
+  await win.locator('.flyout .chip', { hasText: 'Area' }).click();
+  // Close the options (a click on the page would already be a corner).
+  await win.locator('.rbtn[data-tool="measure"]').click();
+  await win.waitForTimeout(200);
+  const sq = [[b.x + 400, b.y + 400], [b.x + 400 + inch, b.y + 400], [b.x + 400 + inch, b.y + 400 + inch], [b.x + 400, b.y + 400 + inch], [b.x + 400, b.y + 400]];
+  for (const [x, y] of sq) { await win.mouse.click(x, y); await win.waitForTimeout(420); }
+  l = await labels();
+  await win.screenshot({ path: path.join(out, '62-measure.png') });
+  check('clicking the corners of a 1-inch square, then the first one, measures 100 m²', l.length === 4 && Math.abs(num(l[3]) - 100) < 2 && l[3].endsWith(' m²'), l.join());
+  // Double-click closes an area too.
+  const tri = [[b.x + 600, b.y + 400], [b.x + 600 + inch, b.y + 400], [b.x + 600, b.y + 400 + inch]];
+  for (const [x, y] of tri.slice(0, 2)) { await win.mouse.click(x, y); await win.waitForTimeout(420); }
+  await win.mouse.dblclick(tri[2][0], tri[2][1]);
+  await win.waitForTimeout(300);
+  l = await labels();
+  check('a double-click closes an area (half a square: 50 m²)', l.length === 5 && Math.abs(num(l[4]) - 50) < 1.5, l.join());
+  // Saved: other readers see a stamp with the value as its text; reopening keeps them editable.
+  await win.keyboard.press('Control+s');
+  await savedToast(win);
+  check('no errors measuring', errors.length === 0, errors.slice(0, 3).join(' | '));
+  await app.close();
+  {
+    const d = await PDFDocument.load(fs.readFileSync(mFile));
+    const annots = d.getPage(0).node.Annots();
+    const ms = [];
+    for (let i = 0; i < (annots?.size() ?? 0); i++) {
+      const a = annots.lookup(i);
+      if (a.get(PDFName.of('Name'))?.toString() === '/Measurement') ms.push(`${a.lookup(PDFName.of('Contents')).decodeText()}|${a.has(PDFName.of('AP'))}`);
+    }
+    check('measurements save with their value for other readers', ms.length === 5 && ms.every(m => m.endsWith('|true')) && ms.some(m => m.startsWith('100') && m.includes('m²')), ms.join(', '));
+  }
+  ({ app, win, errors } = await launch(mFile));
+  await win.waitForTimeout(400);
+  l = await labels();
+  await win.keyboard.press('m');
+  await win.locator('.rbtn[data-tool="measure"]').click();
+  await win.waitForTimeout(200);
+  if (!(await win.locator('.flyout').isVisible())) { await win.locator('.rbtn[data-tool="measure"]').click(); await win.waitForTimeout(200); }
+  const scaleText = await win.locator('.flyout .scale-now').textContent();
+  check('reopening keeps the measurements and the file\'s scale', l.length === 5 && /1 : 39[34]\.\d/.test(scaleText ?? '') && (scaleText ?? '').includes('m'), `${l.length} | ${scaleText}`);
+  await win.locator('.flyout .chip', { hasText: 'Distance' }).click();
+  await app.close();
+}
+
 // ---------------------------------------------------------------- copy an area as a picture
 {
   const snipFile = path.join(work, 'snip.pdf');

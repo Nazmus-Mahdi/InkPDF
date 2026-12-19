@@ -30,6 +30,7 @@ export const toolSettings = {
   laser: { color: LASER_COLORS[0] },
   snip: { annotations: true },
   comment: { color: '#ffd335' },
+  measure: { mode: 'distance' as 'distance' | 'area', color: INK_COLORS[1] },
   select: { lasso: false, snap: true },
   customColor: '#5c2e91',
 };

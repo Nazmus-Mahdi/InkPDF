@@ -35,6 +35,7 @@ On Linux, run the e2e test as `xvfb-run -a npm test` (Edge screenshots are skipp
 - Signature (`ui/signature.ts`): the pad draws with perfect-freehand; the PNG (4× the pad, cropped to the ink) is kept in localStorage `ink.signature` only, and placed as an ordinary `kind: 'image'` object 160 pt wide.
 - `src/renderer/styles.css` — all styling, light/dark via variables.
 - Sticky-note comments (`tools/comment.ts`): a fixed-size speech-bubble `Path` with `kind: 'comment'` and the text in the custom property `note`; saved as `/Text` annotations (`/Name /Comment`, NoZoom/NoRotate) with our icon as appearance. The editor opens 60 ms after the click so the click can't land on the dialog backdrop.
+- Measure (`tools/measure.ts`): a locked-size `Group` (path + end ticks + label) with `kind: 'measure'` and `measure: { pts, closed, label }`; saved as a picture `/Stamp` named `Measurement` with the value as `/Contents`. Scene units are points, so paper mm = pt × 25.4/72; the scale (`{ ratio, unit }`, 1 mm on paper = ratio mm) is kept per file path in localStorage `ink.measureScales`. `measureHook.calibrate` makes the next distance set the scale instead of being kept.
 
 ## Invariants (break these and saved files go wrong)
 
