@@ -47,6 +47,7 @@ PDFs you open in Edge from the web are not affected.
 | Notes list | More → Notes list, or the **Notes** tab in the sidebar. It lists every annotation by page, with its type, colour and text (highlights show the words they cover). Click one to jump to it. **Export…** (also in the More menu) saves the list as a Markdown file |
 | Start annotating | A or the **Annotate** button (shows the tool rail), or hover the right edge |
 | Quick pen / highlighter / eraser | The three buttons in the top bar, or P / H / E. These draw without opening the side rail. Esc or the Annotate button stops drawing |
+| Write small by hand (zoom box) | Z, or More → Zoom box. A strip opens at the bottom and a dashed box sits on the page. Write big in the strip and the ink lands small inside the box, with the pen or highlighter you picked. Writing near the strip's right end moves the box along; ↵ starts a new line under the first one, and it goes on to the next page at the bottom. Drag the blue dot to move the box; the magnifier buttons make the writing bigger or smaller. Z or × closes it. Not in infinite canvas documents |
 | Tool options | Click the active tool again (the options drop down under a top-bar button), or right-click any tool |
 | Save / save a copy | Ctrl+S / Ctrl+Shift+S |
 | Save a smaller copy | More → Save a smaller copy…: big pictures are scaled down and stored as JPEG (**Balanced** about 200 dpi, **Smallest** about 130 dpi). Text, drawings and your notes stay sharp and editable; the open file is not changed |
