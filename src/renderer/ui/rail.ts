@@ -312,6 +312,7 @@ export class Rail {
         el.append(
           section('Colour', colorGrid(INK_COLORS, s.color, c => { s.color = c; rerender(); })),
           section('Thickness', slider(0.5, 16, 0.5, s.size, v => { s.size = v; saveToolSettings(); }, v => v.toFixed(1) + ' pt', s.color)),
+          switchRow('Hold to make shapes', s.hold, v => { s.hold = v; saveToolSettings(); }),
         );
         break;
       }
@@ -321,6 +322,7 @@ export class Rail {
           section('Colour', colorGrid(HIGHLIGHT_COLORS, s.color, c => { s.color = c; rerender(); })),
           section('Thickness', slider(4, 40, 1, s.size, v => { s.size = v; saveToolSettings(); }, v => v + ' pt', s.color)),
           section('Opacity', slider(0.15, 0.8, 0.05, s.opacity, v => { s.opacity = v; saveToolSettings(); }, v => Math.round(v * 100) + '%')),
+          switchRow('Hold to straighten', s.hold, v => { s.hold = v; saveToolSettings(); }),
         );
         break;
       }

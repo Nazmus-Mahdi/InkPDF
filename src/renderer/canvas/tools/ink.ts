@@ -9,6 +9,12 @@ import { isDark } from '../surface';
 import type { InkData } from '../props';
 import { toolSettings } from '../settings';
 import type { Tool } from '../tool';
+import { recognize, type Recognized } from '../recognize';
+import { makePolygon, makeShape, type ShapeStyle } from './shapes';
+
+/** Keep the pen this still (screen px) for this long (ms) to turn the stroke into a shape. */
+const HOLD_PX = 4;
+const HOLD_MS = 550;
 
 export function strokeOptions(d: Pick<InkData, 'size' | 'thinning' | 'simulate'>, last = true) {
   return {
@@ -96,13 +102,64 @@ export class InkTool implements Tool {
   private pts: number[][] = [];
   private simulate = true;
   private active = false;
+  /** Set once a held stroke has been recognized; the stroke is then drawn as this. */
+  private shape: Recognized | null = null;
+  private still: { x: number; y: number } | null = null;
+  private holdTimer: number | undefined;
 
   constructor(readonly name: 'pen' | 'highlighter', private board: Board) {}
 
   activate() {}
   deactivate(b: Board) {
     this.active = false;
+    this.shape = null;
+    clearTimeout(this.holdTimer);
     b.clearTop();
+  }
+
+  private get holdOn() {
+    return this.name === 'pen' ? toolSettings.pen.hold : toolSettings.highlighter.hold;
+  }
+
+  /** Restarts the hold timer whenever the pen moves more than HOLD_PX. */
+  private watchHold(p: { x: number; y: number }) {
+    if (!this.holdOn || this.shape) return;
+    const tol = HOLD_PX / this.board.zoom;
+    if (this.still && Math.hypot(p.x - this.still.x, p.y - this.still.y) <= tol) return;
+    this.still = { x: p.x, y: p.y };
+    clearTimeout(this.holdTimer);
+    this.holdTimer = setTimeout(() => this.onHold(), HOLD_MS) as unknown as number;
+  }
+
+  private onHold() {
+    if (!this.active || this.shape) return;
+    const pts = this.pts.map(p => ({ x: p[0], y: p[1] }));
+    const r = recognize(pts, 12 / this.board.zoom);
+    if (!r) return;
+    // The highlighter only straightens; it has no shapes.
+    if (this.name === 'highlighter' && r.kind !== 'line') return;
+    this.shape = r;
+    this.draw();
+  }
+
+  private shapeStyle(): ShapeStyle {
+    return { color: toolSettings.pen.color, size: toolSettings.pen.size, fill: false };
+  }
+
+  /** Points of a straight stroke from a to b, for the highlighter. */
+  private straight(a: { x: number; y: number }, b: { x: number; y: number }): number[][] {
+    const n = Math.max(2, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 2));
+    const out: number[][] = [];
+    for (let i = 0; i <= n; i++) out.push([a.x + ((b.x - a.x) * i) / n, a.y + ((b.y - a.y) * i) / n, 0.5]);
+    return out;
+  }
+
+  private shapeObject(r: Recognized): FabricObject | null {
+    if (this.name === 'highlighter') {
+      return r.kind === 'line' ? makeInkPath(this.straight(r.a, r.b), this.data(), this.style()) : null;
+    }
+    if (r.kind === 'polygon') return makePolygon(r.pts, this.shapeStyle());
+    return makeShape(r.kind, r.a, r.b, this.shapeStyle());
   }
 
   private data() {
@@ -128,22 +185,37 @@ export class InkTool implements Tool {
     this.simulate = e.pointerType !== 'pen';
     this.pts = [[p.x, p.y, p.pressure]];
     this.active = true;
+    this.shape = null;
+    this.still = null;
+    this.watchHold(p);
     this.draw();
   }
 
   move(_e: PointerEvent, pts: { x: number; y: number; pressure: number }[]) {
     if (!this.active) return;
+    if (this.shape) {
+      // After the snap, a line's far end still follows the pen.
+      if (this.shape.kind === 'line' && pts.length) {
+        const q = pts[pts.length - 1];
+        this.shape = { kind: 'line', a: this.shape.a, b: { x: q.x, y: q.y } };
+        this.draw();
+      }
+      return;
+    }
     for (const p of pts) this.pts.push([p.x, p.y, p.pressure]);
+    if (pts.length) this.watchHold(pts[pts.length - 1]);
     this.draw();
   }
 
   up() {
     if (!this.active) return;
     this.active = false;
-    const path = makeInkPath(this.pts, this.data(), this.style());
+    clearTimeout(this.holdTimer);
+    const obj = this.shape ? this.shapeObject(this.shape) : makeInkPath(this.pts, this.data(), this.style());
+    this.shape = null;
     this.board.clearTop();
-    if (path) {
-      this.board.canvas.add(path);
+    if (obj) {
+      this.board.canvas.add(obj);
       this.board.commit();
     }
     this.pts = [];
@@ -151,7 +223,40 @@ export class InkTool implements Tool {
 
   private draw() {
     const ctx = this.board.topContext();
+    if (this.shape && this.name === 'pen') {
+      const r = this.shape;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = toolSettings.pen.size;
+      ctx.strokeStyle = toolSettings.pen.color;
+      ctx.beginPath();
+      if (r.kind === 'polygon') {
+        r.pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        ctx.closePath();
+      } else if (r.kind === 'line') {
+        ctx.moveTo(r.a.x, r.a.y);
+        ctx.lineTo(r.b.x, r.b.y);
+      } else {
+        const x = Math.min(r.a.x, r.b.x), y = Math.min(r.a.y, r.b.y);
+        const w = Math.abs(r.b.x - r.a.x), h = Math.abs(r.b.y - r.a.y);
+        if (r.kind === 'rect') ctx.rect(x, y, w, h);
+        else ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+      }
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
     const st = this.style();
+    if (this.shape && this.shape.kind === 'line') {
+      const d = outlineToSvg(getStroke(this.straight(this.shape.a, this.shape.b), strokeOptions(this.data())));
+      if (d) {
+        ctx.globalAlpha = st.opacity;
+        ctx.fillStyle = st.color;
+        ctx.fill(new Path2D(d));
+      }
+      ctx.restore();
+      return;
+    }
     const d = outlineToSvg(getStroke(this.pts, strokeOptions(this.data(), false)));
     if (d) {
       ctx.globalAlpha = st.opacity;

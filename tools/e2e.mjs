@@ -1294,6 +1294,90 @@ await app.close();
   check('a file that fails to open is not added to Recent', !names.includes('not-really.pdf') && names.length > 0, names.join(', '));
 }
 
+// ---------------------------------------------------------------- hold to make shapes
+{
+  const shapesFile = path.join(work, 'held-shapes.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), shapesFile);
+  ({ app, win, errors } = await launch(shapesFile));
+  // Draws through the points, then keeps the mouse still before letting go.
+  async function held(pts, ms = 800) {
+    await win.mouse.move(pts[0][0], pts[0][1]);
+    await win.mouse.down();
+    for (const [x, y] of pts.slice(1)) await win.mouse.move(x, y, { steps: 6 });
+    await win.waitForTimeout(ms);
+    await win.mouse.up();
+    await win.waitForTimeout(120);
+  }
+  const lastObj = () => win.evaluate(() => { const l = window.__app.ann.snapshot().get(0) ?? []; return l.length ? JSON.parse(l[l.length - 1]) : null; });
+  const wob = (x, y, i) => [x + ((i * 7) % 5) - 2, y + ((i * 11) % 5) - 2];
+  const outline = (vs, n = 6) => { const o = []; const list = [...vs, vs[0]]; for (let i = 0; i < list.length - 1; i++) for (let j = 0; j < n; j++) o.push(wob(list[i][0] + (list[i + 1][0] - list[i][0]) * j / n, list[i][1] + (list[i + 1][1] - list[i][1]) * j / n, i * n + j)); o.push(list[list.length - 1]); return o; };
+  b = await pageBox(win, 1);
+  await win.keyboard.press('p');
+  await held(outline([[b.x + 80, b.y + 120], [b.x + 260, b.y + 120], [b.x + 260, b.y + 220], [b.x + 80, b.y + 220]]));
+  const hr = await lastObj();
+  const penColor0 = await win.evaluate(() => JSON.parse(localStorage.getItem('ink.toolSettings') ?? '{}').pen?.color ?? '#1f1f1f');
+  check('held rough rectangle becomes a clean rectangle in the pen colour', hr?.kind === 'shape' && hr.type === 'Rect' && hr.stroke === penColor0 && Math.abs(hr.width - 180 / (b.width / 612)) < 20, `${hr?.kind}/${hr?.type} ${hr?.stroke} w=${hr?.width?.toFixed(1)}`);
+  const circle = Array.from({ length: 33 }, (_, i) => { const a = (i / 32) * 2 * Math.PI * 1.03; return wob(b.x + 420 + 70 * Math.cos(a), b.y + 170 + 60 * Math.sin(a), i); });
+  await held(circle);
+  const he = await lastObj();
+  check('held rough circle becomes an ellipse', he?.kind === 'shape' && he.type === 'Ellipse', `${he?.kind}/${he?.type}`);
+  await held(outline([[b.x + 170, b.y + 300], [b.x + 260, b.y + 440], [b.x + 80, b.y + 440]]));
+  const ht = await lastObj();
+  const tri = ht?.type === 'Path' && ht.path.filter(c => c[0] === 'L').length === 2 && ht.path.some(c => c[0] === 'Z' || c[0] === 'z');
+  check('held rough triangle becomes a three-corner polygon', ht?.kind === 'shape' && tri, `${ht?.kind}/${ht?.type} ${JSON.stringify(ht?.path?.map(c => c[0]))}`);
+  await held([[b.x + 330, b.y + 300], ...Array.from({ length: 12 }, (_, i) => wob(b.x + 330 + i * 18, b.y + 300 + i * 9, i))]);
+  const hl = await lastObj();
+  check('held wobbly stroke becomes a straight line', hl?.kind === 'shape' && hl.type === 'Path' && hl.path.length === 2, `${hl?.kind}/${hl?.type} cmds=${hl?.path?.length}`);
+  const beforeQuick = (await counts(win))[0];
+  await stroke(win, outline([[b.x + 80, b.y + 500], [b.x + 260, b.y + 500], [b.x + 260, b.y + 600], [b.x + 80, b.y + 600]]));
+  const hq = await lastObj();
+  check('a stroke without the hold stays handwriting', hq?.kind === 'ink' && (await counts(win))[0] === beforeQuick + 1, `${hq?.kind}`);
+  await win.keyboard.press('Control+z');
+  // Highlighter: hold straightens the stroke.
+  await win.keyboard.press('h');
+  await held(Array.from({ length: 14 }, (_, i) => wob(b.x + 330 + i * 15, b.y + 520 + (i % 3) * 3, i)));
+  const hh = await lastObj();
+  const flat = hh?.ink?.pts ? (() => { const p = hh.ink.pts; let worst = 0; const [x0, y0] = [p[0], p[1]], [x1, y1] = [p[p.length - 3], p[p.length - 2]]; for (let i = 0; i < p.length; i += 3) worst = Math.max(worst, Math.abs((x1 - x0) * (y0 - p[i + 1]) - (x0 - p[i]) * (y1 - y0)) / Math.hypot(x1 - x0, y1 - y0)); return worst; })() : 99;
+  check('held highlighter stroke is straightened', hh?.kind === 'highlight' && flat < 0.05, `${hh?.kind}, off line by ${flat.toFixed(3)} pt`);
+  // The switch in the pen options turns it off.
+  await win.keyboard.press('p');
+  await win.locator('.quick .qt[data-tool="pen"]').click();
+  await win.waitForTimeout(250);
+  const sw = win.locator('.flyout .switch-row', { hasText: 'Hold to make shapes' });
+  const swShown = await sw.isVisible();
+  if (swShown) await sw.locator('input').uncheck({ force: true });
+  await win.locator('.quick .qt[data-tool="pen"]').click();
+  await win.waitForTimeout(250);
+  await held(outline([[b.x + 80, b.y + 640], [b.x + 260, b.y + 640], [b.x + 260, b.y + 720], [b.x + 80, b.y + 720]]));
+  const hoff = await lastObj();
+  check('hold to make shapes can be switched off', swShown && hoff?.kind === 'ink', `switch shown=${swShown}, made ${hoff?.kind}`);
+  if (swShown) {
+    await win.locator('.quick .qt[data-tool="pen"]').click();
+    await win.waitForTimeout(250);
+    await win.locator('.flyout .switch-row', { hasText: 'Hold to make shapes' }).locator('input').check({ force: true });
+    await win.locator('.quick .qt[data-tool="pen"]').click();
+  }
+  await win.screenshot({ path: path.join(out, '40-held-shapes.png') });
+  const heldTotal = (await counts(win))[0];
+  await win.keyboard.press('Control+s');
+  await win.waitForTimeout(1500);
+  check('no errors with held shapes', errors.length === 0, errors.slice(0, 3).join(' | '));
+  await app.close();
+  {
+    const d = await PDFDocument.load(fs.readFileSync(shapesFile));
+    const annots = d.getPage(0).node.Annots();
+    const subs = [];
+    for (let i = 0; i < (annots?.size() ?? 0); i++) subs.push(annots.lookup(i).get(PDFName.of('Subtype')).toString().slice(1));
+    check('held shapes save as Square, Circle, Polygon and Line annotations', ['Square', 'Circle', 'Polygon', 'Line'].every(x => subs.includes(x)) && subs.length === heldTotal, subs.join(','));
+  }
+  ({ app, win, errors } = await launch(shapesFile));
+  await win.waitForTimeout(600);
+  const heldBack = await win.evaluate(() => (window.__app.ann.snapshot().get(0) ?? []).map(s => JSON.parse(s)).filter(o => o.kind === 'shape').map(o => o.type).sort().join(','));
+  check('held shapes reopen as editable shapes', heldBack === 'Ellipse,Path,Path,Rect', heldBack);
+  await win.screenshot({ path: path.join(out, '41-held-shapes-reopened.png') });
+  await app.close();
+}
+
 // ---------------------------------------------------------------- other readers: Microsoft Edge
 // Screenshots only (no checks): skipped where Edge is not installed, e.g. on Linux.
 const browser = await chromium.launch({ channel: 'msedge', headless: false, args: ['--window-position=-2400,0'] }).catch(() => null);
