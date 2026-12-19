@@ -85,6 +85,7 @@ PDFs you open in Edge from the web are not affected.
 | Equation | Ctrl+E | LaTeX with live preview |
 | Graph | Ctrl+Shift+G | Plots functions with math.js |
 | Comment | N | Click the page to pin a sticky note and type a comment (Ctrl+Enter saves). Double-click a note to edit it, change its colour or delete it. Saved as standard PDF sticky notes, so Edge and Acrobat show them; listed in the Notes list |
+| Measure | M | Lengths and areas on drawings, plans and maps. Drag for a distance; pick **Area** and click each corner (double-click, or click the first corner, to close it). Without a scale it measures the paper in mm. Set the scale in its options: **Type it…** (like 1 : 500, in m) or **From a line…** (drag over the scale bar and say how long it is). The scale is remembered for each file on this computer. Measurements save as stamps that show the value in other readers too |
 | Image | rail button, Ctrl+V, or drop | The button offers **From file…** or **Paste from clipboard**. Ctrl+V pastes a copied picture or screenshot, even while reading |
 | Signature | rail button or More → Add to page → Signature… | Draw your signature once (black or blue); it is kept on this computer only. After that, one click places it on the page; move and resize it like a picture. **Forget my signature** removes it |
 

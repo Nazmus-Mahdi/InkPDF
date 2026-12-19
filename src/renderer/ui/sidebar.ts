@@ -394,7 +394,7 @@ function kindOf(kind: string): NoteKind {
   if (kind === 'highlight' || kind === 'texthl') return 'highlight';
   if (kind === 'ink') return 'ink';
   if (kind === 'text' || kind === 'comment') return 'text';
-  if (kind === 'shape') return 'shape';
+  if (kind === 'shape' || kind === 'measure') return 'shape';
   return 'picture';
 }
 
