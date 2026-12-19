@@ -30,6 +30,7 @@ import { Sidebar } from './ui/sidebar';
 import { TextBar } from './ui/textBar';
 import { forgetSignature, savedSignature, signatureDialog } from './ui/signature';
 import { selectedTextRects } from './canvas/textHighlight';
+import { Ruler } from './ui/ruler';
 
 declare global {
   interface Window {
@@ -78,6 +79,8 @@ export class App {
   private root = document.getElementById('app')!;
   private busy = false;
   private textBar!: TextBar;
+  /** The see-through straightedge for drawing straight lines (R). */
+  private ruler!: Ruler;
   private tabs: DocTab[] = [];
   private tab!: DocTab;
   private nextTabId = 1;
@@ -127,6 +130,7 @@ export class App {
     loadToolSettings();
     this.buildShell();
     this.applyPageColor();
+    this.ruler = new Ruler(this.el.stage);
     this.textBar = new TextBar(this.el.stage, () => this.el.container, () => !!this.doc && !this.canvas && !this.ann.annotating, c => void this.highlightText(c));
     this.activate(this.createTab());
     this.wireWindow();
@@ -1535,6 +1539,16 @@ export class App {
     tab.ann.on('capture', ({ layer, rect }: { layer: PageLayer; rect: Box }) => void this.copyArea(layer, rect));
   }
 
+  /** R: shows or hides the ruler. Showing it starts the pen, like P, if you are reading. */
+  toggleRuler(on = !this.ruler.visible) {
+    if (!this.doc) return;
+    if (on && !this.ann.annotating) {
+      this.rail.quiet = true;
+      this.useTool('pen');
+    }
+    this.ruler.toggle(on);
+  }
+
   private toggleSidebar() {
     const open = !this.root.classList.contains('side-open');
     this.root.classList.toggle('side-open', open);
@@ -1616,6 +1630,7 @@ export class App {
         { label: 'Export notes…', icon: 'export', disabled: !has, action: () => void this.exportNotes() },
         { label: 'Signature…', icon: 'signature', disabled: !has, action: () => void this.signatureMenu(this.el.more) },
       ]),
+      { label: 'Ruler', icon: 'ruler', hint: 'R', checked: this.ruler.visible ? true : undefined, disabled: !has, action: () => this.toggleRuler() },
       { label: 'Full screen', icon: 'fullscreen', hint: 'F11', action: () => this.toggleFullScreen() },
       { label: 'Show in folder', icon: 'folderOpen', disabled: !has || !this.doc?.path, action: () => void api.showInFolder(this.doc!.path) },
       { separator: true },
@@ -1684,7 +1699,7 @@ export class App {
   private showShortcuts() {
     const groups: [string, [string, string][]][] = [
       ['Reading', [
-        ['Ctrl+O', 'Open'], ['Ctrl+Shift+N', 'New PDF (pages or infinite canvas)'], ['Ctrl+S', 'Save'], ['Ctrl+Shift+S', 'Save a copy'], ['Ctrl+P', 'Print'],
+        ['Ctrl+O', 'Open'], ['Ctrl+Shift+N', 'New PDF (pages or infinite canvas)'], ['Ctrl+S', 'Save'], ['Ctrl+Shift+S', 'Save a copy'], ['Ctrl+P', 'Print'], ['R', 'Ruler (strokes along its edge are straight)'],
         ['Ctrl+F · F3', 'Find · next match'], ['Ctrl + wheel · Ctrl+= / −', 'Zoom'], ['Ctrl+0', 'Fit to width'],
         ['Page Up / Down · Home / End', 'Move through pages'], ['Ctrl+G', 'Go to page'], ['Ctrl+D', 'Bookmark this page (again removes it)'], ['H', 'Highlight selected text'],
       ]],
@@ -1881,6 +1896,7 @@ export class App {
     // Ctrl+D duplicates a selection (above); with nothing selected it bookmarks the page.
     if (ctrl && k === 'd' && !this.canvas) return run(() => void this.toggleBookmark());
     if (ctrl || e.altKey) return;
+    if (k === 'r' && !e.shiftKey) return run(() => this.toggleRuler());
     // H with text selected while reading highlights that text; otherwise it picks the highlighter.
     if (k === 'h' && !this.ann.annotating && !this.canvas && selectedTextRects(window.getSelection()).size) return run(() => void this.highlightText());
     const tools: Record<string, ToolName> = { v: 'select', p: 'pen', h: 'highlighter', e: 'eraser', s: 'shape', t: 'text', k: 'laser', c: 'snip', n: 'comment' };

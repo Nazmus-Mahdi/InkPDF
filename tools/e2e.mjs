@@ -87,6 +87,64 @@ async function stroke(win, pts) {
   await win.waitForTimeout(120);
 }
 
+// ---------------------------------------------------------------- ruler
+{
+  const rulerFile = path.join(work, 'ruler.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), rulerFile);
+  const r0 = await launch(rulerFile);
+  const rw = r0.win;
+  await rw.keyboard.press('r');
+  await rw.waitForTimeout(300);
+  const st = await rw.evaluate(() => ({ tool: window.__app.ann.toolName, on: window.__app.ann.annotating, shown: !!document.querySelector('.ruler')?.offsetParent }));
+  check('R shows the ruler and starts the pen', st.on && st.tool === 'pen' && st.shown, JSON.stringify(st));
+  const box = await rw.locator('.ruler').boundingBox();
+  const lastInk = () => rw.evaluate(() => { const all = [...window.__app.ann.layers.values()].flatMap(l => l.canvas.getObjects()); const o = all[all.length - 1]; const p = o.ink.pts; const pts = []; for (let i = 0; i < p.length; i += 3) pts.push([p[i], p[i + 1]]); return pts; });
+  const offLine = pts => { const [a, b] = [pts[0], pts[pts.length - 1]]; const len = Math.hypot(b[0] - a[0], b[1] - a[1]); let w = 0; for (const q of pts) w = Math.max(w, Math.abs((b[0] - a[0]) * (a[1] - q[1]) - (a[0] - q[0]) * (b[1] - a[1])) / len); return { w, len, ang: Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI }; };
+  // A wobbly stroke just above the ruler's top edge.
+  const y0 = box.y - 10;
+  await stroke(rw, Array.from({ length: 10 }, (_, i) => [box.x + 80 + i * 45, y0 + (i % 2 ? -7 : 5)]));
+  const f1 = offLine(await lastInk());
+  check('a stroke beside the ruler is drawn straight along its edge', f1.w < 0.01 && Math.abs(f1.ang) < 0.5 && f1.len > 200, JSON.stringify(f1));
+  // Turn it to 30° with the handle and Shift (15° steps), then draw again.
+  const hb = await rw.locator('.ruler-handle').boundingBox();
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  await rw.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+  await rw.mouse.down();
+  await rw.keyboard.down('Shift');
+  const r = 360, a = 31 * Math.PI / 180;
+  await rw.mouse.move(cx + r * Math.cos(a), cy + r * Math.sin(a), { steps: 8 });
+  await rw.mouse.up();
+  await rw.keyboard.up('Shift');
+  await rw.waitForTimeout(200);
+  const label = await rw.locator('.ruler-angle').textContent();
+  // A point just outside the top edge, near the centre, along the turned ruler.
+  const t = 30 * Math.PI / 180, nx = -Math.sin(t), ny = Math.cos(t), ux = Math.cos(t), uy = Math.sin(t);
+  const ex = cx - (box.height / 2 + 10) * nx, ey = cy - (box.height / 2 + 10) * ny;
+  await stroke(rw, Array.from({ length: 8 }, (_, i) => [ex + (i - 3) * 40 * ux + (i % 2 ? 6 : -4), ey + (i - 3) * 40 * uy]));
+  const f2 = offLine(await lastInk());
+  const zoomAng = f2.ang; // the page is not turned, so scene angles equal screen angles
+  check('the ruler turns in 15° steps with Shift, and strokes follow the new angle', label === '30°' && f2.w < 0.01 && Math.abs(zoomAng - 30) < 0.5, JSON.stringify({ label, ...f2 }));
+  // Far from the ruler, the pen draws freely.
+  const pb = await pageBox(rw, 1);
+  await stroke(rw, [[pb.x + 100, pb.y + 100], [pb.x + 150, pb.y + 130], [pb.x + 200, pb.y + 100], [pb.x + 250, pb.y + 140]]);
+  check('away from the ruler the pen draws freely', offLine(await lastInk()).w > 5);
+  // Drag the ruler body to move it.
+  await rw.mouse.move(cx, cy + 4);
+  await rw.mouse.down();
+  await rw.mouse.move(cx + 60, cy + 120, { steps: 5 });
+  await rw.mouse.up();
+  const box2 = await rw.locator('.ruler-ticks').boundingBox();
+  await rw.screenshot({ path: path.join(out, '48-ruler.png') });
+  await rw.keyboard.press('r');
+  await rw.waitForTimeout(200);
+  const hidden = await rw.evaluate(() => !document.querySelector('.ruler')?.offsetParent);
+  check('the ruler can be dragged, and R hides it again', Math.abs(box2.y + box2.height / 2 - (cy + 116)) < 6 && hidden, JSON.stringify({ moved: box2.y + box2.height / 2 - cy, hidden }));
+  check('no errors with the ruler', r0.errors.length === 0, r0.errors.slice(0, 3).join(' | '));
+  await rw.keyboard.press('Control+s');
+  await rw.waitForTimeout(1200);
+  await r0.app.close();
+}
+
 // ---------------------------------------------------------------- tabs: several PDFs in one window (fresh copies, nothing is saved)
 {
   const { app, win, errors } = await launch(five);
