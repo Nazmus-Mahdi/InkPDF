@@ -16,6 +16,8 @@ export const toolSettings = {
     color: INK_COLORS[0],
     size: 2,
     hold: true,
+    /** Scribble over your writing to erase it. */
+    scribble: true,
     /** Favourite pens: one click (or keys 1 to 9) picks the colour and thickness. */
     favs: [
       { color: INK_COLORS[0], size: 1.5 },

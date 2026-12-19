@@ -2761,6 +2761,69 @@ await app.close();
   await app.close();
 }
 
+// ---------------------------------------------------------------- scribble to erase
+{
+  const sFile = path.join(work, 'scribble.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), sFile);
+  ({ app, win, errors } = await launch(sFile));
+  b = await pageBox(win, 1);
+  await win.keyboard.press('p');
+  const n = async () => (await counts(win))[0] ?? 0;
+  const objs = () => win.evaluate(() => (window.__app.ann.snapshot().get(0) ?? []).map(s => JSON.parse(s)));
+  // Handwriting "mmm": humps that move on across the page.
+  const mmm = [];
+  for (let i = 0; i <= 36; i++) { const t = i / 36; mmm.push([b.x + 80 + t * 150, b.y + 150 - Math.abs(Math.sin(t * Math.PI * 3)) * 22]); }
+  await stroke(win, mmm);
+  // A long line.
+  await stroke(win, Array.from({ length: 16 }, (_, i) => [b.x + 80 + i * 20, b.y + 250 + (i % 2)]));
+  // A word to scrub out: loops along one line.
+  const word = [];
+  for (let i = 0; i <= 30; i++) { const t = i / 30; word.push([b.x + 100 + t * 110 + 8 * Math.cos(t * 10 * Math.PI), b.y + 400 + 9 * Math.sin(t * 10 * Math.PI)]); }
+  await stroke(win, word);
+  const written = await n();
+  check('normal writing and a long line stay as ink', written === 3 && (await objs()).every(o => o.kind === 'ink'), `${written} objects`);
+  // Scrub back and forth over the word, slowly moving down.
+  const scrub = [];
+  for (let i = 0; i < 8; i++) scrub.push([b.x + (i % 2 ? 235 : 85), b.y + 386 + i * 4]);
+  await stroke(win, scrub);
+  const afterScrub = await objs();
+  check('scribbling over a word erases it, and the scribble is not kept', afterScrub.length === 2 && afterScrub.every(o => o.kind === 'ink'), `${afterScrub.length} left`);
+  await win.keyboard.press('Control+z');
+  await win.waitForTimeout(300);
+  check('Undo brings the scribbled-out word back', (await n()) === 3, `${await n()}`);
+  // Shading over the long line: hatching that moves on along the line is kept, and the line stays.
+  const hatch = [];
+  for (let i = 0; i < 16; i++) hatch.push([b.x + 90 + i * 14, b.y + (i % 2 ? 265 : 235)]);
+  await stroke(win, hatch);
+  check('shading over ink is kept and erases nothing', (await n()) === 4, `${await n()}`);
+  // A zig-zag over empty paper stays as ink.
+  const zig = [];
+  for (let i = 0; i < 8; i++) zig.push([b.x + (i % 2 ? 260 : 100), b.y + 560 + i * 4]);
+  await stroke(win, zig);
+  check('a scribble over empty paper stays as ink', (await n()) === 5, `${await n()}`);
+  // The switch in the pen options turns it off.
+  await win.locator('.quick .qt[data-tool="pen"]').click();
+  await win.waitForTimeout(250);
+  const sw = win.locator('.flyout .switch-row', { hasText: 'Scribble to erase' });
+  const swShown = await sw.isVisible();
+  if (swShown) await sw.locator('input').uncheck({ force: true });
+  await win.locator('.quick .qt[data-tool="pen"]').click();
+  await win.waitForTimeout(250);
+  await stroke(win, scrub);
+  check('scribble to erase can be switched off', swShown && (await n()) === 6, `switch shown=${swShown}, ${await n()} objects`);
+  if (swShown) {
+    await win.locator('.quick .qt[data-tool="pen"]').click();
+    await win.waitForTimeout(250);
+    await win.locator('.flyout .switch-row', { hasText: 'Scribble to erase' }).locator('input').check({ force: true });
+    await win.locator('.quick .qt[data-tool="pen"]').click();
+  }
+  await win.screenshot({ path: path.join(out, '42-scribble.png') });
+  check('no errors with scribble to erase', errors.length === 0, errors.slice(0, 3).join(' | '));
+  await win.keyboard.press('Control+s');
+  await win.waitForTimeout(1200);
+  await app.close();
+}
+
 // ---------------------------------------------------------------- other readers: Microsoft Edge
 // Screenshots only (no checks): skipped where Edge is not installed, e.g. on Linux.
 const browser = await chromium.launch({ channel: 'msedge', headless: false, args: ['--window-position=-2400,0'] }).catch(() => null);

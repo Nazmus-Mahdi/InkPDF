@@ -330,6 +330,7 @@ export class Rail {
           section('Colour', colorGrid(INK_COLORS, s.color, c => { s.color = c; rerender(); })),
           section('Thickness', slider(0.5, 16, 0.5, s.size, v => { s.size = v; saveToolSettings(); }, v => v.toFixed(1) + ' pt', s.color)),
           switchRow('Hold to make shapes', s.hold, v => { s.hold = v; saveToolSettings(); }),
+          switchRow('Scribble to erase', s.scribble, v => { s.scribble = v; saveToolSettings(); }),
           section('Favourites', penFavourites(rerender)),
         );
         break;
