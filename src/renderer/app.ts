@@ -16,6 +16,7 @@ import { insertPageDialog, newDocDialog } from './ui/pageDialogs';
 import { pdfjsLib } from './pdf/pdfjs';
 import { describePages, extractPages, insertPdf, parsePageRange, unmarkInk } from './pdf/combine';
 import { DocViewer } from './pdf/viewer';
+import { cleanBookmarks, remapBookmarks, type Bookmark } from './pdf/bookmarks';
 import { movePage as movePageInDoc } from './pdf/templates';
 import { TabBar } from './ui/tabbar';
 import { clear, h, icon } from './ui/dom';
@@ -45,6 +46,8 @@ interface OpenDoc {
   base: Uint8Array;
   password?: string;
   hadInk: boolean;
+  /** Your own bookmarks (Ctrl+D), saved into the file. */
+  bookmarks: Bookmark[];
 }
 
 /** One open document: its own viewer, annotations, rail and sidebar. Only the active tab is shown. */
@@ -305,6 +308,11 @@ export class App {
     });
     const quick = rail.quickButtons(['pen', 'highlighter', 'eraser']);
     const tab: DocTab = { id: this.nextTabId++, pane, container, view, ann, rail, sidebar, quick, doc: null, dirty: false, canvas: null };
+    sidebar.bookmarksSource = () => (tab.canvas ? [] : tab.doc?.bookmarks ?? []);
+    sidebar.onBookmarkMenu = (i, x, y) => showMenu({ x, y }, [
+      { label: 'Rename…', icon: 'text', action: () => void this.renameBookmark(i) },
+      { label: 'Remove bookmark', icon: 'bookmark', action: () => void this.toggleBookmark(i) },
+    ]);
     // New tabs open next to the current one.
     const at = this.tab ? this.tabs.indexOf(this.tab) + 1 : this.tabs.length;
     this.tabs.splice(at, 0, tab);
@@ -531,7 +539,7 @@ export class App {
           throw err;
         }
       }
-      this.doc = { path: file.path, name: file.name, base: ink.base, password, hadInk: ink.found > 0 || Object.keys(ink.pages).length > 0 };
+      this.doc = { path: file.path, name: file.name, base: ink.base, password, hadInk: ink.found > 0 || Object.keys(ink.pages).length > 0, bookmarks: ink.canvas ? [] : cleanBookmarks(ink.bookmarks, this.view.pageCount) };
       api.opened(file.path);
       if (ink.canvas) await this.enterCanvas(ink.pages[0] ?? [], ink.canvas);
       this.showDoc();
@@ -619,13 +627,13 @@ export class App {
     }
     try {
       if (spec.kind === 'canvas') {
-        this.doc = { path: '', name: 'Untitled canvas', base: new Uint8Array(), hadInk: false };
+        this.doc = { path: '', name: 'Untitled canvas', base: new Uint8Array(), hadInk: false, bookmarks: [] };
         await this.enterCanvas([], { bg: spec.template });
       } else {
         const bytes = await makePagesPdf(spec);
         this.ann.reset({});
         await this.view.open(bytes.slice());
-        this.doc = { path: '', name: 'Untitled', base: bytes, hadInk: false };
+        this.doc = { path: '', name: 'Untitled', base: bytes, hadInk: false, bookmarks: [] };
       }
       this.showDoc();
     } catch (err) {
@@ -786,6 +794,8 @@ export class App {
       }
       // Annotations that arrive with new pages (pages added from another PDF).
       Object.assign(pages, extra);
+      const marksBefore = d.bookmarks;
+      d.bookmarks = remapBookmarks(d.bookmarks, remap);
       await this.reloadPdf(next, pages, goTo);
       this.setDirty(true);
       // Undo belongs to this tab: if another tab is showing, switch back first.
@@ -795,6 +805,7 @@ export class App {
         run: () => {
           if (this.busy || !this.tabs.includes(tab) || tab.doc !== d) return;
           if (this.tab !== tab) this.activate(tab);
+          d.bookmarks = marksBefore;
           void this.reloadPdf(base, Object.fromEntries(before), page).then(() => this.setDirty(true, tab));
         },
       });
@@ -953,7 +964,82 @@ export class App {
       { label: 'Move page down', icon: 'chevronDown', disabled: page >= this.view.pageCount, action: () => void this.movePage(page, page + 1) },
       { separator: true },
       { label: 'Delete page', icon: 'pageRemove', disabled: this.view.pageCount <= 1, action: () => void this.deletePage(page) },
+      { separator: true },
+      { label: this.pageBookmarked(page - 1) ? 'Remove bookmark' : 'Bookmark this page', icon: 'bookmark', action: () => void this.toggleBookmark(page - 1) },
     ]);
+  }
+
+  // ================================================================== your own bookmarks
+
+  private pageBookmarked(i = this.view.page - 1) {
+    return !!this.doc?.bookmarks.some(b => b.page === i);
+  }
+
+  /** A default name: the page number and the first line of text on the page, if any. */
+  private async bookmarkTitle(i: number): Promise<string> {
+    try {
+      const page = await this.view.doc!.getPage(i + 1);
+      const tc = await page.getTextContent();
+      let line = '';
+      for (const it of tc.items as any[]) {
+        line += it.str ?? '';
+        if (it.hasEOL || line.length > 60) {
+          if (line.trim()) break;
+          line = '';
+        }
+      }
+      line = line.replace(/\s+/g, ' ').trim();
+      if (line.length > 48) line = line.slice(0, 47).trimEnd() + '…';
+      return line ? `Page ${i + 1}: ${line}` : `Page ${i + 1}`;
+    } catch {
+      return `Page ${i + 1}`;
+    }
+  }
+
+  /** Ctrl+D: bookmarks the page, or removes its bookmark. */
+  async toggleBookmark(i = this.view.page - 1) {
+    const d = this.doc;
+    if (!d || this.canvas || i < 0 || i >= this.view.pageCount) return;
+    const at = d.bookmarks.findIndex(b => b.page === i);
+    if (at >= 0) {
+      const [gone] = d.bookmarks.splice(at, 1);
+      this.bookmarksChanged();
+      toast(`Bookmark removed from page ${i + 1}`, 4000, {
+        label: 'Undo',
+        run: () => {
+          if (this.doc !== d || d.bookmarks.some(b => b.page === gone.page)) return;
+          d.bookmarks = remapBookmarks([...d.bookmarks, gone], x => x);
+          this.bookmarksChanged();
+        },
+      });
+      return;
+    }
+    const title = await this.bookmarkTitle(i);
+    if (this.doc !== d || d.bookmarks.some(b => b.page === i)) return;
+    d.bookmarks = remapBookmarks([...d.bookmarks, { page: i, title }], x => x);
+    this.bookmarksChanged();
+    toast(`Page ${i + 1} bookmarked`, 4000, { label: 'Rename', run: () => void this.renameBookmark(i) });
+  }
+
+  async renameBookmark(i: number) {
+    const d = this.doc;
+    const b = d?.bookmarks.find(x => x.page === i);
+    if (!d || !b) return;
+    const input = h('input', { class: 'field', type: 'text', value: b.title, 'aria-label': 'Bookmark name', maxlength: '200' }) as HTMLInputElement;
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') (input.closest('dialog')?.querySelector('.btn.primary') as HTMLButtonElement | null)?.click();
+    });
+    setTimeout(() => input.select(), 0);
+    const id = await showDialog({ title: 'Rename bookmark', body: input, actions: [{ id: 'cancel', label: 'Cancel' }, { id: 'ok', label: 'Rename', primary: true }] });
+    const title = input.value.trim();
+    if (id !== 'ok' || !title || title === b.title || this.doc !== d) return;
+    b.title = title.slice(0, 200);
+    this.bookmarksChanged();
+  }
+
+  private bookmarksChanged() {
+    this.setDirty(true);
+    this.sidebar.refreshBookmarks();
   }
 
   // ================================================================== saving
@@ -982,10 +1068,10 @@ export class App {
     const pdfDoc = this.view.doc!;
     let base = d.base;
     if ((pdfDoc.annotationStorage as any).size > 0) base = await pdfDoc.saveDocument();
-    if (!pages.size && !d.hadInk && base === d.base) return base;
+    if (!pages.size && !d.hadInk && !d.bookmarks.length && base === d.base) return base;
     const transforms = new Map<number, number[]>();
     for (const i of pages.keys()) transforms.set(i, await this.ann.baseTransform(i));
-    return writeInk({ base, pages, transforms, password: d.password });
+    return writeInk({ base, pages, transforms, password: d.password, meta: d.bookmarks.length ? { bookmarks: d.bookmarks } : undefined });
   }
 
   async save(): Promise<boolean> {
@@ -1393,6 +1479,7 @@ export class App {
         { label: 'Extract pages…', icon: 'file', disabled: !has, action: () => void this.extractPagesFlow() },
         { label: 'Rotate clockwise', icon: 'rotateRight', disabled: !has, action: () => this.view.rotate(90) },
         { label: 'Rotate counterclockwise', icon: 'rotateLeft', disabled: !has, action: () => this.view.rotate(-90) },
+        { label: this.pageBookmarked() ? 'Remove bookmark' : 'Bookmark this page', icon: 'bookmark', hint: 'Ctrl+D', disabled: !has, action: () => void this.toggleBookmark() },
         { label: 'Notes list', icon: 'annotate', disabled: !has, action: () => this.showNotes() },
         { label: 'Export notes…', icon: 'export', disabled: !has, action: () => void this.exportNotes() },
       ]),
@@ -1466,7 +1553,7 @@ export class App {
       ['Reading', [
         ['Ctrl+O', 'Open'], ['Ctrl+Shift+N', 'New PDF (pages or infinite canvas)'], ['Ctrl+S', 'Save'], ['Ctrl+Shift+S', 'Save a copy'], ['Ctrl+P', 'Print'],
         ['Ctrl+F · F3', 'Find · next match'], ['Ctrl + wheel · Ctrl+= / −', 'Zoom'], ['Ctrl+0', 'Fit to width'],
-        ['Page Up / Down · Home / End', 'Move through pages'], ['Ctrl+G', 'Go to page'], ['H', 'Highlight selected text'],
+        ['Page Up / Down · Home / End', 'Move through pages'], ['Ctrl+G', 'Go to page'], ['Ctrl+D', 'Bookmark this page (again removes it)'], ['H', 'Highlight selected text'],
       ]],
       ['Tabs', [
         ['Ctrl+O', 'Open a PDF in a new tab'], ['Ctrl+Tab · Ctrl+Shift+Tab', 'Next tab · previous tab'], ['Ctrl+W', 'Close tab'],
@@ -1650,12 +1737,14 @@ export class App {
     if (this.ann.annotating) {
       if (ctrl && k === 'c' && this.ann.selection.length) return run(() => { this.ann.copy(); void api.clearClipboard(); });
       if (ctrl && k === 'x' && this.ann.selection.length) return run(() => { this.ann.cut(); void api.clearClipboard(); });
-      if (ctrl && k === 'd') return run(() => void this.ann.duplicate());
+      if (ctrl && k === 'd' && this.ann.selection.length) return run(() => void this.ann.duplicate());
       if (ctrl && k === 'a') return run(() => void this.ann.selectAll());
       if (ctrl && k === ']') return run(() => this.ann.reorder(e.shiftKey ? 'front' : 'forward'));
       if (ctrl && k === '[') return run(() => this.ann.reorder(e.shiftKey ? 'back' : 'backward'));
       if ((k === 'delete' || k === 'backspace') && this.ann.selection.length) return run(() => this.ann.deleteSelection());
     }
+    // Ctrl+D duplicates a selection (above); with nothing selected it bookmarks the page.
+    if (ctrl && k === 'd' && !this.canvas) return run(() => void this.toggleBookmark());
     if (ctrl || e.altKey) return;
     // H with text selected while reading highlights that text; otherwise it picks the highlighter.
     if (k === 'h' && !this.ann.annotating && !this.canvas && selectedTextRects(window.getSelection()).size) return run(() => void this.highlightText());

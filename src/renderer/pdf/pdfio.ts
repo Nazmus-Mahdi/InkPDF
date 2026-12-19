@@ -13,6 +13,7 @@
 // /InkPDFData: the full editable objects. On open, those annotations are removed again and
 // the objects are restored as editable items. Annotations from other apps are never touched.
 import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFRef, PDFStream, PDFString, type PDFObject, type PDFPage } from '@cantoo/pdf-lib';
+import { stripInkOutline, writeInkOutline, type Bookmark } from './bookmarks';
 import { Ellipse, FabricImage, Path, Rect, Textbox, Triangle, util, type FabricObject } from 'fabric';
 import { PDFHexString, StandardFonts, type PDFFont } from '@cantoo/pdf-lib';
 import { apply, invert, mul, type Mat } from '../canvas/layer';
@@ -31,6 +32,8 @@ export interface InkContent {
   found: number;
   /** Present when the file is an Ink PDF infinite canvas (its page is only an export). */
   canvas?: CanvasMeta;
+  /** Your own bookmarks, unchecked (see cleanBookmarks). */
+  bookmarks?: unknown;
 }
 
 export interface CanvasMeta {
@@ -56,11 +59,13 @@ export async function readInk(bytes: Uint8Array, password?: string): Promise<Ink
   const raw = doc.catalog.lookup(PDFName.of(DATA));
   let pages: Record<number, string[]> = {};
   let canvas: CanvasMeta | undefined;
+  let bookmarks: unknown;
   if (raw instanceof PDFRawStream) {
     try {
       const json = JSON.parse(decodeData(decodePDFRawStream(raw).decode()));
       if (json && typeof json.pages === 'object') pages = json.pages;
       if (json?.canvas && typeof json.canvas === 'object') canvas = json.canvas;
+      if (Array.isArray(json?.bookmarks)) bookmarks = json.bookmarks;
     } catch {
       pages = {};
     }
@@ -84,10 +89,12 @@ export async function readInk(bytes: Uint8Array, password?: string): Promise<Ink
   const dataRef = doc.catalog.get(PDFName.of(DATA));
   if (dataRef instanceof PDFRef) doc.context.delete(dataRef);
   doc.catalog.delete(PDFName.of(DATA));
+  // Bookmarks come back from the data; their outline copies would show twice.
+  stripInkOutline(doc);
   // The removed annotations' appearances and pictures would otherwise stay in the file.
   dropUnreachable(doc);
   const base = await doc.save({ useObjectStreams: false, updateFieldAppearances: false });
-  return { base, pages, found, canvas };
+  return { base, pages, found, canvas, bookmarks };
 }
 
 /**
@@ -135,6 +142,7 @@ export async function writeInk({ base, pages, transforms, password, onProgress, 
       onProgress?.(++done, total);
     }
   }
+  if (Array.isArray(meta?.bookmarks)) writeInkOutline(doc, meta.bookmarks as Bookmark[]);
   if (Object.keys(stored).length || meta) {
     const payload = JSON.stringify({ v: 1, app: 'Ink PDF', pages: stored, ...meta });
     // As UTF-8 bytes: given a string, pdf-lib keeps only the low byte of each character.

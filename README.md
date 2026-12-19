@@ -41,6 +41,7 @@ PDFs you open in Edge from the web are not affected.
 | Dark pages | More → Page colour → **Dark pages** shows white paper as dark grey and black text as light, on screen only. Colours keep their hue. **Dark with a dark theme** does this only while the app theme is dark. Saved files and printing are not changed |
 | Go to page | Ctrl+G, or type in the page box |
 | Pages and contents | The sidebar button at the top left |
+| Your own bookmarks | Ctrl+D bookmarks the page you are on (again removes it), or right-click a page thumbnail. They are listed at the top of **Contents**, marked on the thumbnails, and saved into the PDF's own bookmarks, so Edge and Acrobat show them too. Right-click one to rename or remove it |
 | Notes list | More → Notes list, or the **Notes** tab in the sidebar. It lists every annotation by page, with its type, colour and text (highlights show the words they cover). Click one to jump to it. **Export…** (also in the More menu) saves the list as a Markdown file |
 | Start annotating | A or the **Annotate** button (shows the tool rail), or hover the right edge |
 | Quick pen / highlighter / eraser | The three buttons in the top bar, or P / H / E. These draw without opening the side rail. Esc or the Annotate button stops drawing |
