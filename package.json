@@ -1,7 +1,7 @@
 {
   "name": "ink-pdf",
   "productName": "Ink PDF",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "description": "A clean PDF reader for Windows with pro annotation tools on demand",
   "private": true,
   "main": "dist/main.js",
@@ -53,7 +53,7 @@
           ]
         }
       ],
-      "icon": "build/icon.png"
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "oneClick": false,
@@ -70,7 +70,7 @@
         "name": "PDF Document",
         "description": "PDF document",
         "role": "Editor",
-        "icon": "build/icon.ico"
+        "icon": "build/pdf-document-v5.ico"
       }
     ]
   }
