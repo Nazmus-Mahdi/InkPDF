@@ -7,6 +7,7 @@ import type { Annotations } from '../canvas/annotations';
 import { HIGHLIGHT_COLORS, INK_COLORS, LASER_COLORS, saveToolSettings, toolSettings, type ShapeKind } from '../canvas/settings';
 import type { ToolName } from '../canvas/tool';
 import { clear, h, icon } from './dom';
+import { MAX_FAVS } from '../canvas/settings';
 
 export interface RailActions {
   equation(): void;
@@ -319,6 +320,7 @@ export class Rail {
           section('Colour', colorGrid(INK_COLORS, s.color, c => { s.color = c; rerender(); })),
           section('Thickness', slider(0.5, 16, 0.5, s.size, v => { s.size = v; saveToolSettings(); }, v => v.toFixed(1) + ' pt', s.color)),
           switchRow('Hold to make shapes', s.hold, v => { s.hold = v; saveToolSettings(); }),
+          section('Favourites', penFavourites(rerender)),
         );
         break;
       }
@@ -554,4 +556,39 @@ export function palettePopover(anchor: HTMLElement, colors: string[], current: s
     };
     document.addEventListener('pointerdown', off, true);
   });
+}
+
+/** Favourite pens: click one to use it, right-click to remove it, + saves the current pen. */
+function penFavourites(rerender: () => void) {
+  const s = toolSettings.pen;
+  const row = h('div', { class: 'favs', role: 'group', 'aria-label': 'Favourite pens' });
+  s.favs.forEach((f, i) => {
+    const on = f.color.toLowerCase() === s.color.toLowerCase() && f.size === s.size;
+    const dot = Math.max(4, Math.min(18, 3 + f.size * 1.6));
+    const b = h('button', {
+      type: 'button',
+      class: 'fav' + (on ? ' on' : ''),
+      title: `${i + 1}: ${f.size} pt (key ${i + 1}). Right-click to remove.`,
+      'aria-label': `Favourite pen ${i + 1}`,
+      onclick: () => { s.color = f.color; s.size = f.size; rerender(); },
+    }, h('span', { class: 'fav-dot', style: { background: f.color, width: dot + 'px', height: dot + 'px' } }), h('span', { class: 'fav-n' }, String(i + 1)));
+    b.addEventListener('contextmenu', e => {
+      e.preventDefault();
+      s.favs.splice(i, 1);
+      rerender();
+    });
+    row.append(b);
+  });
+  const dup = s.favs.some(f => f.color.toLowerCase() === s.color.toLowerCase() && f.size === s.size);
+  if (s.favs.length < MAX_FAVS) {
+    row.append(h('button', {
+      type: 'button',
+      class: 'fav add',
+      title: dup ? 'This pen is already a favourite' : 'Save this pen as a favourite',
+      'aria-label': 'Save this pen as a favourite',
+      disabled: dup,
+      onclick: () => { s.favs.push({ color: s.color, size: s.size }); rerender(); },
+    }, '+'));
+  }
+  return row;
 }

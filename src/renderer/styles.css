@@ -417,6 +417,15 @@ input.swatch.custom::-webkit-color-swatch { border: 0; opacity: 0; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .chip { min-width: 34px; height: 28px; padding: 0 8px; border: 1px solid var(--stroke-2); border-radius: var(--r); background: var(--card); font-size: 12px; font-variant-numeric: tabular-nums; }
+/* Favourite pens */
+.favs { display: flex; flex-wrap: wrap; gap: 6px; }
+.fav { position: relative; width: 30px; height: 30px; display: grid; place-items: center; padding: 0; border: 1px solid var(--stroke-2); border-radius: 8px; background: var(--card); cursor: pointer; }
+.fav:hover { background: var(--hover); }
+.fav.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.fav-dot { display: block; border-radius: 50%; }
+.fav-n { position: absolute; right: 2px; bottom: 0; font: 9px var(--font); color: var(--text-3); }
+.fav.add { font: 16px/1 var(--font); color: var(--text-2); border-style: dashed; }
+.fav.add:disabled { opacity: 0.4; cursor: default; }
 .chip:hover { background: var(--layer); }
 .chip.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 

@@ -3,12 +3,26 @@
 export type ShapeKind = 'line' | 'arrow' | 'rect' | 'ellipse' | 'triangle';
 export type EraserMode = 'partial' | 'stroke';
 
+export type PenFav = { color: string; size: number };
+/** At most this many favourite pens (keys 1 to 9). */
+export const MAX_FAVS = 9;
+
 export const INK_COLORS = ['#1f1f1f', '#0f6cbd', '#c4314b', '#0e7a0d', '#8a3ffc', '#e8730c'];
 export const LASER_COLORS = ['#e81123', '#16c60c', '#0f6cbd', '#ff8c00'];
 export const HIGHLIGHT_COLORS = ['#ffe14d', '#7ee081', '#6cc4ff', '#ff8ac6', '#ffb347'];
 
 export const toolSettings = {
-  pen: { color: INK_COLORS[0], size: 2, hold: true },
+  pen: {
+    color: INK_COLORS[0],
+    size: 2,
+    hold: true,
+    /** Favourite pens: one click (or keys 1 to 9) picks the colour and thickness. */
+    favs: [
+      { color: INK_COLORS[0], size: 1.5 },
+      { color: INK_COLORS[1], size: 2 },
+      { color: INK_COLORS[2], size: 3 },
+    ] as PenFav[],
+  },
   highlighter: { color: HIGHLIGHT_COLORS[0], size: 14, opacity: 0.45, hold: true },
   eraser: { mode: 'partial' as EraserMode, size: 18 },
   shape: { kind: 'rect' as ShapeKind, color: INK_COLORS[2], size: 2, fill: false, snap: true },
@@ -35,6 +49,10 @@ export function loadToolSettings() {
     if (v && typeof v === 'object') Object.assign(toolSettings[k] as object, v);
     else if (v !== undefined) (toolSettings as any)[k] = v;
   }
+  const favs = toolSettings.pen.favs;
+  toolSettings.pen.favs = Array.isArray(favs)
+    ? favs.filter(f => f && typeof f.color === 'string' && Number.isFinite(f.size)).slice(0, MAX_FAVS)
+    : [];
 }
 
 let t: number | undefined;

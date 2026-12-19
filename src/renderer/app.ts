@@ -1264,6 +1264,19 @@ export class App {
     this.ann.setTool(t);
   }
 
+  /** Picks favourite pen i (keys 1 to 9): its colour and thickness, without opening the rail. */
+  useFavouritePen(i: number) {
+    const f = toolSettings.pen.favs[i];
+    if (!this.doc || !f) return;
+    toolSettings.pen.color = f.color;
+    toolSettings.pen.size = f.size;
+    saveToolSettings();
+    if (!this.ann.annotating) this.rail.quiet = true;
+    this.useTool('pen');
+    this.ann.setTool('pen'); // re-applies the tinted cursor
+    this.rail.refresh();
+  }
+
   async insertEquation() {
     if (!this.doc) return;
     const data = await equationDialog();
@@ -1597,7 +1610,7 @@ export class App {
         ['A', 'Show or hide the tools'], ['V · L', 'Select · lasso'], ['P · H · E', 'Pen · highlighter · eraser'], ['S · T', 'Shapes · text'], ['K', 'Laser pointer (for presenting)'], ['C', 'Copy an area as a picture'],
         ['Ctrl+E · Ctrl+Shift+G', 'Equation · graph'], ['Ctrl+Z · Ctrl+Y', 'Undo · redo'], ['Ctrl+C · X · V · D', 'Copy · cut · paste · duplicate'],
         ['Delete', 'Delete selection'], ['Ctrl+] · Ctrl+[', 'Bring forward · send backward'], ['Space + drag · middle button', 'Pan'],
-        ['Shift while drawing shapes', 'Square, circle, 15° angles'], ['Esc', 'Back to reading'],
+        ['1 – 9', 'Favourite pens'], ['Shift while drawing shapes', 'Square, circle, 15° angles'], ['Esc', 'Back to reading'],
       ]],
     ];
     const body = h('div', { class: 'keys-wrap' }, ...groups.map(([title, rows]) => h('section', {},
@@ -1798,6 +1811,8 @@ export class App {
       this.ann.applySelectMode();
     });
     if (k === 'a') return run(() => this.toggleAnnotate());
+    // 1 to 9: favourite pens.
+    if (/^[1-9]$/.test(e.key) && toolSettings.pen.favs[Number(e.key) - 1]) return run(() => this.useFavouritePen(Number(e.key) - 1));
   }
 }
 
