@@ -2377,6 +2377,65 @@ await app.close();
   await app.close();
 }
 
+// ---------------------------------------------------------------- save pages as pictures
+{
+  const pFile = path.join(work, 'pictures.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), pFile);
+  const picDir = path.join(work, 'pictures');
+  fs.mkdirSync(picDir, { recursive: true });
+  ({ app, win, errors } = await launch(pFile));
+  // A red stroke and a yellow highlighter over the text on page 1.
+  const b = await pageBox(win, 1);
+  await win.evaluate(() => { window.__inkSettings.pen.color = '#c4314b'; window.__inkSettings.highlighter.color = '#ffe14d'; });
+  await win.keyboard.press('p');
+  await stroke(win, [[b.x + 120, b.y + 420], [b.x + 300, b.y + 430], [b.x + 480, b.y + 420]]);
+  // The highlighter goes right over the text line.
+  const line = await win.locator('.page[data-page-number="1"] .textLayer span', { hasText: 'Selectable' }).first().boundingBox();
+  await win.keyboard.press('h');
+  const ly = line.y + line.height / 2;
+  await stroke(win, [[line.x, ly], [line.x + line.width / 2, ly], [line.x + line.width, ly]]);
+  await win.keyboard.press('Escape');
+  await app.evaluate(({ dialog }, d) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [d] }); }, picDir);
+  const savePics = async (pages, dpiValue, withInk) => {
+    await win.locator('.more, [aria-label="More options"]').first().click();
+    await win.locator('.menu .item', { hasText: /^Pages/ }).click();
+    await win.locator('.menu .item', { hasText: 'Save pages as pictures' }).click();
+    await win.locator('dialog input[aria-label="Pages"]').fill(pages);
+    await win.locator('dialog select[aria-label="Sharpness"]').selectOption(dpiValue);
+    await win.locator('dialog input[aria-label="Include my annotations"]').setChecked(withInk);
+    await win.locator('dialog .btn.primary', { hasText: 'Choose folder' }).click();
+    await win.waitForFunction(() => /saved to/.test(document.getElementById('toast')?.textContent ?? ''), null, { timeout: 30000 });
+  };
+  await savePics('1-2', '150', true);
+  const files = fs.readdirSync(picDir).sort();
+  const look = f => app.evaluate(({ nativeImage }, p) => {
+    const img = nativeImage.createFromPath(p);
+    const { width, height } = img.getSize();
+    const px = img.toBitmap();
+    let red = 0, yellow = 0, dark = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      const [bb, g, r] = [px[i], px[i + 1], px[i + 2]];
+      if (r > 150 && g < 110 && bb < 120) red++;
+      if (r > 230 && g > 210 && bb < 210 && r - bb > 45) yellow++;
+      if (r < 80 && g < 80 && bb < 80) dark++;
+    }
+    return { width, height, red, yellow, dark };
+  }, path.join(picDir, f));
+  const p1 = await look('pictures (page 1).png');
+  check('pages save as PNG files named after the page', files.join() === 'pictures (page 1).png,pictures (page 2).png', files.join());
+  check('a page picture has the page size at 150 dpi, with the text and the ink', Math.abs(p1.width - Math.round(595.28 * 150 / 72)) <= 2 && p1.red > 300 && p1.dark > 300, JSON.stringify(p1));
+  check('the highlighter shows as yellow with the text still dark under it', p1.yellow > 1000 && p1.dark > 300, JSON.stringify(p1));
+  await savePics('1', '300', false);
+  const files2 = fs.readdirSync(picDir).sort();
+  const p1b = await look('pictures (page 1) (2).png');
+  check('without annotations at 300 dpi: twice as big, no ink, and the earlier file is kept', files2.length === 3 && Math.abs(p1b.width - Math.round(595.28 * 300 / 72)) <= 2 && p1b.red === 0 && p1b.yellow === 0, JSON.stringify({ files2, p1b }));
+  check('saving pictures leaves the document as it was', (await counts(win))[0] === 2, JSON.stringify(await counts(win)));
+  check('no errors saving pictures', errors.length === 0, errors.slice(0, 3).join(' | '));
+  await win.keyboard.press('Control+s');
+  await savedToast(win);
+  await app.close();
+}
+
 // ---------------------------------------------------------------- page numbers
 {
   const nFile = path.join(work, 'numbers.pdf');

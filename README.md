@@ -68,6 +68,7 @@ PDFs you open in Edge from the web are not affected.
 | Print | Ctrl+P |
 | Merge PDFs | More → Pages → Add pages from PDF…, pick one or more PDFs, then choose where the pages go (after this page, at the start or at the end). Their Ink PDF annotations stay editable. The files you pick are not changed. A toast offers Undo |
 | Split a PDF | More → Pages → Extract pages…, type the pages (like 1-3, 5), then save them as one new PDF or one PDF per page. Annotations go with their pages. The open file is not changed, and a file that already exists in the folder is never replaced |
+| Save pages as pictures | More → Pages → Save pages as pictures…: type the pages (like 1-3, 5, or all), pick **For the screen** (150 dpi) or **For printing** (300 dpi), and a folder. Each page becomes a PNG named after the file and page, for slides, reports or a chat. Highlighters keep the text under them readable. Switch off **Include my annotations** for the page alone. Files already there are kept |
 | All shortcuts | F1 |
 
 ### Tools
