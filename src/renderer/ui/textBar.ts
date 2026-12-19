@@ -1,5 +1,6 @@
 // A small bar over selected text while reading: Highlight in the current colour, or pick another.
 import { HIGHLIGHT_COLORS, saveToolSettings, toolSettings } from '../canvas/settings';
+import { COVER_COLOR } from '../canvas/textHighlight';
 import { selectedTextRects } from '../canvas/textHighlight';
 import { cleanText, quoteText } from './cleanCopy';
 import { clear, h, icon } from './dom';
@@ -85,6 +86,8 @@ export class TextBar {
     clear(this.el);
     const cur = toolSettings.highlighter.color;
     this.el.append(
+      // A cover hides the words, to test yourself: click it while reading to peek.
+      h('button', { type: 'button', class: 'sb', title: 'Cover the words, to test yourself (click a cover to peek)', 'aria-label': 'Cover', onclick: () => this.onHighlight(COVER_COLOR) }, icon('cover', 16)),
       h('button', { type: 'button', class: 'sb text hl-main', title: 'Highlight (H)', onclick: () => this.onHighlight(toolSettings.highlighter.color) },
         icon('highlighter', 16), h('span', {}, 'Highlight'), h('span', { class: 'cdot small', style: { '--c': cur } as any })),
       h('div', { class: 'vsep' }),

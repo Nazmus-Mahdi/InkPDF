@@ -1306,6 +1306,47 @@ async function selectText(win, n, from, to = from, { fromX = 0, vertical = false
   await c0.app.close();
 }
 const hlObjects = (win, page) => win.evaluate(p => (window.__app.ann.snapshot().get(p) ?? []).map(s => JSON.parse(s)).filter(o => o.kind === 'texthl').map(o => ({ rects: o.path.filter(c => c[0] === 'M').length, fill: o.fill, left: o.left, top: o.top })), page);
+// Study covers: the text bar's Cover hides the words; a click while reading peeks through it.
+{
+  const vFile = path.join(work, 'covers.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), vFile);
+  let v0 = await launch(vFile);
+  let vw = v0.win;
+  await selectText(vw, 1, 1);
+  await vw.locator('.textbar button[aria-label="Cover"]').click();
+  await vw.waitForTimeout(400);
+  const cov = await vw.evaluate(() => (window.__app.ann.snapshot().get(0) ?? []).map(s => JSON.parse(s)).filter(o => o.kind === 'texthl').map(o => ({ fill: o.fill, op: o.opacity, gco: o.globalCompositeOperation })));
+  // The colour drawn in the middle of the cover, on the annotation layer.
+  const centre = () => vw.evaluate(() => {
+    const l = window.__app.ann.layers.get(0);
+    const o = l.canvas.getObjects().find(x => x.kind === 'texthl');
+    const r = o.getBoundingRect();
+    const p = l.toClient(r.left + r.width * 0.3, r.top + r.height / 2);
+    const c = l.canvas.lowerCanvasEl, cr = c.getBoundingClientRect(), k = c.width / cr.width;
+    const d = c.getContext('2d').getImageData(Math.round((p.x - cr.left) * k), Math.round((p.y - cr.top) * k), 1, 1).data;
+    return { a: d[3], click: p };
+  });
+  const c1 = await centre();
+  check('Cover hides the selected words with a solid cover', cov.length === 1 && cov[0].fill === '#c9b27c' && cov[0].op === 1 && cov[0].gco === 'source-over' && c1.a === 255, JSON.stringify({ cov, a: c1.a }));
+  await vw.screenshot({ path: path.join(out, '56-study-cover.png') });
+  await vw.mouse.click(c1.click.x, c1.click.y);
+  await vw.waitForTimeout(300);
+  const c2 = await centre();
+  const still = await vw.evaluate(() => JSON.parse(window.__app.ann.snapshot().get(0)[0]).opacity);
+  check('a click on the cover while reading peeks through it (screen only)', c2.a < 80 && still === 1, JSON.stringify({ a: c2.a, still }));
+  await vw.mouse.click(c1.click.x, c1.click.y);
+  await vw.waitForTimeout(300);
+  check('another click covers the words again', (await centre()).a === 255);
+  await vw.mouse.click(c1.click.x, c1.click.y);
+  await vw.keyboard.press('Control+s');
+  await savedToast(vw);
+  check('no errors with covers', v0.errors.length === 0, v0.errors.slice(0, 3).join(' | '));
+  await v0.app.close();
+  const vd = await PDFDocument.load(fs.readFileSync(vFile));
+  const an = vd.getPages()[0].node.Annots().lookup(0);
+  const gs = an.lookup(PDFName.of('AP')).lookup(PDFName.of('N')).dict.lookup(PDFName.of('Resources')).lookup(PDFName.of('ExtGState')).lookup(PDFName.of('GS0'));
+  check('saved covered, as a solid Highlight, even though it was being peeked at', an.get(PDFName.of('Subtype')).toString() === '/Highlight' && gs.get(PDFName.of('BM')).toString() === '/Normal' && gs.get(PDFName.of('ca')).asNumber() === 1);
+}
 // Highlight boxes of a saved file in PDF user space, by page: [x0, y0, x1, y1] per box, plus the raw QuadPoints.
 function savedHighlights(doc) {
   return doc.getPages().map(p => {
