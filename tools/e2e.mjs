@@ -1013,6 +1013,64 @@ await app.close();
   check('saved file has the new grid page with annotations shifted', d.getPageCount() === 6 && hasPattern && annots.join() === '0,1,0,1,0,0' && Math.abs(sz.width - sz1.width) < 0.01 && Math.abs(sz.height - sz1.height) < 0.01, `pages=${d.getPageCount()} annots=${annots.join()} pattern=${hasPattern}`);
 }
 
+// ---------------------------------------------------------------- signature stamp
+{
+  const sigFile = path.join(work, 'signature.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), sigFile);
+  ({ app, win, errors } = await launch(sigFile));
+  await win.evaluate(() => localStorage.removeItem('ink.signature'));
+  await win.keyboard.press('a');
+  await win.waitForTimeout(300);
+  const sigBtn = win.locator('.rail button[data-action="signature"]');
+  await sigBtn.click();
+  await win.locator('dialog .sig-pad').waitFor({ timeout: 3000 });
+  const saveDisabled = await win.locator('dialog .btn.primary').isDisabled();
+  const pad = await win.locator('dialog .sig-pad').boundingBox();
+  // Two strokes: a loop and an underline.
+  const loop = Array.from({ length: 24 }, (_, i) => [pad.x + 60 + i * 12, pad.y + 90 + Math.sin(i * 0.8) * 30]);
+  await stroke(win, loop);
+  await stroke(win, [[pad.x + 70, pad.y + 135], [pad.x + 220, pad.y + 140], [pad.x + 360, pad.y + 132]]);
+  await win.screenshot({ path: path.join(out, '44-signature-pad.png') });
+  await win.locator('dialog .btn.primary', { hasText: 'Save and place' }).click();
+  await win.waitForTimeout(600);
+  const placed = await win.evaluate(() => { const o = window.__app.ann.active?.canvas.getActiveObject(); return o ? { kind: o.kind, w: o.getScaledWidth(), src: (o.getSrc?.() ?? '').slice(0, 22) } : null; });
+  const stored = await win.evaluate(() => (localStorage.getItem('ink.signature') ?? '').slice(0, 22));
+  check('the signature pad starts with Save off, and Save places the drawing', saveDisabled && placed?.kind === 'image' && Math.abs(placed.w - 160) < 1, JSON.stringify(placed));
+  check('the signature is kept on this computer for next time', stored === 'data:image/png;base64,', stored);
+  const pic = await win.evaluate(async () => { const url = localStorage.getItem('ink.signature'); const im = new Image(); im.src = url; await im.decode(); return { w: im.naturalWidth, h: im.naturalHeight }; });
+  check('the saved signature is sharp and cropped to the ink', pic.w > 1000 && pic.w < 1920 && pic.h > 150 && pic.h < 720, JSON.stringify(pic));
+  // Second time: a menu to place it again with one click.
+  await win.keyboard.press('Escape');
+  await sigBtn.click();
+  await win.waitForTimeout(200);
+  const items = await win.locator('.menu .item').allTextContents();
+  await win.locator('.menu .item', { hasText: 'Place my signature' }).click();
+  await win.waitForTimeout(500);
+  const imgs = (await kinds(win, (await win.evaluate(() => window.__app.view.page)) - 1)).filter(k => k === 'image').length;
+  check('with a saved signature, one click places it again', items.some(t => t.includes('Place my signature')) && imgs === 2, `${items.join(' | ')}; images=${imgs}`);
+  // Forget removes it from this computer.
+  await win.keyboard.press('Escape');
+  await sigBtn.click();
+  await win.locator('.menu .item', { hasText: 'Forget my signature' }).click();
+  await win.waitForTimeout(200);
+  check('Forget my signature removes it', (await win.evaluate(() => localStorage.getItem('ink.signature'))) === null);
+  // Cancel places nothing.
+  await sigBtn.click();
+  await win.locator('dialog .sig-pad').waitFor({ timeout: 3000 });
+  await stroke(win, loop);
+  await win.locator('dialog .btn', { hasText: 'Cancel' }).click();
+  await win.waitForTimeout(300);
+  const imgs2 = (await kinds(win, (await win.evaluate(() => window.__app.view.page)) - 1)).filter(k => k === 'image').length;
+  check('Cancel on the pad places and keeps nothing', imgs2 === 2 && (await win.evaluate(() => localStorage.getItem('ink.signature'))) === null, `images=${imgs2}`);
+  await win.keyboard.press('Control+s');
+  await win.waitForTimeout(1500);
+  check('no errors with signatures', errors.length === 0, errors.slice(0, 3).join(' | '));
+  await app.close();
+  const d = await PDFDocument.load(fs.readFileSync(sigFile));
+  const stamps = d.getPages().flatMap(p => { const a = p.node.Annots(); const l = []; for (let i = 0; i < (a?.size() ?? 0); i++) l.push(a.lookup(i).get(PDFName.of('Subtype')).toString()); return l; }).filter(x => x === '/Stamp').length;
+  check('placed signatures save as stamps other readers show', stamps === 2, `${stamps} stamps`);
+}
+
 // ---------------------------------------------------------------- dark pages (screen only)
 {
   const file = path.join(work, 'dark.pdf');

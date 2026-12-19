@@ -29,6 +29,7 @@ On Linux, run the e2e test as `xvfb-run -a npm test` (Edge screenshots are skipp
 - `src/renderer/pdf/templates.ts` — page backgrounds as PDF content (grid and dots are tiling patterns), new documents, insert page. `ui/pageDialogs.ts` — New PDF and Insert page dialogs.
 - Your own bookmarks (`pdf/bookmarks.ts`): kept on `OpenDoc.bookmarks`, saved in `/InkPDFData` (`bookmarks`) and as outline entries marked `/InkPDF` at the end of the outline. `readInk` strips those entries (`stripInkOutline`), so the base never holds them. `changePages` remaps them like annotations.
 - `src/renderer/ui/` — rail and flyouts (`rail.ts`), tab strip (`tabbar.ts`), sidebar, dialogs.
+- Signature (`ui/signature.ts`): the pad draws with perfect-freehand; the PNG (4× the pad, cropped to the ink) is kept in localStorage `ink.signature` only, and placed as an ordinary `kind: 'image'` object 160 pt wide.
 - `src/renderer/styles.css` — all styling, light/dark via variables.
 
 ## Invariants (break these and saved files go wrong)

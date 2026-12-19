@@ -12,6 +12,7 @@ export interface RailActions {
   equation(): void;
   graph(): void;
   image(anchor: HTMLElement): void;
+  signature(anchor: HTMLElement): void;
   edit(o: FabricObject): void;
   done(): void;
   activate(tool: ToolName): void;
@@ -71,11 +72,14 @@ export class Rail {
       this.el.append(b);
     }
     const imgBtn: HTMLButtonElement = this.rbtn('image', 'Image (from file or clipboard)', () => actions.image(imgBtn));
+    const sigBtn: HTMLButtonElement = this.rbtn('signature', 'Signature', () => actions.signature(sigBtn));
+    sigBtn.dataset.action = 'signature';
     this.el.append(
       h('div', { class: 'rsep' }),
       this.rbtn('equation', 'Equation (Ctrl+E)', () => actions.equation()),
       this.rbtn('graph', 'Graph (Ctrl+Shift+G)', () => actions.graph()),
       imgBtn,
+      sigBtn,
       h('div', { class: 'rsep' }),
     );
     this.undoBtn = this.rbtn('undo', 'Undo (Ctrl+Z)', () => void ann.undo());
