@@ -12,6 +12,7 @@ import type { Tool } from '../tool';
 import { recognize, type Recognized } from '../recognize';
 import { makePolygon, makeShape, type ShapeStyle } from './shapes';
 import { rulerHook } from '../rulerState';
+import { isScribble, underScribble } from '../scribble';
 
 /** Keep the pen this still (screen px) for this long (ms) to turn the stroke into a shape. */
 const HOLD_PX = 4;
@@ -232,6 +233,20 @@ export class InkTool implements Tool {
     if (!this.active) return;
     this.active = false;
     clearTimeout(this.holdTimer);
+    // Scribble to erase: a back-and-forth scrub over ink erases it, and is not kept itself.
+    if (this.name === 'pen' && !this.shape && toolSettings.pen.scribble) {
+      const pts = this.pts.map(p => ({ x: p[0], y: p[1] }));
+      if (isScribble(pts, this.board.zoom)) {
+        const under = underScribble(this.board.canvas.getObjects(), pts);
+        if (under.length) {
+          this.board.clearTop();
+          this.board.canvas.remove(...under);
+          this.board.commit();
+          this.pts = [];
+          return;
+        }
+      }
+    }
     const obj = this.shape ? this.shapeObject(this.shape) : makeInkPath(this.pts, this.data(), this.style());
     this.shape = null;
     this.board.clearTop();
