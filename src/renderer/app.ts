@@ -30,6 +30,7 @@ import { clear, h, icon } from './ui/dom';
 import { equationDialog, graphDialog } from './ui/mathDialogs';
 import { collectNotes, notesToMarkdown, type Note, type PageText } from './notes';
 import { closeMenu, showDialog, showMenu, toast, type MenuItem } from './ui/overlay';
+import { placeFor, rememberPlace } from './ui/places';
 import { Rail } from './ui/rail';
 import { COMMENT_COLORS, makeComment } from './canvas/tools/comment';
 import { Sidebar } from './ui/sidebar';
@@ -615,6 +616,13 @@ export class App {
     this.afterPdfOpen();
     this.el.pageIn.value = '1';
     this.el.container.focus();
+    // Open where you left off.
+    const at = placeFor(d.path);
+    if (at && at <= this.view.pageCount) {
+      this.view.page = at;
+      this.el.pageIn.value = String(at);
+      toast(`Opened at page ${at}, where you left off.`, 6000, { label: 'Go to page 1', run: () => { this.view.page = 1; } });
+    }
   }
 
   private afterPdfOpen() {
@@ -1582,6 +1590,10 @@ export class App {
   private wireViewer(tab: DocTab) {
     const bus = tab.view.eventBus;
     const active = () => tab === this.tab;
+    // The page each file is on, to open it there next time.
+    bus.on('pagechanging', ({ pageNumber }: { pageNumber: number }) => {
+      if (tab.doc?.path && !tab.canvas) rememberPlace(tab.doc.path, pageNumber);
+    });
     bus.on('pagechanging', ({ pageNumber }: { pageNumber: number }) => {
       if (active() && document.activeElement !== this.el.pageIn) this.el.pageIn.value = String(pageNumber);
     });
