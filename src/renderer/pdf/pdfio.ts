@@ -8,7 +8,7 @@
 //   triangle             -> Polygon annotation, vector appearance
 //   text box             -> FreeText annotation with real text (Helvetica); other readers can select,
 //                           copy and edit it. Text Helvetica can't show uses a 600 dpi image appearance.
-//   equation, graph, image -> Stamp annotation with a 600 dpi image appearance
+//   equation, graph, image -> Stamp annotation with a 600 dpi image appearance (stamps keep their /Name)
 // Every annotation written by this app carries a private /InkPDF key, and the catalog holds
 // /InkPDFData: the full editable objects. On open, those annotations are removed again and
 // the objects are restored as editable items. Annotations from other apps are never touched.
@@ -18,6 +18,7 @@ import { Ellipse, FabricImage, Path, Rect, Textbox, Triangle, util, type FabricO
 import { PDFHexString, StandardFonts, type PDFFont } from '@cantoo/pdf-lib';
 import { apply, invert, mul, type Mat } from '../canvas/layer';
 import { highlightQuads } from '../canvas/textHighlight';
+import { stampName } from '../canvas/stamps';
 
 const MARK = 'InkPDF';
 const DATA = 'InkPDFData';
@@ -374,7 +375,8 @@ async function buildAnnotation(doc: PDFDocument, page: PDFPage, o: FabricObject,
     return ctx.obj({
       ...common,
       Subtype: 'Stamp',
-      Name: 'Image',
+      // Stamps keep their standard name (Approved, Draft, …), which readers show in their comment lists.
+      Name: stampName(o) ?? 'Image',
       Rect: ap.box.map(r3),
       // No /Contents: readers would show a comment icon. The editable object lives in /InkPDFData.
       CA: opacity,

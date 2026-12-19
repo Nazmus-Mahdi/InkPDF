@@ -11,6 +11,8 @@ import { makeEquation } from './math/latex';
 import { ZoomBox } from './ui/zoomBox';
 import { PDFDocument } from '@cantoo/pdf-lib';
 import { CanvasView, type CanvasBg } from './canvas/canvasView';
+import { customStamps, forgetStamp, makeStamp, rememberStamp, stampName, STAMPS, type StampSpec } from './canvas/stamps';
+import { stampDialog } from './ui/stampDialog';
 import { dropUnreachable, readInk, writeInk, type CanvasMeta } from './pdf/pdfio';
 import { CELL, displayedSize, drawTemplate, insertPage, makePagesPdf, setUserUnit, sizeFromChoice, type NewDocSpec } from './pdf/templates';
 import { insertPageDialog, newDocDialog } from './ui/pageDialogs';
@@ -1361,11 +1363,47 @@ export class App {
     await this.ann.insert([await makeGraph(cfg)]);
   }
 
+  /** Stamps like Approved or Draft, your own stamps, and Make a stamp…. */
+  private stampMenu(anchor: HTMLElement) {
+    const mine = customStamps();
+    const item = (s: StampSpec): MenuItem => ({ label: s.text + (s.date ? ' + date' : ''), action: () => void this.placeStamp(s) });
+    showMenu(anchor, [
+      ...STAMPS.map(item),
+      ...(mine.length ? [{ separator: true }, ...mine.map(item)] : []),
+      { separator: true },
+      { label: 'Make a stamp…', icon: 'plus', action: () => void this.makeOwnStamp() },
+      ...(mine.length ? [{ label: 'Forget my stamps', icon: 'trash', action: () => mine.forEach(forgetStamp) }] : []),
+    ]);
+  }
+
+  /** Places a stamp in the middle of the page in view, below any stamps already there. */
+  async placeStamp(s: StampSpec) {
+    if (!this.doc) return;
+    if (!this.ann.annotating) this.useTool('select');
+    const l = await this.ann.currentLayer();
+    if (!l) return;
+    const img = await makeStamp(s);
+    const at = this.ann.visibleCenter(l);
+    const h = img.getScaledHeight();
+    const taken = (y: number) => l.canvas.getObjects().some(o => stampName(o) && Math.abs(o.getCenterPoint().x - at.x) < 4 && Math.abs(o.getCenterPoint().y - y) < h * 0.9);
+    while (taken(at.y) && at.y + h < l.sceneSize.h) at.y += h + 8;
+    l.insert([img], at);
+  }
+
+  private async makeOwnStamp() {
+    const s = await stampDialog();
+    if (!s) return;
+    rememberStamp(s);
+    await this.placeStamp(s);
+  }
+
   private async imageMenu(anchor: HTMLElement) {
     const has = await api.clipboardHasImage();
     showMenu(anchor, [
       { label: 'From file…', icon: 'imageFile', action: () => void this.insertImage() },
       { label: 'Paste from clipboard', icon: 'paste', hint: 'Ctrl+V', disabled: !has, action: () => void this.pasteClipboardImage() },
+      { separator: true },
+      { label: 'Stamp', icon: 'stamp', action: () => this.stampMenu(anchor) },
     ]);
   }
 
@@ -1642,6 +1680,7 @@ export class App {
       ...(this.canvas ? [
         { label: 'Background', icon: 'canvas', action: () => this.canvasBgMenu() },
       ] : [
+        { label: 'Stamp', icon: 'stamp', disabled: !has, action: () => this.stampMenu(this.el.more) },
         { label: 'Insert page…', icon: 'pageAdd', disabled: !has, action: () => void this.insertPageFlow() },
         { label: 'Delete this page', icon: 'pageRemove', disabled: !has || this.view.pageCount <= 1, action: () => void this.deletePage(this.view.page) },
         { label: 'Add pages from PDF…', icon: 'newPdf', disabled: !has, action: () => void this.addPagesFromPdf() },

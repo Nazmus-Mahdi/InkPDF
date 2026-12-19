@@ -61,6 +61,7 @@ On Linux, run the e2e test as `xvfb-run -a npm test` (Edge screenshots are skipp
 - Quick tools (title bar, P/H/E) set `rail.quiet`, so the rail stays hidden; their flyout is anchored under the button (`from-top`).
 - Zoom box (`ui/zoomBox.ts`, Z): strip strokes are mapped to scene points (`box + strip px / mag`) and added to the page layer with `makeInkPath`, so they are ordinary `ink`/`highlight` objects. The strip redraws a page's objects with `o.render(ctx)`; it turns off the canvas's `skipOffscreen` and each object's `objectCaching` while it does, or off-screen objects vanish and cached ones blur. Box width is a share of the page width (`ink.zoomBox`).
 - Title bar is a 3-column grid; media queries drop the Annotate word (<1120px), fit/rotate (<960px), quick tools (<760px).
+- Stamps (`canvas/stamps.ts`) are `kind: 'image'` SVG pictures drawn 6× and scaled down. The SVG's `data-ink-stamp` attribute holds the name; `stampName()` reads it from the data URL, and `pdfio` writes it as the Stamp's `/Name` (the Notes list calls them Stamp). Your own stamps: localStorage `ink.stamps`.
 - Page moves also go through `App.changePages`, using `movePage` in `templates.ts`, not pdf-lib's `removePage` (which deletes the page object). It copies inherited Resources/MediaBox/CropBox/Rotate onto the page first, so pages from nested page trees keep their look. Sidebar drag: `Sidebar.onMovePage`.
 
 ## Known gaps / improvement ideas

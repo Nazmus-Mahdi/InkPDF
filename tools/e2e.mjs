@@ -477,7 +477,7 @@ await win.screenshot({ path: path.join(out, '06b-image-menu.png') });
 await win.locator('.menu .item', { hasText: 'Paste from clipboard' }).click();
 await win.waitForTimeout(800);
 const after4b = await win.evaluate(() => (window.__app.ann.snapshot().get(3) ?? []).length);
-check('image button offers file or clipboard, and pastes', menuItems.join('|') === 'From file…|Paste from clipboard' && after4b === after4.n + 1, menuItems.join(' | '));
+check('image button offers file, clipboard or a stamp, and pastes', menuItems.join('|') === 'From file…|Paste from clipboard|Stamp' && after4b === after4.n + 1, menuItems.join(' | '));
 await app.evaluate(async ({ clipboard }, t) => { if (t) await clipboard.writeText(t); else clipboard.clear(); }, savedClipText);
 await win.keyboard.press('Escape');
 
@@ -1101,6 +1101,73 @@ const frames = mdoc.getPages().map(p => {
   return [r[0] + sw - cb.x, r[1] + sw - cb.y, cb.x + cb.width - (r[2] - sw), cb.y + cb.height - (r[3] - sw)].map(v => Math.round(v));
 });
 check('rectangles align on rotated and cropped pages', frames.every(f => f && f.every(v => Math.abs(v - 20) <= 2)), JSON.stringify(frames));
+
+// ---------------------------------------------------------------- stamps: Approved, Draft, your own
+{
+  const sFile = path.join(work, 'stamps.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), sFile);
+  let s0 = await launch(sFile);
+  let sw = s0.win;
+  await sw.evaluate(() => localStorage.removeItem('ink.stamps'));
+  const stampsOn = (w, page = 0) => w.evaluate(p => (window.__app.ann.snapshot().get(p) ?? []).map(s => JSON.parse(s)).filter(o => o.kind === 'image').map(o => decodeURIComponent(o.src)), page);
+  await sw.locator('button[title="More options"]').click();
+  await sw.locator('.menu .item', { hasText: /^Stamp$/ }).click();
+  await sw.locator('.menu .item', { hasText: /^Approved$/ }).click();
+  await sw.waitForTimeout(500);
+  const a1 = await stampsOn(sw);
+  const sel = await sw.evaluate(() => window.__app.ann.selection.length);
+  const mode = await sw.evaluate(() => document.getElementById('app').classList.contains('annotating') && window.__app.ann.toolName === 'select');
+  check('More → Stamp → Approved places a stamp on the page, selected', a1.length === 1 && a1[0].includes('data-ink-stamp="Approved"') && a1[0].includes('>APPROVED<') && sel === 1 && mode, a1.map(s => s.slice(0, 60)).join(' | '));
+  // From the rail's picture button: a stamp with today's date.
+  await sw.keyboard.press('Escape');
+  await sw.locator('.rail button[title^="Image"]').click();
+  await sw.locator('.menu .item', { hasText: /^Stamp$/ }).click();
+  await sw.locator('.menu .item', { hasText: 'Reviewed + date' }).click();
+  await sw.waitForTimeout(500);
+  const today = await sw.evaluate(() => new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }));
+  const a2 = await stampsOn(sw);
+  check('the picture button offers stamps too; Reviewed carries today\'s date', a2.length === 2 && a2[1].includes('>REVIEWED<') && a2[1].includes(`>${today}<`), today);
+  // Your own stamp, remembered for next time.
+  await sw.keyboard.press('Escape');
+  await sw.locator('.rail button[title^="Image"]').click();
+  await sw.locator('.menu .item', { hasText: /^Stamp$/ }).click();
+  await sw.locator('.menu .item', { hasText: 'Make a stamp' }).click();
+  await sw.locator('dialog input.field').fill('Paid in full');
+  await sw.locator('dialog .swatch[title="Red"]').click();
+  await sw.locator('dialog input[type="checkbox"]').uncheck();
+  const prevOk = await sw.locator('dialog .stamp-preview').evaluate(img => decodeURIComponent(img.src).includes('PAID IN FULL') && img.naturalWidth > 0);
+  await sw.screenshot({ path: path.join(out, '51-make-a-stamp.png') });
+  await sw.locator('dialog button', { hasText: 'Place stamp' }).click();
+  await sw.waitForTimeout(500);
+  const a3 = await stampsOn(sw);
+  const mine = await sw.evaluate(() => JSON.parse(localStorage.getItem('ink.stamps') ?? '[]'));
+  check('Make a stamp places your own stamp and remembers it', prevOk && a3.length === 3 && a3[2].includes('>PAID IN FULL<') && a3[2].includes('#c4314b') && !a3[2].includes(today) && mine.length === 1 && mine[0].text === 'Paid in full' && !mine[0].date, JSON.stringify(mine));
+  await sw.keyboard.press('Escape');
+  await sw.locator('button[title="More options"]').click();
+  await sw.locator('.menu .item', { hasText: /^Stamp$/ }).click();
+  const listed = await sw.locator('.menu .item', { hasText: /^Paid in full$/ }).count();
+  await sw.keyboard.press('Escape');
+  const ys = await sw.evaluate(() => window.__app.ann.layers.get(0).canvas.getObjects().map(o => Math.round(o.getCenterPoint().y)));
+  check('your stamp is listed in the Stamp menu; new stamps stack instead of covering each other', listed === 1 && new Set(ys).size === 3, ys.join());
+  await sw.screenshot({ path: path.join(out, '52-stamps.png') });
+  check('no errors with stamps', s0.errors.length === 0, s0.errors.slice(0, 3).join(' | '));
+  await sw.keyboard.press('Control+s');
+  await savedToast(sw);
+  await s0.app.close();
+  // Saved as PDF Stamp annotations with their standard names.
+  const sd = await PDFDocument.load(fs.readFileSync(sFile));
+  const an = sd.getPages()[0].node.Annots();
+  const names = [];
+  for (let i = 0; i < (an?.size() ?? 0); i++) {
+    const d = an.lookup(i);
+    if (d instanceof PDFDict && d.get(PDFName.of('Subtype'))?.toString() === '/Stamp') names.push(d.get(PDFName.of('Name')).toString().slice(1));
+  }
+  check('saved as Stamp annotations named Approved, Reviewed and Paidinfull', names.join() === 'Approved,Reviewed,Paidinfull', names.join());
+  s0 = await launch(sFile);
+  const back = await stampsOn(s0.win);
+  check('stamps come back editable after reopening', back.length === 3 && back[0].includes('data-ink-stamp="Approved"'), String(back.length));
+  await s0.app.close();
+}
 
 // ---------------------------------------------------------------- highlight selected text
 // Drags across the page text with the mouse, as a reader would, from one text span to another.
