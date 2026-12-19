@@ -2,6 +2,7 @@
 import type { DocViewer } from '../pdf/viewer';
 import { colorName, type Note } from '../notes';
 import { clear, h, icon } from './dom';
+import type { Bookmark } from '../pdf/bookmarks';
 
 const THUMB_W = 132;
 
@@ -18,6 +19,10 @@ export class Sidebar {
   notesSource: (() => Promise<Note[]>) | null = null;
   onJumpToNote: ((n: Note) => void) | null = null;
   onExportNotes: (() => void) | null = null;
+  /** Your own bookmarks (Ctrl+D), shown above the document outline and on the thumbnails. */
+  bookmarksSource: (() => Bookmark[]) | null = null;
+  /** Right-click on one of your bookmarks (page index, pointer position). */
+  onBookmarkMenu: ((page: number, x: number, y: number) => void) | null = null;
   /** Right-click on a page thumbnail (page index, pointer position). */
   onPageMenu: ((i: number, x: number, y: number) => void) | null = null;
   /** A thumbnail was dragged: move page `from` so that it ends up at index `to` (both 0-based). */
@@ -74,6 +79,13 @@ export class Sidebar {
     this.mode = 'notes';
     this.renderTabs();
     this.build();
+  }
+
+  /** Redraws what shows bookmarks (the Contents list and the thumbnail ribbons). */
+  refreshBookmarks() {
+    if (this.mode === 'outline' && this.el.offsetParent) this.build();
+    const marked = new Set((this.bookmarksSource?.() ?? []).map(b => b.page));
+    this.thumbs.forEach((t, i) => t.classList.toggle('marked', marked.has(i)));
   }
 
   /** Rebuilds the notes list if it is showing (after annotations change). */
@@ -149,6 +161,7 @@ export class Sidebar {
         this.onPageMenu?.(i, e.clientX, e.clientY);
       });
       this.thumbs.push(b);
+      b.append(h('span', { class: 'thumb-mark', 'aria-hidden': 'true' }, icon('bookmark', 14)));
       list.append(b);
       this.io.observe(b);
     }
@@ -160,6 +173,7 @@ export class Sidebar {
     list.addEventListener('pointercancel', e => this.dragEnd(e, false));
     list.addEventListener('lostpointercapture', e => this.dragEnd(e, false));
     this.body.append(list);
+    this.refreshBookmarks();
     this.markCurrent(this.view.page);
   }
 
@@ -285,8 +299,30 @@ export class Sidebar {
     const gen = this.gen;
     const outline = await doc.getOutline();
     if (gen !== this.gen) return;
+    const marks = this.bookmarksSource?.() ?? [];
+    if (marks.length) {
+      const list = h('div', { class: 'marks', role: 'list', 'aria-label': 'Your bookmarks' });
+      for (const b of marks) {
+        const item = h('button', {
+          type: 'button',
+          class: 'mark-item',
+          role: 'listitem',
+          title: `${b.title} (right-click to rename or remove)`,
+          onclick: () => { this.view.page = b.page + 1; },
+        }, icon('bookmark', 15), h('span', { class: 'mark-t' }, b.title), h('span', { class: 'mark-n' }, String(b.page + 1)));
+        item.addEventListener('contextmenu', e => {
+          e.preventDefault();
+          this.onBookmarkMenu?.(b.page, e.clientX, e.clientY);
+        });
+        list.append(item);
+      }
+      this.body.append(h('div', { class: 'notes-page' }, 'Your bookmarks'), list);
+      if (outline?.length) this.body.append(h('div', { class: 'notes-page' }, 'Contents'));
+    } else {
+      this.body.append(h('p', { class: 'marks-hint' }, 'Press Ctrl+D to bookmark the page you are on.'));
+    }
     if (!outline?.length) {
-      this.body.append(h('div', { class: 'side-empty' }, icon('outline', 22), h('p', {}, 'This document has no outline.')));
+      if (!marks.length) this.body.append(h('div', { class: 'side-empty' }, icon('outline', 22), h('p', {}, 'This document has no outline.')));
       return;
     }
     const render = (items: any[], depth: number): HTMLElement => {

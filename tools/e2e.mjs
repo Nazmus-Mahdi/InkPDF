@@ -1,7 +1,8 @@
 // End-to-end test of the real app with real mouse and keyboard input.
 // Works on temporary copies of the test PDFs; never touches the originals.
 import { _electron as electron, chromium } from 'playwright-core';
-import { PDFDocument, PDFName, PDFDict, PDFArray, PDFRef, PDFStream, PDFRawStream, decodePDFRawStream } from '@cantoo/pdf-lib';
+import { PDFDocument, PDFName, PDFDict, PDFArray, PDFRef, PDFStream, PDFRawStream, PDFHexString, decodePDFRawStream } from '@cantoo/pdf-lib';
+const PDFHexStr = t => PDFHexString.fromText(t);
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -1131,6 +1132,123 @@ await app.close();
   const d = await PDFDocument.load(fs.readFileSync(newPages));
   const s0 = d.getPage(0).getSize();
   check('new PDF has 3 A4 pages and the drawing', d.getPageCount() === 3 && Math.round(s0.width) === 595 && Math.round(s0.height) === 842 && (d.getPage(0).node.Annots()?.size() ?? 0) === 1, `${d.getPageCount()} pages ${s0.width}x${s0.height}`);
+}
+
+// ---------------------------------------------------------------- your own bookmarks
+{
+  // A copy of the test PDF with an outline of its own ("Chapter one" → page 1), which must survive.
+  const bmFile = path.join(work, 'bookmarks.pdf');
+  {
+    const d = await PDFDocument.load(fs.readFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf')));
+    const ctx = d.context;
+    const rootRef = ctx.nextRef();
+    const item = ctx.register(ctx.obj({ Title: PDFHexStr('Chapter one'), Parent: rootRef, Dest: [d.getPage(0).ref, PDFName.of('Fit')] }));
+    ctx.assign(rootRef, ctx.obj({ Type: 'Outlines', First: item, Last: item, Count: 1 }));
+    d.catalog.set(PDFName.of('Outlines'), rootRef);
+    fs.writeFileSync(bmFile, await d.save());
+  }
+  ({ app, win, errors } = await launch(bmFile));
+  const marks = () => win.evaluate(() => window.__app.doc.bookmarks.map(b => `${b.page + 1}:${b.title}`));
+  const openContents = async () => {
+    if (!(await win.locator('.sidebar').isVisible())) await win.evaluate(() => window.__app.toggleSidebar());
+    await win.locator('.side-tab', { hasText: 'Contents' }).click();
+    await win.waitForTimeout(400);
+  };
+  await win.evaluate(() => { window.__app.view.page = 2; });
+  await win.waitForTimeout(300);
+  await win.keyboard.press('Control+d');
+  await win.waitForTimeout(500);
+  const t1 = await win.locator('#toast').textContent();
+  await win.evaluate(() => { window.__app.view.page = 4; });
+  await win.waitForTimeout(300);
+  await win.keyboard.press('Control+d');
+  await win.waitForTimeout(500);
+  const m1 = await marks();
+  check('Ctrl+D bookmarks the page you are on, named after its first line', m1.length === 2 && m1[0].startsWith('2:Page 2') && m1[1].startsWith('4:Page 4') && (t1 ?? '').includes('Page 2 bookmarked'), JSON.stringify(m1));
+  check('a bookmark marks the page as edited', !!(await win.locator('.docstate.on').count()));
+  await openContents();
+  const listed = await win.locator('.marks .mark-item .mark-t').allTextContents();
+  const outlineItems = await win.locator('.tree .tree-t').allTextContents();
+  check('Contents lists your bookmarks above the document outline', listed.length === 2 && outlineItems.join() === 'Chapter one', JSON.stringify({ listed, outlineItems }));
+  await win.screenshot({ path: path.join(out, '43-bookmarks.png') });
+  // Rename through the right-click menu.
+  await win.locator('.marks .mark-item').nth(1).click({ button: 'right' });
+  await win.locator('.menu .item', { hasText: 'Rename…' }).click();
+  await win.locator('dialog input').fill('Results');
+  await win.keyboard.press('Enter');
+  await win.waitForTimeout(300);
+  check('a bookmark can be renamed', (await marks()).includes('4:Results'), JSON.stringify(await marks()));
+  // Clicking a bookmark goes to its page.
+  await win.evaluate(() => { window.__app.view.page = 1; });
+  await win.waitForTimeout(200);
+  await win.locator('.marks .mark-item', { hasText: 'Results' }).click();
+  await win.waitForTimeout(400);
+  check('clicking a bookmark goes to its page', (await win.evaluate(() => window.__app.view.page)) === 4);
+  // Ctrl+D again removes it; Undo brings it back.
+  await win.evaluate(() => { window.__app.view.page = 2; });
+  await win.waitForTimeout(300);
+  await win.keyboard.press('Control+d');
+  await win.waitForTimeout(300);
+  const m2 = await marks();
+  await win.locator('#toast button', { hasText: 'Undo' }).click();
+  await win.waitForTimeout(300);
+  const m3 = await marks();
+  check('Ctrl+D on a bookmarked page removes it, and Undo brings it back', m2.length === 1 && m3.length === 2, JSON.stringify({ m2, m3 }));
+  // Thumbnails show a ribbon on bookmarked pages.
+  await win.locator('.side-tab', { hasText: 'Pages' }).click();
+  await win.waitForTimeout(400);
+  const ribbons = await win.evaluate(() => [...document.querySelectorAll('.thumb')].map((t, i) => (t.classList.contains('marked') ? i + 1 : 0)).filter(Boolean).join());
+  check('page thumbnails show which pages are bookmarked', ribbons === '2,4', ribbons);
+  // Bookmarks move with their pages.
+  await win.evaluate(() => window.__app.movePage(4, 1));
+  await win.waitForTimeout(1200);
+  const m4 = await marks();
+  check('a bookmark moves with its page', m4.includes('1:Results') && m4.some(x => x.startsWith('3:Page 2')), JSON.stringify(m4));
+  // With an annotation selected, Ctrl+D still duplicates it and leaves the bookmarks alone.
+  {
+    const pb = await pageBox(win, 1);
+    await win.evaluate(() => { window.__app.view.page = 1; });
+    await win.waitForTimeout(300);
+    await win.keyboard.press('s');
+    await stroke(win, [[pb.x + 300, pb.y + 400], [pb.x + 420, pb.y + 480]]);
+    await win.keyboard.press('v');
+    await win.keyboard.press('Control+a');
+    await win.waitForTimeout(150);
+    const n0 = (await counts(win))[0] ?? 0;
+    await win.keyboard.press('Control+d');
+    await win.waitForTimeout(300);
+    const n1 = (await counts(win))[0] ?? 0;
+    check('Ctrl+D with a selection still duplicates it', n1 === n0 + 1 && (await marks()).length === 2, `${n0} → ${n1}, bookmarks ${(await marks()).length}`);
+    await win.keyboard.press('Escape');
+    await win.keyboard.press('Escape');
+  }
+  await win.keyboard.press('Control+s');
+  await win.waitForTimeout(1500);
+  check('no errors with bookmarks', errors.length === 0, errors.slice(0, 3).join(' | '));
+  await app.close();
+  // Other readers: the saved outline has "Chapter one" (its page is now page 2) and then the two bookmarks, pointing at the right pages.
+  {
+    const d = await PDFDocument.load(fs.readFileSync(bmFile));
+    const pageRefs = d.getPages().map(p => p.ref.toString());
+    const out2 = [];
+    const top = d.catalog.lookup(PDFName.of('Outlines'), PDFDict);
+    let ref = top.get(PDFName.of('First'));
+    while (ref) {
+      const it = d.context.lookup(ref, PDFDict);
+      const dest = it.lookup(PDFName.of('Dest'));
+      out2.push(`${it.lookup(PDFName.of('Title')).decodeText()}@${dest instanceof PDFArray ? pageRefs.indexOf(dest.get(0).toString()) + 1 : '?'}`);
+      ref = it.get(PDFName.of('Next'));
+    }
+    check('bookmarks are saved into the PDF outline after its own entries', out2[0] === 'Chapter one@2' && out2.includes('Results@1') && out2.some(x => x.startsWith('Page 2') && x.endsWith('@3')) && out2.length === 3 && top.lookup(PDFName.of('Count')).asNumber() === 3, out2.join(' | '));
+  }
+  ({ app, win, errors } = await launch(bmFile));
+  await win.waitForTimeout(500);
+  const back = await marks();
+  await openContents();
+  const listed2 = await win.locator('.marks .mark-item').count();
+  const outline2 = await win.locator('.tree .tree-t').allTextContents();
+  check('reopening restores your bookmarks, each shown once', back.length === 2 && listed2 === 2 && outline2.join() === 'Chapter one' && !(await win.locator('.docstate.on').count()), JSON.stringify({ back, outline2 }));
+  await app.close();
 }
 
 // ---------------------------------------------------------------- merge and split
