@@ -614,3 +614,6 @@ kbd { display: inline-block; font: 11.5px var(--font); padding: 1px 6px; border:
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.1);
   -webkit-mask-image: radial-gradient(ellipse at center, #000 55%, transparent 100%);
 }
+
+/* Notes under tool options (copy area as picture). */
+.fly-note { font: 12px/1.35 var(--font); color: var(--text-2); margin-top: 8px; max-width: 220px; }

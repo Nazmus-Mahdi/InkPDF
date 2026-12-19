@@ -1324,6 +1324,87 @@ await app.close();
   await app.close();
 }
 
+// ---------------------------------------------------------------- copy an area as a picture
+{
+  const snipFile = path.join(work, 'snip.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), snipFile);
+  ({ app, win, errors } = await launch(snipFile));
+  const savedText = await app.evaluate(async ({ clipboard }) => clipboard.readText().catch(() => ''));
+  await app.evaluate(({ clipboard }) => { clipboard.clear(); });
+  const b = await pageBox(win, 1);
+  // A red pen stroke over the text line, so the picture should hold text and ink.
+  await win.keyboard.press('p');
+  await win.locator('.quick .qt[data-tool="pen"]').click();
+  await win.waitForTimeout(250);
+  await win.locator('.flyout .swatch').nth(2).click(); // red
+  await win.locator('.quick .qt[data-tool="pen"]').click();
+  await win.waitForTimeout(150);
+  await stroke(win, [[b.x + 110, b.y + 215], [b.x + 300, b.y + 215], [b.x + 480, b.y + 215]]);
+  const before = Object.values(await counts(win)).reduce((a, c) => a + c, 0);
+  await win.keyboard.press('Escape');
+  await win.keyboard.press('c');
+  await win.waitForTimeout(150);
+  check('C picks Copy area as picture', await win.evaluate(() => window.__app.ann.toolName === 'snip'));
+  const zoom = await win.evaluate(() => window.__app.ann.layers.get(0).zoom);
+  const [x0, y0, x1, y1] = [b.x + 90, b.y + 160, b.x + 560, b.y + 240];
+  await stroke(win, [[x0, y0], [(x0 + x1) / 2, (y0 + y1) / 2], [x1, y1]]);
+  await win.waitForTimeout(800);
+  const toastText = await win.locator('#toast').textContent();
+  const pic = await app.evaluate(async ({ clipboard, nativeImage }) => {
+    const items = await clipboard.read();
+    const it = items.find(i => i.types.includes('image/png'));
+    if (!it) return null;
+    const buf = Buffer.from(await (await it.getType('image/png')).arrayBuffer());
+    const img = nativeImage.createFromBuffer(buf);
+    const { width, height } = img.getSize();
+    const px = img.toBitmap(); // BGRA
+    let dark = 0, red = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      const [bb, g, r] = [px[i], px[i + 1], px[i + 2]];
+      if (r < 80 && g < 80 && bb < 80) dark++;
+      if (r > 150 && g < 110 && bb < 120) red++;
+    }
+    return { width, height, dark, red };
+  });
+  const expW = ((x1 - x0) / zoom) * (220 / 72);
+  check('dragging a box copies a sharp picture of it', !!pic && Math.abs(pic.width - expW) < expW * 0.03 && pic.width > (x1 - x0) * 1.5, JSON.stringify({ ...pic, expW: Math.round(expW) }));
+  check('the picture holds the page text and the ink', !!pic && pic.dark > 200 && pic.red > 200, JSON.stringify(pic));
+  check('a toast says it was copied', (toastText ?? '').includes('Copied'), toastText ?? '');
+  // Without annotations
+  await win.locator('.rbtn[data-tool="snip"]').click();
+  await win.waitForTimeout(200);
+  if (!(await win.locator('.flyout').isVisible())) { await win.locator('.rbtn[data-tool="snip"]').click(); await win.waitForTimeout(200); }
+  await win.locator('.flyout .switch-row', { hasText: 'Include my annotations' }).locator('input').uncheck({ force: true });
+  await win.mouse.click(b.x + 700, b.y + 700);
+  await win.waitForTimeout(200);
+  await stroke(win, [[x0, y0], [(x0 + x1) / 2, (y0 + y1) / 2], [x1, y1]]);
+  await win.waitForTimeout(800);
+  const pic2 = await app.evaluate(async ({ clipboard, nativeImage }) => {
+    const it = (await clipboard.read()).find(i => i.types.includes('image/png'));
+    const px = nativeImage.createFromBuffer(Buffer.from(await (await it.getType('image/png')).arrayBuffer())).toBitmap();
+    let red = 0, dark = 0;
+    for (let i = 0; i < px.length; i += 4) { if (px[i + 2] > 150 && px[i + 1] < 110 && px[i] < 120) red++; if (px[i] < 80 && px[i + 1] < 80 && px[i + 2] < 80) dark++; }
+    return { red, dark };
+  });
+  check('switching off "Include my annotations" copies the page alone', pic2.red === 0 && pic2.dark > 200, JSON.stringify(pic2));
+  const after = Object.values(await counts(win)).reduce((a, c) => a + c, 0);
+  check('copying an area changes nothing on the page', after === before, `${before} → ${after}`);
+  // The copied picture pastes back in as an image.
+  await win.keyboard.press('Escape');
+  await win.keyboard.press('Escape');
+  await win.keyboard.press('Control+v');
+  await win.waitForTimeout(800);
+  const k = await kinds(win, (await win.evaluate(() => window.__app.view.page)) - 1);
+  check('the copied picture pastes back as an image', k.includes('image'), k.join(','));
+  await win.keyboard.press('Control+s');
+  await win.waitForTimeout(1200);
+  check('no errors copying areas', errors.length === 0, errors.slice(0, 3).join(' | '));
+  await app.evaluate(async ({ clipboard }, t) => { if (t) await clipboard.writeText(t); else clipboard.clear(); }, savedText);
+  // Put the option back for later sessions.
+  await win.evaluate(() => { const s = JSON.parse(localStorage.getItem('ink.toolSettings') ?? '{}'); if (s.snip) s.snip.annotations = true; localStorage.setItem('ink.toolSettings', JSON.stringify(s)); });
+  await app.close();
+}
+
 // ---------------------------------------------------------------- a file that fails to open stays out of Recent
 {
   const broken = path.join(work, 'not-really.pdf');

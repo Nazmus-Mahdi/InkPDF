@@ -11,6 +11,8 @@ export interface Surface {
   /** Top canvas context transformed to scene coordinates; call ctx.restore() after drawing. */
   topContext(): CanvasRenderingContext2D;
   clearTop(): void;
+  /** Copies the scene rectangle as a picture (the snip tool). */
+  capture?(rect: { x: number; y: number; w: number; h: number }): void;
 }
 
 export function isDark(color: string) {

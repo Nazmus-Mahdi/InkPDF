@@ -1,5 +1,5 @@
 // Ink PDF main process: windows, file access, saving, recent files, printing.
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, shell } from 'electron';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -398,6 +398,14 @@ ipcMain.handle('clipboard:image', async () => {
 ipcMain.handle('clipboard:has-image', async () => !!(await clipboardImageItem()));
 // Copying annotations clears the system clipboard so an older picture there doesn't win on paste.
 ipcMain.handle('clipboard:clear', () => clipboard.clear());
+ipcMain.handle('clipboard:write-image', async (_e, png: Uint8Array) => {
+  try {
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })]);
+    return true;
+  } catch {
+    return false;
+  }
+});
 ipcMain.handle('theme:set', (e, t: 'system' | 'light' | 'dark') => {
     state.theme = t;
     saveState();

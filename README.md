@@ -62,6 +62,7 @@ PDFs you open in Edge from the web are not affected.
 | Shapes | S | Rectangle, ellipse, triangle, line, arrow; optional fill. **Snap to corners** (on by default): ends jump to nearby corners and line ends; a blue ring shows the target |
 | Text | T | Click to place a text box |
 | Laser pointer | K | For presenting or screen sharing: a glowing dot, and a trail that fades by itself. Nothing is added to the page. Four colours in its options |
+| Copy area as picture | C | Drag a box over a page: it goes to the clipboard as a sharp picture (220 dpi) with your annotations. Paste it in Word, OneNote, an email or a chat. Switch off **Include my annotations** for the page alone |
 | Equation | Ctrl+E | LaTeX with live preview |
 | Graph | Ctrl+Shift+G | Plots functions with math.js |
 | Image | rail button, Ctrl+V, or drop | The button offers **From file…** or **Paste from clipboard**. Ctrl+V pastes a copied picture or screenshot, even while reading |

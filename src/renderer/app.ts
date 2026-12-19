@@ -34,6 +34,10 @@ declare global {
 }
 
 const api = window.ink;
+/** Resolution of Copy area as picture, and its size cap (pixels). */
+const SNIP_DPI = 220;
+const SNIP_MAX_PX = 24e6;
+type Box = { x: number; y: number; w: number; h: number };
 
 interface OpenDoc {
   path: string;
@@ -1195,6 +1199,44 @@ export class App {
     ]);
   }
 
+  /**
+   * Copy area as picture: the page and (optionally) the annotations inside a scene rectangle,
+   * rendered at SNIP_DPI and put on the clipboard as a PNG.
+   */
+  private async copyArea(layer: PageLayer, r: Box) {
+    const vpt = layer.canvas.viewportTransform; // scene -> CSS px of the layer
+    const xs = [r.x, r.x + r.w].flatMap(x => [r.y, r.y + r.h].map(y => vpt[0] * x + vpt[2] * y + vpt[4]));
+    const ys = [r.x, r.x + r.w].flatMap(x => [r.y, r.y + r.h].map(y => vpt[1] * x + vpt[3] * y + vpt[5]));
+    const left = Math.min(...xs), top = Math.min(...ys);
+    const width = Math.max(...xs) - left, height = Math.max(...ys) - top;
+    // Pixels per CSS px for SNIP_DPI, capped so the picture stays under SNIP_MAX_PX pixels.
+    let k = SNIP_DPI / 72 / layer.zoom;
+    k = Math.min(k, Math.sqrt(SNIP_MAX_PX / (width * height)));
+    k = Math.max(k, 1);
+    const out = document.createElement('canvas');
+    out.width = Math.max(1, Math.round(width * k));
+    out.height = Math.max(1, Math.round(height * k));
+    const ctx = out.getContext('2d')!;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, out.width, out.height);
+    try {
+      if (!this.canvas) {
+        const pv = this.view.pageView(layer.index);
+        const viewport = pv.viewport.clone({ scale: pv.viewport.scale * k });
+        await pv.pdfPage.render({ canvasContext: ctx, canvas: out, viewport, transform: [1, 0, 0, 1, -left * k, -top * k] }).promise;
+      }
+      if (toolSettings.snip.annotations && layer.canvas.getObjects().length) {
+        const marks = layer.renderArea(k, { left, top, width, height });
+        ctx.drawImage(marks, 0, 0, out.width, out.height);
+      }
+      const blob = await new Promise<Blob | null>(res => out.toBlob(res, 'image/png'));
+      const ok = blob && (await api.copyImage(new Uint8Array(await blob.arrayBuffer())));
+      toast(ok ? 'Copied as a picture. Paste it anywhere with Ctrl+V.' : 'Could not copy the picture.');
+    } catch {
+      toast('Could not copy the picture.');
+    }
+  }
+
   /** Inserts the picture on the system clipboard. Returns false when there is none. */
   async pasteClipboardImage() {
     const pic = await api.clipboardImage();
@@ -1273,6 +1315,7 @@ export class App {
       notesTimer = setTimeout(() => tab.sidebar.refreshNotes(), 250) as unknown as number;
     });
     tab.ann.on('edit', ({ layer, obj }: { layer: PageLayer; obj: FabricObject }) => void this.editObject(layer, obj));
+    tab.ann.on('capture', ({ layer, rect }: { layer: PageLayer; rect: Box }) => void this.copyArea(layer, rect));
   }
 
   private toggleSidebar() {
@@ -1429,7 +1472,7 @@ export class App {
         ['Ctrl+O', 'Open a PDF in a new tab'], ['Ctrl+Tab · Ctrl+Shift+Tab', 'Next tab · previous tab'], ['Ctrl+W', 'Close tab'],
       ]],
       ['Annotating', [
-        ['A', 'Show or hide the tools'], ['V · L', 'Select · lasso'], ['P · H · E', 'Pen · highlighter · eraser'], ['S · T', 'Shapes · text'], ['K', 'Laser pointer (for presenting)'],
+        ['A', 'Show or hide the tools'], ['V · L', 'Select · lasso'], ['P · H · E', 'Pen · highlighter · eraser'], ['S · T', 'Shapes · text'], ['K', 'Laser pointer (for presenting)'], ['C', 'Copy an area as a picture'],
         ['Ctrl+E · Ctrl+Shift+G', 'Equation · graph'], ['Ctrl+Z · Ctrl+Y', 'Undo · redo'], ['Ctrl+C · X · V · D', 'Copy · cut · paste · duplicate'],
         ['Delete', 'Delete selection'], ['Ctrl+] · Ctrl+[', 'Bring forward · send backward'], ['Space + drag · middle button', 'Pan'],
         ['Shift while drawing shapes', 'Square, circle, 15° angles'], ['Esc', 'Back to reading'],
@@ -1616,7 +1659,7 @@ export class App {
     if (ctrl || e.altKey) return;
     // H with text selected while reading highlights that text; otherwise it picks the highlighter.
     if (k === 'h' && !this.ann.annotating && !this.canvas && selectedTextRects(window.getSelection()).size) return run(() => void this.highlightText());
-    const tools: Record<string, ToolName> = { v: 'select', p: 'pen', h: 'highlighter', e: 'eraser', s: 'shape', t: 'text', k: 'laser' };
+    const tools: Record<string, ToolName> = { v: 'select', p: 'pen', h: 'highlighter', e: 'eraser', s: 'shape', t: 'text', k: 'laser', c: 'snip' };
     if (tools[k]) return run(() => {
       // P, H, E and K (laser) behave like the title-bar quick tools: no rail. Other tools bring the rail.
       const quick = k === 'p' || k === 'h' || k === 'e' || k === 'k';
