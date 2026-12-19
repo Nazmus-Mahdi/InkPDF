@@ -37,6 +37,7 @@ PDFs you open in Edge from the web are not affected.
 | Zoom | Ctrl+wheel, Ctrl+= / Ctrl+-, Ctrl+0 to reset, or the zoom menu |
 | Fit page / fit width | The ↕ / ↔ button (it shows what it will do next) |
 | Rotate the page | The rotate button, or the More menu |
+| Reading focus | F, or More → Reading focus. Dims the page except one, three or five lines around the pointer, to keep your eyes on the line you read. Screen only; text under the band can still be selected |
 | Full screen | F11, or More → Full screen |
 | Ruler | R, or More → Ruler. Pen and highlighter strokes that start next to its top edge come out perfectly straight along it. Drag the ruler to move it; drag its round handle (or scroll over it) to turn it, with Shift for 15° steps |
 | Dark pages | More → Page colour → **Dark pages** shows white paper as dark grey and black text as light, on screen only. Colours keep their hue. **Dark with a dark theme** does this only while the app theme is dark. Saved files and printing are not changed |
