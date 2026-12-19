@@ -24,6 +24,20 @@ const check = (name, ok, detail = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`);
 };
 
+/**
+ * Sizes the real window, not only the page. The title bar reserves room for the window buttons from
+ * the real window's size, so a page sized bigger than a small real window (the CI screen is
+ * 1024x768) squeezes the left of the title bar under the page box.
+ */
+async function sizeWindow(app, win) {
+  await app.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows()[0];
+    if (w.isMaximized()) w.unmaximize();
+    w.setContentSize(1280, 860);
+  });
+  await win.setViewportSize({ width: 1280, height: 860 });
+}
+
 async function launch(file) {
   const app = await electron.launch({
     executablePath: createRequire(import.meta.url)('electron'),
@@ -34,7 +48,7 @@ async function launch(file) {
   const errors = [];
   win.on('pageerror', e => errors.push(e.message));
   win.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-  await win.setViewportSize({ width: 1280, height: 860 });
+  await sizeWindow(app, win);
   await win.waitForFunction(() => window.__app?.doc && document.querySelectorAll('.pdfViewer .page canvas').length > 0, null, { timeout: 20000 });
   await win.waitForTimeout(600);
   return { app, win, errors };
@@ -195,7 +209,7 @@ await win.keyboard.press('F11');
 await win.waitForTimeout(900);
 const fsOff = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen());
 check('F11 toggles full screen', fsOn && !fsOff);
-await win.setViewportSize({ width: 1280, height: 860 });
+await sizeWindow(app, win);
 await win.waitForTimeout(400);
 
 // Quick tools in the title bar
@@ -1088,7 +1102,7 @@ async function launchBlank(file) {
   const errs = [];
   w.on('pageerror', e => errs.push(e.message));
   w.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
-  await w.setViewportSize({ width: 1280, height: 860 });
+  await sizeWindow(a, w);
   await w.waitForFunction(() => window.__app, null, { timeout: 20000 });
   await w.waitForTimeout(500);
   return { app: a, win: w, errors: errs };
