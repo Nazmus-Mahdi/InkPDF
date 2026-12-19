@@ -323,6 +323,11 @@ li.open > .tree-item .twisty { transform: rotate(90deg); }
 /* Dark pages (More → Page colour): the rendered page, its annotations and the thumbnails are
    shown inverted with the hue turned back, so white paper is dark grey, black text is light
    and colours keep their hue. Screen only: saved files and printing are unchanged. */
+/* Warm paper: white turns cream, black stays black (multiply), for long reading. Screen only. */
+.pages-warm .pdfViewer .page { --page-bg-color: #f4ecd8; }
+.pages-warm .pdfViewer .canvasWrapper, .pages-warm .thumb-frame { position: relative; }
+.pages-warm .pdfViewer .canvasWrapper::after,
+.pages-warm .thumb-frame::after { content: ''; position: absolute; inset: 0; background: #f4ecd8; mix-blend-mode: multiply; pointer-events: none; }
 .pages-dark .pdfViewer .page { --page-bg-color: #1e1e1e; }
 .pages-dark .pdfViewer .canvasWrapper,
 .pages-dark .pdfViewer .ink-layer,

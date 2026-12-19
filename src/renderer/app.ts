@@ -1874,6 +1874,7 @@ export class App {
       { label: 'Normal', checked: cur === 'normal' ? true : undefined, action: () => this.setPageColor('normal') },
       { label: 'Dark pages', checked: cur === 'dark' ? true : undefined, action: () => this.setPageColor('dark') },
       { label: 'Dark with a dark theme', checked: cur === 'auto' ? true : undefined, action: () => this.setPageColor('auto') },
+      { label: 'Warm paper', checked: cur === 'warm' ? true : undefined, action: () => this.setPageColor('warm') },
     ]);
   }
 
@@ -1886,6 +1887,7 @@ export class App {
     const c = pageColor();
     this.root.classList.toggle('pages-dark', c === 'dark');
     this.root.classList.toggle('pages-auto', c === 'auto');
+    this.root.classList.toggle('pages-warm', c === 'warm');
   }
 
   private about() {
@@ -2134,11 +2136,11 @@ export class App {
 
 // ---------------------------------------------------------------- helpers
 
-type PageColor = 'normal' | 'dark' | 'auto';
+type PageColor = 'normal' | 'dark' | 'auto' | 'warm';
 
 function pageColor(): PageColor {
   const c = localStorage.getItem('ink.pageColor');
-  return c === 'dark' || c === 'auto' ? c : 'normal';
+  return c === 'dark' || c === 'auto' || c === 'warm' ? c : 'normal';
 }
 
 function isPdf(b: Uint8Array) {
