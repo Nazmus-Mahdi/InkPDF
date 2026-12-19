@@ -103,7 +103,7 @@ input, textarea { user-select: text; }
 .tb-center { height: 44px; display: flex; align-items: center; gap: 2px; }
 .no-doc .tb-center { visibility: hidden; }
 .wco { flex: none; width: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px))); min-width: 138px; }
-.logo { width: 20px; height: 20px; margin: 0 6px 0 2px; flex: none; }
+.logo { width: 20px; height: 20px; margin: 0 6px 0 2px; flex: none; padding: 0; border: 0; background: transparent; cursor: default; -webkit-app-region: no-drag; }
 .logo svg { width: 20px; height: 20px; }
 .title { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding-left: 4px; }
 .docname { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 32vw; }
@@ -646,6 +646,9 @@ select.field { padding-right: 4px; }
 .stack { display: flex; flex-direction: column; gap: 12px; }
 .stack.tight { gap: 8px; }
 .msg { margin: 0; line-height: 1.5; }
+.about-links { margin: 0; padding: 0; list-style: none; line-height: 1.8; }
+.about-links a { color: var(--accent); text-decoration: none; }
+.about-links a:hover { text-decoration: underline; }
 .muted { color: var(--text-2); }
 .row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .row.wrap { flex-wrap: wrap; }

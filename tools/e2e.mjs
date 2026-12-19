@@ -306,6 +306,29 @@ check('F11 toggles full screen', fsOn && !fsOff);
 await sizeWindow(app, win);
 await win.waitForTimeout(400);
 
+// About box: opens from the title-bar logo, shows the package.json version and the developer's links
+{
+  const want = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+  await app.evaluate(({ shell }) => { globalThis.__opened = []; shell.openExternal = async u => { globalThis.__opened.push(u); }; });
+  await win.locator('.titlebar .logo').click();
+  await win.locator('dialog .about-links').waitFor({ timeout: 5000 });
+  const about = await win.evaluate(() => {
+    const d = document.querySelector('dialog');
+    return { text: d.textContent, links: [...d.querySelectorAll('.about-links a')].map(a => a.href) };
+  });
+  check('the title-bar logo opens About, with the version from package.json', about.text.includes(`Ink PDF ${want} — a clean PDF reader with annotation tools that stay out of the way.`), about.text);
+  check('About says who developed it and lists GitHub, LinkedIn and Facebook, without the old saving note',
+    about.text.includes('Developed by Nazmus Sakib Mahdi') && !/standard annotations/.test(about.text)
+    && JSON.stringify(about.links) === JSON.stringify(['https://github.com/Nazmus-Mahdi', 'https://www.linkedin.com/in/nazmus-sakib-mahdi-b11112363/', 'https://www.facebook.com/nazmus.sakib.mahdi/']), JSON.stringify(about.links));
+  await win.locator('dialog .about-links a', { hasText: 'linkedin' }).click();
+  await win.waitForTimeout(500);
+  const opened = await app.evaluate(() => globalThis.__opened);
+  const urlNow = await win.evaluate(() => location.href);
+  check('clicking a link in About opens it in the browser, and the app stays put', opened.length === 1 && opened[0] === 'https://www.linkedin.com/in/nazmus-sakib-mahdi-b11112363/' && urlNow.startsWith('app://'), JSON.stringify(opened) + ' ' + urlNow);
+  await win.locator('dialog .btn.primary', { hasText: 'Close' }).click();
+  await win.waitForTimeout(300);
+}
+
 // Quick tools in the title bar
 await win.locator('.quick .qt[data-tool="highlighter"]').click();
 await win.waitForTimeout(250);
