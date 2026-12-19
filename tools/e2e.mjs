@@ -2328,6 +2328,55 @@ await app.close();
   await app.close();
 }
 
+// ---------------------------------------------------------------- save automatically
+{
+  const aFile = path.join(work, 'autosave.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), aFile);
+  ({ app, win, errors } = await launch(aFile));
+  const state = () => win.evaluate(() => document.querySelector('.state')?.textContent ?? document.querySelector('#state')?.textContent ?? '');
+  const size0 = fs.statSync(aFile).size;
+  const moreItem = async label => {
+    await win.locator('.more, [aria-label="More options"]').first().click();
+    await win.locator('.menu .item', { hasText: label }).click();
+  };
+  await moreItem('Save automatically');
+  const onToast = await win.locator('#toast').textContent();
+  const b = await pageBox(win, 1);
+  await win.keyboard.press('p');
+  await stroke(win, [[b.x + 120, b.y + 400], [b.x + 260, b.y + 430], [b.x + 380, b.y + 400]]);
+  const edited = await win.evaluate(() => window.__app.dirty);
+  await win.waitForFunction(() => !window.__app.dirty, null, { timeout: 10000 }).catch(() => {});
+  const size1 = fs.statSync(aFile).size;
+  const toastAfter = await win.locator('#toast').textContent().catch(() => '');
+  check('with Save automatically on, a change saves itself a few seconds later', edited && size1 > size0 && !(await win.evaluate(() => window.__app.dirty)) && (onToast ?? '').includes('save by themselves'), `${size0} → ${size1}`);
+  check('saving by itself shows no "Saved" message', !/^Saved$/.test((toastAfter ?? '').trim()), toastAfter ?? '');
+  // Not while typing in a text box.
+  await win.keyboard.press('t');
+  await win.mouse.click(b.x + 150, b.y + 520);
+  await win.waitForTimeout(300);
+  await win.keyboard.type('Typed slowly');
+  await win.waitForTimeout(4500);
+  // Typing goes on undisturbed: the text box is still open with all the text.
+  const whileTyping = await win.evaluate(() => { const o = window.__app.ann.layers.get(0).canvas.getActiveObject(); return { editing: !!o?.isEditing, text: o?.text }; });
+  const sizeTyping = fs.statSync(aFile).size;
+  await win.keyboard.press('Escape');
+  await win.waitForTimeout(300);
+  await win.waitForFunction(() => !window.__app.dirty, null, { timeout: 10000 }).catch(() => {});
+  const sizeTyped = fs.statSync(aFile).size;
+  check('it waits while you type, and saves once you stop', whileTyping.editing && whileTyping.text === 'Typed slowly' && sizeTyped > sizeTyping && !(await win.evaluate(() => window.__app.dirty)), `${JSON.stringify(whileTyping)} ${sizeTyping} → ${sizeTyped}`);
+  // Off again: changes wait for Ctrl+S.
+  await win.keyboard.press('Escape');
+  await moreItem('Save automatically');
+  await win.keyboard.press('p');
+  await stroke(win, [[b.x + 120, b.y + 600], [b.x + 260, b.y + 630]]);
+  await win.waitForTimeout(4500);
+  check('with it off, changes wait for Ctrl+S', await win.evaluate(() => window.__app.dirty), String(await win.evaluate(() => localStorage.getItem('ink.autosave'))));
+  await win.keyboard.press('Control+s');
+  await savedToast(win);
+  check('no errors saving by itself', errors.length === 0, errors.slice(0, 3).join(' | '));
+  await app.close();
+}
+
 // ---------------------------------------------------------------- page numbers
 {
   const nFile = path.join(work, 'numbers.pdf');

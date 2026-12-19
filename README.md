@@ -63,6 +63,7 @@ PDFs you open in Edge from the web are not affected.
 | Tool options | Click the active tool again (the options drop down under a top-bar button), or right-click any tool |
 | Stamps | More → Add to page → Stamp, or the rail's picture button → Stamp. Pick Approved, Not approved, Draft, Final, Confidential, For comment, or Reviewed / Received with today's date. **Make a stamp…** makes your own (text, colour, date); the last five are kept in the menu. A stamp is a picture: move and resize it like one. Saved as a PDF stamp with its standard name, so other readers list it as Approved, Draft and so on |
 | Save / save a copy | Ctrl+S / Ctrl+Shift+S |
+| Save automatically | More → Save automatically. A file that has a name saves itself about three seconds after each change, without a message. It waits while you type in a text box, draw, or have a dialog open. Off by default; Ctrl+S still works. Saving replaces the file, as Ctrl+S does |
 | Save a smaller copy | More → Save a smaller copy…: big pictures are scaled down and stored as JPEG (**Balanced** about 200 dpi, **Smallest** about 130 dpi). Text, drawings and your notes stay sharp and editable; the open file is not changed |
 | Print | Ctrl+P |
 | Merge PDFs | More → Pages → Add pages from PDF…, pick one or more PDFs, then choose where the pages go (after this page, at the start or at the end). Their Ink PDF annotations stay editable. The files you pick are not changed. A toast offers Undo |
@@ -74,10 +75,8 @@ PDFs you open in Edge from the web are not affected.
 | Tool | Key | Notes |
 |---|---|---|
 | Select | V | Lasso mode and snapping in its options |
-| Pen | P | Pressure from pen input; colour and thickness. **Hold to make shapes**: draw a line, rectangle, circle or triangle, then keep the pen still for a moment; it turns into a clean shape (switch off in the pen options) |
+| Pen | P | Pressure from pen input; colour and thickness. **Hold to make shapes**: draw a line, rectangle, circle or triangle, then keep the pen still for a moment; it turns into a clean shape (switch off in the pen options). **Favourites**: keys 1 to 9 pick a saved pen (colour and thickness); in the pen options, **+** saves the current pen and right-click removes one |
 | Highlighter | H | Multiply blend, so text stays readable. Hold the pen still at the end of a stroke to straighten it |
-| Pen | P | Pressure from pen input; colour and thickness. **Favourites**: keys 1 to 9 pick a saved pen (colour and thickness); in the pen options, **+** saves the current pen and right-click removes one |
-| Highlighter | H | Multiply blend, so text stays readable |
 | Eraser | E | Partial (cuts strokes) or whole-object |
 | Shapes | S | Rectangle, ellipse, triangle, line, arrow; optional fill. **Snap to corners** (on by default): ends jump to nearby corners and line ends; a blue ring shows the target |
 | Text | T | Click to place a text box |
