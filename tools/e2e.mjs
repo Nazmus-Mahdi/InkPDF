@@ -925,6 +925,24 @@ await win.screenshot({ path: path.join(out, '09-reopened.png') });
   await win.waitForTimeout(600);
   const live = await win.evaluate(() => ({ count: document.querySelector('.notes-count').textContent, texts: [...document.querySelectorAll('.note')].map(e => e.querySelector('.note-text')?.textContent ?? '') }));
   check('the list updates and shows the words under a highlighter stroke', live.count === `${totalBefore + 1} notes` && live.texts.some(t => t.startsWith('Selectable text line')), JSON.stringify(live));
+  // Search and filter the list: rows are hidden in place, and pages with nothing left lose their heading.
+  {
+    const shownNow = () => win.evaluate(() => ({
+      count: document.querySelector('.notes-count').textContent,
+      labels: [...document.querySelectorAll('.note')].filter(e => !e.hidden).map(e => e.querySelector('.note-label').textContent),
+      pages: [...document.querySelectorAll('.notes-page')].filter(e => !e.hidden).map(e => e.textContent),
+    }));
+    await win.locator('.notes-search').fill('selectable');
+    const f1 = await shownNow();
+    check('the notes search keeps only the notes that match', f1.labels.join() === 'Highlighter' && f1.count === `1 of ${totalBefore + 1}` && f1.pages.join() === 'Page 1', JSON.stringify(f1));
+    await win.locator('.notes-search').fill('');
+    await win.locator('.notes-kind').selectOption('shape');
+    const f2 = await shownNow();
+    const shapes = ['Rectangle', 'Ellipse', 'Triangle', 'Line', 'Arrow'];
+    check('the type filter shows one kind of note', f2.labels.length > 0 && f2.labels.every(l => shapes.includes(l)) && f2.count === `${f2.labels.length} of ${totalBefore + 1}`, JSON.stringify(f2));
+    await win.locator('.notes-kind').selectOption('all');
+    check('All shows every note again', (await shownNow()).labels.length === totalBefore + 1);
+  }
   // Export as Markdown
   const md = path.join(work, 'notes.md');
   await app.evaluate(({ dialog }, t) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: t }); }, md);

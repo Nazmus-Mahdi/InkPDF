@@ -17,6 +17,9 @@ export class Sidebar {
   private gen = 0;
   /** The notes list: all annotations of the document. */
   notesSource: (() => Promise<Note[]>) | null = null;
+  /** The notes list's search text and type filter, kept while the list is rebuilt. */
+  notesQuery = '';
+  notesKind: NoteKind = 'all';
   onJumpToNote: ((n: Note) => void) | null = null;
   onExportNotes: (() => void) | null = null;
   /** Your own bookmarks (Ctrl+D), shown above the document outline and on the thumbnails. */
@@ -117,6 +120,8 @@ export class Sidebar {
         class: 'note',
         role: 'listitem',
         'data-id': n.id,
+        'data-kind': kindOf(n.kind),
+        'data-search': [n.label, n.text, color, `page ${n.page + 1}`].join(' ').toLowerCase(),
         title: `${n.label}${color ? ', ' + color : ''} on page ${n.page + 1}`,
         onclick: () => this.onJumpToNote?.(n),
       },
@@ -125,7 +130,21 @@ export class Sidebar {
         h('span', { class: 'note-label' }, n.label),
         n.text ? h('span', { class: 'note-text' }, n.text) : null)));
     }
-    this.body.append(h('div', { class: 'notes-head' }, h('span', { class: 'notes-count' }, notes.length === 1 ? '1 note' : `${notes.length} notes`), exportBtn), list);
+    const count = h('span', { class: 'notes-count' });
+    // Search and type filter: they hide rows in place, so typing never loses focus.
+    const search = h('input', { type: 'search', class: 'field small notes-search', placeholder: 'Search notes', 'aria-label': 'Search notes', value: this.notesQuery, spellcheck: false });
+    const kind = h('select', { class: 'field small notes-kind', 'aria-label': 'Show' },
+      ...NOTE_KINDS.map(([id, label]) => h('option', { value: id, selected: id === this.notesKind }, label)));
+    const apply = () => {
+      this.notesQuery = search.value;
+      this.notesKind = kind.value as NoteKind;
+      const shown = filterNotes(list, this.notesQuery, this.notesKind);
+      count.textContent = shown === notes.length ? (notes.length === 1 ? '1 note' : `${notes.length} notes`) : `${shown} of ${notes.length}`;
+    };
+    search.addEventListener('input', apply);
+    kind.addEventListener('change', apply);
+    this.body.append(h('div', { class: 'notes-head' }, count, exportBtn), h('div', { class: 'notes-filter' }, search, kind), list);
+    apply();
     this.body.scrollTop = scroll;
   }
 
@@ -364,4 +383,39 @@ function noteIcon(n: Note): string {
       return ({ Rectangle: 'rect', Ellipse: 'ellipse', Triangle: 'triangle', Line: 'line', Arrow: 'arrow' } as Record<string, string>)[n.label] ?? 'shape';
     default: return 'annotate';
   }
+}
+
+// ---------------------------------------------------------------- notes list filter
+
+type NoteKind = 'all' | 'highlight' | 'ink' | 'text' | 'shape' | 'picture';
+const NOTE_KINDS: [NoteKind, string][] = [['all', 'All'], ['highlight', 'Highlights'], ['ink', 'Pen'], ['text', 'Text'], ['shape', 'Shapes'], ['picture', 'Pictures and math']];
+
+function kindOf(kind: string): NoteKind {
+  if (kind === 'highlight' || kind === 'texthl') return 'highlight';
+  if (kind === 'ink') return 'ink';
+  if (kind === 'text' || kind === 'comment') return 'text';
+  if (kind === 'shape') return 'shape';
+  return 'picture';
+}
+
+/** Shows only the rows that match every word of the query and the type; returns how many show. */
+function filterNotes(list: HTMLElement, query: string, kind: NoteKind): number {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  let shown = 0;
+  let header: HTMLElement | null = null;
+  let any = false;
+  const close = () => { if (header) header.hidden = !any; };
+  for (const el of [...list.children] as HTMLElement[]) {
+    if (el.classList.contains('notes-page')) {
+      close();
+      header = el;
+      any = false;
+      continue;
+    }
+    const ok = (kind === 'all' || el.dataset.kind === kind) && words.every(w => (el.dataset.search ?? '').includes(w));
+    el.hidden = !ok;
+    if (ok) { shown++; any = true; }
+  }
+  close();
+  return shown;
 }
