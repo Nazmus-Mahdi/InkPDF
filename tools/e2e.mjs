@@ -519,6 +519,66 @@ await win.emulateMedia({ colorScheme: 'dark' });
 await win.waitForTimeout(300);
 await win.screenshot({ path: path.join(out, '08-dark.png') });
 await app.close();
+// ---------------------------------------------------------------- turn one page (saved)
+{
+  const tFile = path.join(work, 'turn-page.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), tFile);
+  let t0 = await launch(tFile);
+  let tw = t0.win;
+  await tw.evaluate(() => { window.__app.view.page = 2; });
+  await tw.waitForTimeout(600);
+  // Underline the page title.
+  const title = async w => w.locator('.page[data-page-number="2"] .textLayer span:not(:empty)').first().boundingBox();
+  const t1 = await title(tw);
+  await tw.keyboard.press('p');
+  await stroke(tw, [[t1.x + 5, t1.y + t1.height * 0.6], [t1.x + t1.width - 5, t1.y + t1.height * 0.6]]);
+  await tw.keyboard.press('Escape');
+  await tw.keyboard.press('Escape');
+  // How much of the ink lies over the title, as a share of the ink's box (1 = all of it).
+  const over = w => w.evaluate(() => {
+    const l = window.__app.ann.layers.get(1);
+    const o = l.canvas.getObjects()[0];
+    const r = o.getBoundingRect();
+    const a = l.toClient(r.left, r.top), b = l.toClient(r.left + r.width, r.top + r.height);
+    const ink = { x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) };
+    const t = document.querySelector('.page[data-page-number="2"] .textLayer span:not(:empty)').getBoundingClientRect();
+    const w = Math.max(0, Math.min(ink.x1, t.right) - Math.max(ink.x0, t.left)), h = Math.max(0, Math.min(ink.y1, t.bottom) - Math.max(ink.y0, t.top));
+    return Math.round((w * h) / ((ink.x1 - ink.x0) * (ink.y1 - ink.y0)) * 100) / 100;
+  });
+  const before = await over(tw);
+  await tw.locator('button[title="Pages and contents"]').click();
+  await tw.waitForTimeout(800);
+  await tw.locator('.thumb').nth(1).click({ button: 'right' });
+  await tw.locator('.menu .item', { hasText: 'Turn page right' }).click();
+  await tw.waitForFunction(() => { const r = document.querySelector('.page[data-page-number="2"]')?.getBoundingClientRect(); return !!r && r.width > r.height; }, null, { timeout: 15000 });
+  await tw.waitForTimeout(1000);
+  const after = await over(tw);
+  check('Turn page right turns that page only, and its ink stays on the same words', before > 0.6 && after > 0.6 && (await tw.evaluate(() => window.__app.view.viewer.pagesRotation)) === 0, JSON.stringify({ before, after }));
+  await tw.screenshot({ path: path.join(out, '57-turned-page.png') });
+  await tw.keyboard.press('Control+s');
+  await savedToast(tw);
+  check('no errors turning a page', t0.errors.length === 0, t0.errors.slice(0, 3).join(' | '));
+  await t0.app.close();
+  const td = await PDFDocument.load(fs.readFileSync(tFile));
+  const rot = td.getPages().map(p => p.getRotation().angle).join();
+  t0 = await launch(tFile);
+  tw = t0.win;
+  await tw.evaluate(() => { window.__app.view.page = 2; });
+  await tw.waitForTimeout(900);
+  const reopened = await over(tw);
+  await tw.locator('button[title="Pages and contents"]').click();
+  await tw.waitForTimeout(800);
+  await tw.locator('.thumb').nth(1).click({ button: 'right' });
+  await tw.locator('.menu .item', { hasText: 'Turn page left' }).click();
+  await tw.waitForFunction(() => { const r = document.querySelector('.page[data-page-number="2"]')?.getBoundingClientRect(); return !!r && r.height > r.width; }, null, { timeout: 15000 });
+  await tw.waitForTimeout(1000);
+  const back = await over(tw);
+  check('saved turned (only page 2), reopened with the ink in place, and Turn page left turns it back', rot === '0,90,0,0,0' && reopened > 0.6 && back > 0.6, JSON.stringify({ rot, reopened, back }));
+  await tw.keyboard.press('Control+s');
+  await savedToast(tw);
+  await t0.app.close();
+}
+
 
 // ---------------------------------------------------------------- sticky-note comments
 {
