@@ -482,6 +482,23 @@ input.swatch.custom::-webkit-color-swatch { border: 0; opacity: 0; }
 .fb:hover { background: var(--hover); }
 .fb.toggle.on { background: var(--accent-soft); color: var(--accent); }
 
+/* Presenting (F5): one page at a time, full screen, on black. */
+#app.presenting .titlebar, #app.presenting .tabbar, #app.presenting .sidebar, #app.presenting .findbar { display: none; }
+#app.presenting:not(.annotating) .rail { display: none; }
+#app.presenting .stage { border: 0; border-radius: 0; background: #000; }
+#app.presenting .doc-scroll { overflow: hidden; }
+#app.presenting .pdfViewer .page { margin: 0 auto; border: 0; }
+#app.presenting .pdfViewer .page::before { display: none; }
+.present-count, .present-blank { display: none; }
+#app.presenting .present-count {
+  display: block; position: absolute; z-index: 34; right: 18px; bottom: 14px; padding: 4px 10px; border-radius: 12px;
+  background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 12.5px; font-variant-numeric: tabular-nums;
+  opacity: 0; transition: opacity 0.4s; pointer-events: none;
+}
+#app.presenting .present-count.show { opacity: 1; transition-duration: 0.1s; }
+#app.presenting .present-blank:not([hidden]) { display: block; position: absolute; inset: 0; z-index: 35; background: #000; cursor: none; }
+#app.presenting .present-blank[data-color="white"] { background: #fff; }
+
 /* ================================================================ start screen */
 
 .start { position: absolute; inset: 0; z-index: 5; overflow: auto; display: grid; place-items: center; padding: 32px; background: var(--layer); }

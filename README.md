@@ -41,6 +41,7 @@ PDFs you open in Edge from the web are not affected.
 | Full screen | F11, or More → Full screen |
 | Ruler | R, or More → Ruler. Pen and highlighter strokes that start next to its top edge come out perfectly straight along it. Drag the ruler to move it; drag its round handle (or scroll over it) to turn it, with Shift for 15° steps |
 | Dark pages | More → Page colour → **Dark pages** shows white paper as dark grey and black text as light, on screen only. Colours keep their hue. **Dark with a dark theme** does this only while the app theme is dark. Saved files and printing are not changed |
+| Present | F5, or More → Present. Full screen, one whole page at a time on black. ← → / Page Up / Page Down / Space, the mouse wheel or a click move between pages; Home / End jump to the first / last page; B or W blanks the screen to black or white. P, H and E still draw on the page (Esc stops drawing). Esc or F5 stops and puts the view back |
 | Go to page | Ctrl+G, or type in the page box |
 | Pages and contents | The sidebar button at the top left |
 | Your own bookmarks | Ctrl+D bookmarks the page you are on (again removes it), or right-click a page thumbnail. They are listed at the top of **Contents**, marked on the thumbnails, and saved into the PDF's own bookmarks, so Edge and Acrobat show them too. Right-click one to rename or remove it |

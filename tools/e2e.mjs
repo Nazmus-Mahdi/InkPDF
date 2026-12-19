@@ -1325,6 +1325,62 @@ await app.close();
   fs.copyFileSync(hlFile, path.join(out, 'saved-highlight.pdf'));
 }
 
+// ---------------------------------------------------------------- presenting (F5)
+{
+  const pFile = path.join(work, 'present.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), pFile);
+  const p0 = await launch(pFile);
+  const pw = p0.win;
+  const st = () => pw.evaluate(() => { const v = window.__app.view; return { on: document.getElementById('app').classList.contains('presenting'), page: v.page, mode: v.viewer.scrollMode, scale: String(v.scaleValue), shown: [...document.querySelectorAll('.pdfViewer .page')].filter(p => p.offsetParent && p.getBoundingClientRect().height > 0).length, bar: !!document.querySelector('.titlebar')?.offsetParent }; });
+  const full = () => p0.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen());
+  await pw.evaluate(() => { window.__app.view.page = 2; });
+  await pw.waitForTimeout(400);
+  const before = await st();
+  await pw.keyboard.press('F5');
+  await pw.waitForTimeout(1200);
+  const s1 = await st();
+  check('F5 presents: full screen, one page, no title bar', s1.on && (await full()) && s1.mode === 3 && s1.shown === 1 && s1.page === 2 && s1.scale === 'page-fit' && !s1.bar, JSON.stringify(s1));
+  await pw.screenshot({ path: path.join(out, '53-presenting.png') });
+  await pw.keyboard.press('ArrowRight');
+  await pw.waitForTimeout(250);
+  const a = (await st()).page;
+  const box = await pw.locator('.pdfViewer .page[data-page-number="3"]').boundingBox();
+  await pw.mouse.click(box.x + box.width * 0.7, box.y + box.height * 0.8);
+  await pw.waitForTimeout(250);
+  const b = (await st()).page;
+  await pw.keyboard.press('ArrowLeft');
+  await pw.waitForTimeout(250);
+  const c = (await st()).page;
+  await pw.mouse.move(640, 400);
+  await pw.mouse.wheel(0, 120);
+  await pw.waitForTimeout(450);
+  const d = (await st()).page;
+  check('arrow keys, a click and the wheel move one page at a time', a === 3 && b === 4 && c === 3 && d === 4, [a, b, c, d].join());
+  await pw.keyboard.press('b');
+  const blackOn = await pw.locator('.present-blank').evaluate(el => !el.hidden && getComputedStyle(el).backgroundColor);
+  await pw.keyboard.press('b');
+  const blackOff = await pw.locator('.present-blank').evaluate(el => el.hidden);
+  check('B blanks the screen and B brings the page back', blackOn === 'rgb(0, 0, 0)' && blackOff, String(blackOn));
+  // Drawing while presenting: P draws, the first Esc stops drawing, the second stops presenting.
+  await pw.keyboard.press('p');
+  const pb = await pw.locator('.pdfViewer .page[data-page-number="4"]').boundingBox();
+  await stroke(pw, [[pb.x + 100, pb.y + 200], [pb.x + 300, pb.y + 260]]);
+  const drawn = (await counts(pw))[3];
+  await pw.keyboard.press('Escape');
+  await pw.waitForTimeout(200);
+  const s2 = await st();
+  const drawingOff = await pw.evaluate(() => !window.__app.ann.annotating);
+  check('you can draw while presenting; Esc stops drawing first', drawn === 1 && s2.on && drawingOff && s2.page === 4, JSON.stringify({ drawn, s2 }));
+  await pw.keyboard.press('Escape');
+  await pw.waitForTimeout(1200);
+  const s3 = await st();
+  check('Esc stops presenting and puts the view back, on the page you reached', !s3.on && !(await full()) && s3.mode === before.mode && s3.scale === before.scale && s3.page === 4 && s3.shown > 1 && s3.bar, JSON.stringify({ before, s3 }));
+  check('no errors while presenting', p0.errors.length === 0, p0.errors.slice(0, 3).join(' | '));
+  await pw.keyboard.press('Control+s');
+  await savedToast(pw);
+  await p0.app.close();
+}
+
 // ---------------------------------------------------------------- pages: insert, delete, undo
 const pagesFile = path.join(work, 'insert.pdf');
 fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), pagesFile);
