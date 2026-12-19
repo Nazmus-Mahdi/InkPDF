@@ -29,6 +29,7 @@ export const toolSettings = {
   text: { color: INK_COLORS[0], size: 14 },
   laser: { color: LASER_COLORS[0] },
   snip: { annotations: true },
+  comment: { color: '#ffd335' },
   select: { lasso: false, snap: true },
   customColor: '#5c2e91',
 };

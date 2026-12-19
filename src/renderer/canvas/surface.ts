@@ -13,6 +13,8 @@ export interface Surface {
   clearTop(): void;
   /** Copies the scene rectangle as a picture (the snip tool). */
   capture?(rect: { x: number; y: number; w: number; h: number }): void;
+  /** Opens the editor for an object just made (a new sticky note). */
+  editNew?(obj: import('fabric').FabricObject): void;
 }
 
 export function isDark(color: string) {

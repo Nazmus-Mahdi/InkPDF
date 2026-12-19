@@ -205,6 +205,27 @@ async function buildAnnotation(doc: PDFDocument, page: PDFPage, o: FabricObject,
   };
   const opacity = o.opacity ?? 1;
 
+  // ---- sticky-note comment: a standard Text annotation with our icon as its appearance
+  if (o.kind === 'comment' && o instanceof Path) {
+    const off = o.pathOffset;
+    const p = pathOps(o.path as any[], (x, y) => apply(objM, x - off.x, y - off.y));
+    const fill = parseColor(o.fill as string) ?? parseColor('#ffd335')!;
+    const box = pad(p.box, 1);
+    const content = `0.9 w 1 j 1 J ${rgbOp(fill, 'rg')} 0.23 0.23 0.23 RG ${p.ops} B`;
+    return ctx.obj({
+      ...common,
+      // Print, and keep the icon's size and direction when zooming or turning (like other readers' notes).
+      F: 4 | 8 | 16,
+      Subtype: 'Text',
+      Rect: box.map(r3),
+      Contents: PDFHexString.fromText(o.note ?? ''),
+      Name: 'Comment',
+      Open: false,
+      C: fill.rgb.map(r3),
+      AP: { N: formXObject(doc, box, content, {}) },
+    });
+  }
+
   // ---- highlight over selected text
   if (o.kind === 'texthl' && o instanceof Path) {
     const off = o.pathOffset;

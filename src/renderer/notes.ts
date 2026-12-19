@@ -71,6 +71,7 @@ export async function collectNotes(pages: Map<number, string[]>, pageText: (page
       const kind = String(o.kind ?? o.type ?? '');
       let text = '';
       if (kind === 'text') text = String(o.text ?? '');
+      else if (kind === 'comment') text = String(o.note ?? '');
       else if (kind === 'equation') text = String(o.eq?.latex ?? '');
       else if (kind === 'graph') text = (o.graph?.fns ?? []).map((f: any) => 'y = ' + f.expr).join('; ');
       else if (isHighlight(kind)) {
@@ -92,6 +93,7 @@ function labelOf(kind: string, o: any): string {
     case 'highlight': return 'Highlighter';
     case 'texthl': return 'Highlight';
     case 'text': return 'Text box';
+    case 'comment': return 'Comment';
     case 'equation': return 'Equation';
     case 'graph': return 'Graph';
     case 'image': return 'Image';

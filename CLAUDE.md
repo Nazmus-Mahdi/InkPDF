@@ -33,6 +33,7 @@ On Linux, run the e2e test as `xvfb-run -a npm test` (Edge screenshots are skipp
 - `src/renderer/ui/` — rail and flyouts (`rail.ts`), tab strip (`tabbar.ts`), sidebar, dialogs.
 - Signature (`ui/signature.ts`): the pad draws with perfect-freehand; the PNG (4× the pad, cropped to the ink) is kept in localStorage `ink.signature` only, and placed as an ordinary `kind: 'image'` object 160 pt wide.
 - `src/renderer/styles.css` — all styling, light/dark via variables.
+- Sticky-note comments (`tools/comment.ts`): a fixed-size speech-bubble `Path` with `kind: 'comment'` and the text in the custom property `note`; saved as `/Text` annotations (`/Name /Comment`, NoZoom/NoRotate) with our icon as appearance. The editor opens 60 ms after the click so the click can't land on the dialog backdrop.
 
 ## Invariants (break these and saved files go wrong)
 

@@ -15,6 +15,7 @@ import { SelectTool } from './tools/select';
 import { ShapeTool } from './tools/shapes';
 import { LaserTool } from './tools/laser';
 import { SnipTool } from './tools/snip';
+import { CommentTool } from './tools/comment';
 import { HandTool, TextTool } from './tools/text';
 
 export type Mat = number[];
@@ -98,6 +99,7 @@ export class PageLayer implements Surface {
       hand: new HandTool(),
       laser: new LaserTool(this),
       snip: new SnipTool(this),
+      comment: new CommentTool(this),
     };
     this.tool = this.tools.select;
     this.wireFabric();
@@ -236,7 +238,7 @@ export class PageLayer implements Surface {
       if (!target.id) target.id = uid('o');
       if (target.kind === 'ink' || target.kind === 'highlight' || target.kind === 'texthl') target.perPixelTargetFind = true;
       if (target.kind === 'shape' || target.kind === 'ink' || target.kind === 'highlight') target.strokeUniform = true;
-      if (target.locked || target.kind === 'texthl') applyLock(target, !!target.locked);
+      if (target.locked || target.kind === 'texthl' || target.kind === 'comment') applyLock(target, !!target.locked);
       target.set({ borderColor: '#0f6cbd', cornerColor: '#ffffff', cornerStrokeColor: '#0f6cbd', cornerStyle: 'circle', transparentCorners: false, cornerSize: 9, borderScaleFactor: 1.2 });
     });
     c.on('object:modified', ({ target }) => {
@@ -258,7 +260,7 @@ export class PageLayer implements Surface {
     c.on('object:scaling', sel);
     c.on('object:rotating', sel);
     c.on('mouse:dblclick', ({ target }) => {
-      if (target && (target.kind === 'equation' || target.kind === 'graph')) this.host.onEdit(this, target);
+      if (target && (target.kind === 'equation' || target.kind === 'graph' || target.kind === 'comment')) this.host.onEdit(this, target);
     });
   }
 
@@ -394,6 +396,10 @@ export class PageLayer implements Surface {
         this.canvas.requestRenderAll();
       }
     }
+  }
+
+  editNew(o: FabricObject) {
+    this.host.onEdit(this, o);
   }
 
   topContext(): CanvasRenderingContext2D {
