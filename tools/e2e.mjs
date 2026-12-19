@@ -551,6 +551,69 @@ const text = (await import('node:child_process')).execSync; void text;
   check('moved pages keep their rotation and crop box', looks === '90/0 0/0 0/0 0/50' && errors.length === 0, looks);
 }
 
+// ---------------------------------------------------------------- save a smaller copy
+{
+  const { pushGraphicsState, popGraphicsState, concatTransformationMatrix, drawObject } = await import('@cantoo/pdf-lib');
+  const stubSave2 = (a, target) => a.evaluate(({ dialog }, t) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: t }); }, target);
+  // A test PDF with a big photo-like picture (noisy gradient, 2400 × 1600, stored without loss).
+  const bigFile = path.join(work, 'big-picture.pdf');
+  {
+    const d = await PDFDocument.load(fs.readFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf')));
+    const W = 2400, H = 1600, px = new Uint8Array(W * H * 3);
+    let seed = 7;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      const n = (seed >> 16) % 24, i = (y * W + x) * 3;
+      px[i] = (x / W) * 220 + n; px[i + 1] = (y / H) * 200 + n; px[i + 2] = 120 + n;
+    }
+    const ref = d.context.register(d.context.flateStream(px, { Type: 'XObject', Subtype: 'Image', Width: W, Height: H, ColorSpace: 'DeviceRGB', BitsPerComponent: 8 }));
+    const page = d.getPage(0);
+    const nm = page.node.newXObject('BigPic', ref);
+    page.pushOperators(pushGraphicsState(), concatTransformationMatrix(300, 0, 0, 200, 150, 250), drawObject(nm), popGraphicsState());
+    fs.writeFileSync(bigFile, await d.save({ useObjectStreams: false }));
+  }
+  const bigSize = fs.statSync(bigFile).size;
+  const copyFile = path.join(work, 'big-picture (smaller).pdf');
+  ({ app, win, errors } = await launch(bigFile));
+  const b = await pageBox(win, 1);
+  await win.keyboard.press('p');
+  await stroke(win, [[b.x + 100, b.y + 700], [b.x + 200, b.y + 730], [b.x + 300, b.y + 700]]);
+  await win.keyboard.press('Escape');
+  await stubSave2(app, copyFile);
+  await win.locator('button[title="More options"]').click();
+  await win.locator('.menu .item', { hasText: 'Save a smaller copy…' }).click();
+  await win.locator('dialog .radio-row', { hasText: 'Smallest' }).click();
+  await win.screenshot({ path: path.join(out, '45-smaller-copy.png') });
+  await win.locator('dialog .btn.primary', { hasText: 'Make copy' }).click();
+  await win.locator('#toast', { hasText: 'Saved a smaller copy' }).waitFor({ timeout: 30000 });
+  const msg = await win.locator('#toast').textContent();
+  const copySize = fs.existsSync(copyFile) ? fs.statSync(copyFile).size : 0;
+  check('Save a smaller copy writes a much smaller file', copySize > 0 && copySize < bigSize * 0.4, `${bigSize} → ${copySize} bytes; "${msg}"`);
+  check('the open file is not changed', fs.statSync(bigFile).size === bigSize && (await win.locator('.docname').textContent()) === 'big-picture.pdf');
+  {
+    const d = await PDFDocument.load(fs.readFileSync(copyFile));
+    const imgs = d.context.enumerateIndirectObjects().map(([, o]) => o).filter(o => o instanceof PDFRawStream && o.dict.get(PDFName.of('Subtype'))?.toString() === '/Image' && !o.dict.has(PDFName.of('SMask')));
+    const big = imgs.map(o => `${o.dict.get(PDFName.of('Width'))}x${o.dict.get(PDFName.of('Height'))} ${o.dict.get(PDFName.of('Filter'))}`);
+    const ink = d.getPage(0).node.Annots()?.size() ?? 0;
+    check('its picture is scaled down to JPEG, pages and notes are kept', d.getPageCount() === 5 && big.includes('1400x933 /DCTDecode') && ink === 1, `${big.join(', ')}; annots=${ink}`);
+  }
+  // A PDF without big pictures: nothing to gain, no copy.
+  await win.keyboard.press('Control+s');
+  await win.waitForTimeout(1200);
+  await app.close();
+  ({ app, win, errors } = await launch(copyFile));
+  await win.waitForTimeout(500);
+  check('the smaller copy opens with its notes still editable', ((await counts(win))[0] ?? 0) === 1, JSON.stringify(await counts(win)));
+  await stubSave2(app, path.join(work, 'should-not-exist.pdf'));
+  await win.locator('button[title="More options"]').click();
+  await win.locator('.menu .item', { hasText: 'Save a smaller copy…' }).click();
+  await win.locator('dialog .btn.primary', { hasText: 'Make copy' }).click();
+  await win.locator('#toast', { hasText: 'already compact' }).waitFor({ timeout: 30000 });
+  check('a PDF that is already compact gets no copy', !fs.existsSync(path.join(work, 'should-not-exist.pdf')));
+  check('no errors making smaller copies', errors.length === 0, errors.slice(0, 3).join(' | '));
+  await app.close();
+}
+
 // ---------------------------------------------------------------- session 2: reopen
 ({ app, win, errors } = await launch(five));
 await win.waitForTimeout(800);

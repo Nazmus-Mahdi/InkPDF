@@ -13,6 +13,7 @@ import { CanvasView, type CanvasBg } from './canvas/canvasView';
 import { dropUnreachable, readInk, writeInk, type CanvasMeta } from './pdf/pdfio';
 import { CELL, displayedSize, drawTemplate, insertPage, makePagesPdf, setUserUnit, sizeFromChoice, type NewDocSpec } from './pdf/templates';
 import { insertPageDialog, newDocDialog } from './ui/pageDialogs';
+import { compressPdf, type CompressLevel } from './pdf/compress';
 import { pdfjsLib } from './pdf/pdfjs';
 import { describePages, extractPages, insertPdf, parsePageRange, unmarkInk } from './pdf/combine';
 import { DocViewer } from './pdf/viewer';
@@ -1076,6 +1077,46 @@ export class App {
     return writeInk({ base, pages, transforms, password: d.password, meta: d.bookmarks.length ? { bookmarks: d.bookmarks } : undefined });
   }
 
+  /** Save a smaller copy: large pictures scaled down and stored as JPEG. The open file stays as it is. */
+  async saveSmallerCopy() {
+    const d = this.doc;
+    if (!d || this.canvas || this.busy) return;
+    let level: CompressLevel = 'balanced';
+    const opt = (id: CompressLevel, title: string, note: string) => {
+      const input = h('input', { type: 'radio', name: 'compress-level', value: id, checked: id === level, onchange: () => { level = id; } });
+      return h('label', { class: 'radio-row' }, input, h('span', {}, h('b', {}, title), h('br'), h('span', { class: 'small' }, note)));
+    };
+    const size = d.base.length;
+    const body = h('div', { class: 'compress' },
+      h('p', { class: 'msg' }, `Pictures in the PDF are made smaller; text and drawings stay sharp. ${d.path ? 'The file you have open is not changed.' : ''}`),
+      opt('balanced', 'Balanced', 'Good on screen and in print (about 200 dpi)'),
+      opt('smallest', 'Smallest', 'Good for email and phones (about 130 dpi)'),
+      h('p', { class: 'small' }, `Now: ${fmtSize(size)} without your notes.`));
+    const id = await showDialog({ title: 'Save a smaller copy', body, actions: [{ id: 'cancel', label: 'Cancel' }, { id: 'go', label: 'Make copy…', primary: true }] });
+    if (id !== 'go' || this.doc !== d) return;
+    this.busy = true;
+    try {
+      toast('Making a smaller copy…', 60000);
+      const full = await this.buildBytes();
+      const { bytes, images } = await compressPdf(full, level);
+      const before = full.length;
+      if (!images || bytes.length > before * 0.95) {
+        toast('This PDF is already compact: a copy would not be smaller.', 5000);
+        return;
+      }
+      const suggested = (d.path || d.name).replace(/(\.pdf)?$/i, ' (smaller).pdf');
+      const target = await api.saveAsDialog(suggested, 'Save a smaller copy');
+      if (!target) return toast('No copy was saved.', 2000);
+      const w = await api.writeCopy(target, bytes);
+      if (!w.ok) throw new Error(w.error);
+      toast(`Saved a smaller copy: ${fmtSize(before)} → ${fmtSize(bytes.length)}`, 6000);
+    } catch (err) {
+      await showDialog({ title: 'Couldn’t make a smaller copy', body: h('p', { class: 'msg' }, friendlyError(err)), actions: [{ id: 'ok', label: 'OK', primary: true }] });
+    } finally {
+      this.busy = false;
+    }
+  }
+
   async save(): Promise<boolean> {
     if (!this.doc || this.busy) return false;
     if (!this.doc.path) return this.saveAs();
@@ -1524,6 +1565,7 @@ export class App {
         { label: 'Delete this page', icon: 'pageRemove', disabled: !has || this.view.pageCount <= 1, action: () => void this.deletePage(this.view.page) },
         { label: 'Add pages from PDF…', icon: 'newPdf', disabled: !has, action: () => void this.addPagesFromPdf() },
         { label: 'Extract pages…', icon: 'file', disabled: !has, action: () => void this.extractPagesFlow() },
+        { label: 'Save a smaller copy…', icon: 'export', disabled: !has, action: () => void this.saveSmallerCopy() },
         { label: 'Rotate clockwise', icon: 'rotateRight', disabled: !has, action: () => this.view.rotate(90) },
         { label: 'Rotate counterclockwise', icon: 'rotateLeft', disabled: !has, action: () => this.view.rotate(-90) },
         { label: this.pageBookmarked() ? 'Remove bookmark' : 'Bookmark this page', icon: 'bookmark', hint: 'Ctrl+D', disabled: !has, action: () => void this.toggleBookmark() },
@@ -1828,6 +1870,11 @@ function pageColor(): PageColor {
 function isPdf(b: Uint8Array) {
   const head = new TextDecoder().decode(b.subarray(0, Math.min(1024, b.length)));
   return head.includes('%PDF-');
+}
+
+function fmtSize(n: number): string {
+  if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + ' MB';
+  return Math.max(1, Math.round(n / 1e3)) + ' KB';
 }
 
 function friendlyError(err: unknown): string {

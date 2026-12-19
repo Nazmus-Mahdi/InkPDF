@@ -47,6 +47,7 @@ PDFs you open in Edge from the web are not affected.
 | Quick pen / highlighter / eraser | The three buttons in the top bar, or P / H / E. These draw without opening the side rail. Esc or the Annotate button stops drawing |
 | Tool options | Click the active tool again (the options drop down under a top-bar button), or right-click any tool |
 | Save / save a copy | Ctrl+S / Ctrl+Shift+S |
+| Save a smaller copy | More → Save a smaller copy…: big pictures are scaled down and stored as JPEG (**Balanced** about 200 dpi, **Smallest** about 130 dpi). Text, drawings and your notes stay sharp and editable; the open file is not changed |
 | Print | Ctrl+P |
 | Merge PDFs | More → Add pages from PDF…, pick one or more PDFs, then choose where the pages go (after this page, at the start or at the end). Their Ink PDF annotations stay editable. The files you pick are not changed. A toast offers Undo |
 | Split a PDF | More → Extract pages…, type the pages (like 1-3, 5), then save them as one new PDF or one PDF per page. Annotations go with their pages. The open file is not changed, and a file that already exists in the folder is never replaced |
