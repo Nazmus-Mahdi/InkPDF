@@ -68,3 +68,7 @@ On Linux, run the e2e test as `xvfb-run -a npm test` (Edge screenshots are skipp
 - Encrypted PDFs are saved unencrypted.
 - No Read Aloud, no form-field editing beyond filling.
 - Installer is unsigned.
+
+## Screen-only helpers
+
+- Reading focus (`ui/focusLine.ts`): two shades in the stage (`pointer-events: none`) above and below a band that follows the pointer; size (1/3/5 lines) in localStorage `ink.focusLine`.

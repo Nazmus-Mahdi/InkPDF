@@ -27,6 +27,7 @@ import { closeMenu, showDialog, showMenu, toast, type MenuItem } from './ui/over
 import { Rail } from './ui/rail';
 import { COMMENT_COLORS, makeComment } from './canvas/tools/comment';
 import { Sidebar } from './ui/sidebar';
+import { FocusLine, type FocusSize } from './ui/focusLine';
 import { TextBar } from './ui/textBar';
 import { forgetSignature, savedSignature, signatureDialog } from './ui/signature';
 import { selectedTextRects } from './canvas/textHighlight';
@@ -77,6 +78,8 @@ const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
 export class App {
   private root = document.getElementById('app')!;
+  /** Reading focus: dims all but a band of lines around the pointer (F). */
+  private focusLine!: FocusLine;
   private busy = false;
   private textBar!: TextBar;
   /** The see-through straightedge for drawing straight lines (R). */
@@ -133,6 +136,7 @@ export class App {
     this.ruler = new Ruler(this.el.stage);
     this.textBar = new TextBar(this.el.stage, () => this.el.container, () => !!this.doc && !this.canvas && !this.ann.annotating, c => void this.highlightText(c));
     this.activate(this.createTab());
+    this.focusLine = new FocusLine(this.el.stage);
     this.wireWindow();
     const init = await api.initial();
     this.root.classList.toggle('dev', !!init.dev);
@@ -1634,6 +1638,7 @@ export class App {
       { label: 'Full screen', icon: 'fullscreen', hint: 'F11', action: () => this.toggleFullScreen() },
       { label: 'Show in folder', icon: 'folderOpen', disabled: !has || !this.doc?.path, action: () => void api.showInFolder(this.doc!.path) },
       { separator: true },
+      { label: 'Reading focus', icon: 'focus', hint: 'F', disabled: !has, action: () => this.focusMenu() },
       { label: 'Theme', icon: 'theme', action: () => this.themeMenu() },
       { label: 'Page colour', icon: 'file', action: () => this.pageColorMenu() },
       { label: 'Keyboard shortcuts', icon: 'keyboard', hint: 'F1', action: () => this.showShortcuts() },
@@ -1646,6 +1651,17 @@ export class App {
     const cur = this.canvas?.bg;
     const items: [CanvasBg, string][] = [['blank', 'Blank'], ['dotted', 'Dotted'], ['grid', 'Grid']];
     showMenu(this.el.more, items.map(([id, label]) => ({ label, checked: cur === id ? true : undefined, action: () => this.setCanvasBg(id) })));
+  }
+
+  private focusMenu() {
+    const f = this.focusLine;
+    const item = (n: FocusSize, label: string) => ({ label, checked: f.on && f.size === n ? true : undefined, action: () => f.set(true, n) });
+    showMenu(this.el.more, [
+      { label: 'Off', checked: f.on ? undefined : true, action: () => f.set(false) },
+      item(1, 'One line'),
+      item(3, 'Three lines'),
+      item(5, 'Five lines'),
+    ]);
   }
 
   private themeMenu() {
@@ -1713,6 +1729,9 @@ export class App {
         ['N', 'Comment (sticky note)'], ['Ctrl+E · Ctrl+Shift+G', 'Equation · graph'], ['Ctrl+Z · Ctrl+Y', 'Undo · redo'], ['Ctrl+C · X · V · D', 'Copy · cut · paste · duplicate'],
         ['Delete', 'Delete selection'], ['Ctrl+] · Ctrl+[', 'Bring forward · send backward'], ['Space + drag · middle button', 'Pan'],
         ['1 – 9', 'Favourite pens'], ['Shift while drawing shapes', 'Square, circle, 15° angles'], ['Esc', 'Back to reading'],
+      ]],
+      ['View', [
+        ['F', 'Reading focus: dim all but a few lines'],
       ]],
     ];
     const body = h('div', { class: 'keys-wrap' }, ...groups.map(([title, rows]) => h('section', {},
@@ -1913,6 +1932,7 @@ export class App {
       this.useTool('select');
       this.ann.applySelectMode();
     });
+    if (k === 'f' && !e.shiftKey) return run(() => this.focusLine.set(!this.focusLine.on));
     if (k === 'a') return run(() => this.toggleAnnotate());
     // 1 to 9: favourite pens.
     if (/^[1-9]$/.test(e.key) && toolSettings.pen.favs[Number(e.key) - 1]) return run(() => this.useFavouritePen(Number(e.key) - 1));

@@ -220,6 +220,40 @@ async function stroke(win, pts) {
   await app.close();
 }
 
+// ---------------------------------------------------------------- reading focus
+{
+  const fFile = path.join(work, 'focus.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), fFile);
+  const f0 = await launch(fFile);
+  const fw = f0.win;
+  const shades = () => fw.evaluate(() => { const st = document.querySelector('.stage').getBoundingClientRect(); const [t, b] = [...document.querySelectorAll('.focus-shade')]; const tr = t.getBoundingClientRect(), br = b.getBoundingClientRect(); return { on: !t.hidden && !b.hidden, gapTop: tr.bottom - st.top, gapBottom: br.top - st.top }; });
+  await fw.keyboard.press('f');
+  await fw.waitForTimeout(150);
+  const st = await fw.evaluate(() => document.querySelector('.stage').getBoundingClientRect().top);
+  await fw.mouse.move(600, 400);
+  await fw.waitForTimeout(150);
+  const s1 = await shades();
+  check('F dims the page except a band of three lines around the pointer', s1.on && Math.abs((s1.gapTop + s1.gapBottom) / 2 - (400 - st)) < 2 && Math.abs(s1.gapBottom - s1.gapTop - 78) < 2, JSON.stringify(s1));
+  await fw.screenshot({ path: path.join(out, '49-reading-focus.png') });
+  await fw.locator('button[title="More options"]').click();
+  await fw.locator('.menu .item', { hasText: 'Reading focus' }).click();
+  await fw.locator('.menu .item', { hasText: 'One line' }).click();
+  await fw.mouse.move(600, 420);
+  await fw.waitForTimeout(150);
+  const s2 = await shades();
+  check('More → Reading focus picks one line', s2.on && Math.abs(s2.gapBottom - s2.gapTop - 34) < 2, JSON.stringify(s2));
+  // Text under the band can still be selected: the shades let the pointer through.
+  const through = await fw.evaluate(() => getComputedStyle(document.querySelector('.focus-shade')).pointerEvents);
+  await fw.keyboard.press('f');
+  await fw.waitForTimeout(150);
+  const s3 = await shades();
+  const saved = await fw.evaluate(() => localStorage.getItem('ink.focusLine'));
+  check('F turns it off; the size is remembered and nothing blocks the page', !s3.on && saved === '1' && through === 'none' && !(await fw.locator('.docstate.on').count()), JSON.stringify({ s3, saved, through }));
+  check('no errors with reading focus', f0.errors.length === 0, f0.errors.slice(0, 3).join(' | '));
+  await fw.evaluate(() => localStorage.removeItem('ink.focusLine'));
+  await f0.app.close();
+}
+
 // ---------------------------------------------------------------- session 1: annotate and save
 let { app, win, errors } = await launch(five);
 check('opens a PDF in reading mode', !(await win.evaluate(() => document.getElementById('app').classList.contains('annotating'))), `pages=${await win.locator('.pdfViewer .page').count()}`);
