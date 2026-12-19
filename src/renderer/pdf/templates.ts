@@ -195,3 +195,10 @@ export function sizeFromChoice(choice: string, landscape: boolean, current: [num
 export function setUserUnit(page: PDFPage, k: number) {
   if (k > 1) page.node.set(PDFName.of('UserUnit'), PDFNumber.of(k));
 }
+
+/** Turns page `index` (0-based) by a quarter turn: 1 clockwise, -1 counterclockwise. Saved in the file. */
+export function rotatePage(doc: PDFDocument, index: number, dir: 1 | -1) {
+  const p = doc.getPage(index);
+  const cur = ((p.getRotation().angle % 360) + 360) % 360;
+  p.node.set(PDFName.of('Rotate'), PDFNumber.of((cur + dir * 90 + 360) % 360));
+}

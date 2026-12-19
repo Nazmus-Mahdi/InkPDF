@@ -15,6 +15,8 @@ import { CanvasView, type CanvasBg } from './canvas/canvasView';
 import { customStamps, forgetStamp, makeStamp, rememberStamp, stampName, STAMPS, type StampSpec } from './canvas/stamps';
 import { stampDialog } from './ui/stampDialog';
 import { dropUnreachable, readInk, writeInk, type CanvasMeta } from './pdf/pdfio';
+import { rotateObjects } from './canvas/rotateObjects';
+import { rotatePage as rotatePageInDoc } from './pdf/templates';
 import { CELL, displayedSize, drawTemplate, insertPage, makePagesPdf, setUserUnit, sizeFromChoice, type NewDocSpec } from './pdf/templates';
 import { duplicatePage as duplicatePageInDoc } from './pdf/templates';
 import { uid } from './core/util';
@@ -804,6 +806,19 @@ export class App {
   }
 
   /**
+   * Turns one page a quarter turn (1 clockwise, -1 counterclockwise) in the file itself, for a scan
+   * with a sideways page. Its annotations turn with it. The view's own rotation is not changed.
+   */
+  async rotatePage(page: number, dir: 1 | -1) {
+    if (!this.doc || this.canvas || this.busy) return;
+    const i0 = page - 1;
+    this.ann.finishEditing();
+    const vp = (await this.view.doc!.getPage(page)).getViewport({ scale: 1 });
+    const turned = await rotateObjects(this.ann.snapshot().get(i0) ?? [], dir, vp.width, vp.height);
+    await this.changePages(doc => rotatePageInDoc(doc, i0, dir), i => i, i0, `Page ${page} turned ${dir > 0 ? 'right' : 'left'}`, turned.length ? { [i0]: turned } : {});
+  }
+
+  /**
    * Edits the page list of the base document, moves annotations with their pages and reloads.
    * The change is part of the next save; a toast offers to undo it.
    */
@@ -998,6 +1013,8 @@ export class App {
       { separator: true },
       { label: 'Move page up', icon: 'chevronUp', disabled: page <= 1, action: () => void this.movePage(page, page - 1) },
       { label: 'Move page down', icon: 'chevronDown', disabled: page >= this.view.pageCount, action: () => void this.movePage(page, page + 1) },
+      { label: 'Turn page right', icon: 'rotateRight', action: () => void this.rotatePage(page, 1) },
+      { label: 'Turn page left', icon: 'rotateLeft', action: () => void this.rotatePage(page, -1) },
       { separator: true },
       { label: 'Delete page', icon: 'pageRemove', disabled: this.view.pageCount <= 1, action: () => void this.deletePage(page) },
       { separator: true },
