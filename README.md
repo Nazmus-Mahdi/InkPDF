@@ -78,7 +78,7 @@ PDFs you open in Edge from the web are not affected.
 | Select | V | Lasso mode and snapping in its options |
 | Pen | P | Pressure from pen input; colour and thickness. **Hold to make shapes**: draw a line, rectangle, circle or triangle, then keep the pen still for a moment; it turns into a clean shape (switch off in the pen options). **Favourites**: keys 1 to 9 pick a saved pen (colour and thickness); in the pen options, **+** saves the current pen and right-click removes one |
 | Highlighter | H | Multiply blend, so text stays readable. Hold the pen still at the end of a stroke to straighten it |
-| Eraser | E | Partial (cuts strokes) or whole-object |
+| Eraser | E | Partial (cuts strokes) or whole-object. With a pen that has an eraser end (Surface Pen and others), flip the pen to erase while drawing with any tool; turn it back to keep drawing |
 | Shapes | S | Rectangle, ellipse, triangle, line, arrow; optional fill. **Snap to corners** (on by default): ends jump to nearby corners and line ends; a blue ring shows the target |
 | Text | T | Click to place a text box |
 | Laser pointer | K | For presenting or screen sharing: a glowing dot, and a trail that fades by itself. Nothing is added to the page. Four colours in its options |

@@ -65,6 +65,8 @@ export class PageLayer implements Surface {
   private tool: Tool;
   private m: Mat = [1, 0, 0, 1, 0, 0];
   private toolPointer: number | null = null;
+  /** The tool of the stroke in progress: the eraser while the pen's eraser end is used. */
+  private strokeTool: Tool | null = null;
   private pan: { id: number; x: number; y: number } | null = null;
   private guides: AligningGuidelines | null = null;
   private restoring = false;
@@ -334,10 +336,15 @@ export class PageLayer implements Surface {
       e.preventDefault();
       return;
     }
-    if (!this.tool.fabricInput && e.button === 0) {
+    // The pen's eraser end (flip the pen over) erases, whatever drawing tool is picked.
+    const eraserEnd = e.pointerType === 'pen' && (e.button === 5 || (e.buttons & 32) !== 0);
+    if (!this.tool.fabricInput && (e.button === 0 || eraserEnd)) {
       this.toolPointer = e.pointerId;
-      this.canvas.upperCanvasEl.setPointerCapture(e.pointerId);
-      this.tool.down?.(e, this.scenePoint(e));
+      this.strokeTool = eraserEnd ? this.tools.eraser : this.tool;
+      try {
+        this.canvas.upperCanvasEl.setPointerCapture(e.pointerId);
+      } catch { /* the pointer is already gone */ }
+      this.strokeTool.down?.(e, this.scenePoint(e));
       e.stopImmediatePropagation();
       e.preventDefault();
     }
@@ -354,7 +361,7 @@ export class PageLayer implements Surface {
     if (this.toolPointer === e.pointerId) {
       const evs = e.getCoalescedEvents?.() ?? [];
       const pts = (evs.length ? evs : [e]).map(ev => this.scenePoint(ev));
-      this.tool.move?.(e, pts);
+      (this.strokeTool ?? this.tool).move?.(e, pts);
       e.stopImmediatePropagation();
       return;
     }
@@ -370,7 +377,11 @@ export class PageLayer implements Surface {
     }
     if (this.toolPointer === e.pointerId) {
       this.toolPointer = null;
-      this.tool.up?.(e);
+      const t = this.strokeTool ?? this.tool;
+      this.strokeTool = null;
+      t.up?.(e);
+      // The eraser end leaves its circle behind on the top canvas: clear it for the real tool.
+      if (t !== this.tool) this.clearTop();
       e.stopImmediatePropagation();
     }
   }

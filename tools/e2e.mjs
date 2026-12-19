@@ -2436,6 +2436,40 @@ await app.close();
   await app.close();
 }
 
+// ---------------------------------------------------------------- the pen's eraser end
+{
+  const eFile = path.join(work, 'eraser-end.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), eFile);
+  ({ app, win, errors } = await launch(eFile));
+  const b = await pageBox(win, 1);
+  await win.keyboard.press('p');
+  await stroke(win, [[b.x + 120, b.y + 400], [b.x + 300, b.y + 400], [b.x + 480, b.y + 400]]);
+  await stroke(win, [[b.x + 120, b.y + 500], [b.x + 300, b.y + 500], [b.x + 480, b.y + 500]]);
+  const ink = () => win.evaluate(() => (window.__app.ann.snapshot().get(0) ?? []).filter(s => JSON.parse(s).kind === 'ink').length);
+  const before = await ink();
+  // Flip the pen: Windows reports the eraser end as a pen with button 5 (buttons 32).
+  await win.evaluate(({ x, y0, y1 }) => {
+    window.__inkSettings.eraser.mode = 'stroke';
+    const el = window.__app.ann.layers.get(0).canvas.upperCanvasEl;
+    const ev = (type, yy, buttons) => el.dispatchEvent(new PointerEvent(type, { pointerType: 'pen', pointerId: 77, isPrimary: true, button: type === 'pointermove' ? -1 : 5, buttons, clientX: x, clientY: yy, pressure: 0.5, bubbles: true, cancelable: true }));
+    ev('pointerdown', y0, 32);
+    for (let i = 1; i <= 10; i++) ev('pointermove', y0 + ((y1 - y0) * i) / 10, 32);
+    ev('pointerup', y1, 0);
+  }, { x: b.x + 300, y0: b.y + 370, y1: b.y + 430 });
+  await win.waitForTimeout(300);
+  const after = await ink();
+  const tool = await win.evaluate(() => window.__app.ann.toolName);
+  check('the pen\'s eraser end erases while the pen is picked, and the pen stays picked', after === before - 1 && tool === 'pen', `${before} → ${after}, tool ${tool}`);
+  // The pen tip still draws.
+  await stroke(win, [[b.x + 120, b.y + 600], [b.x + 300, b.y + 600]]);
+  check('after erasing, the pen tip draws again', (await ink()) === after + 1, String(await ink()));
+  await win.evaluate(() => { window.__inkSettings.eraser.mode = 'partial'; });
+  check('no errors with the eraser end', errors.length === 0, errors.slice(0, 3).join(' | '));
+  await win.keyboard.press('Control+s');
+  await savedToast(win);
+  await app.close();
+}
+
 // ---------------------------------------------------------------- page numbers
 {
   const nFile = path.join(work, 'numbers.pdf');
