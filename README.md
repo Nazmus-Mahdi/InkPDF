@@ -67,6 +67,7 @@ PDFs you open in Edge from the web are not affected.
 | Equation | Ctrl+E | LaTeX with live preview |
 | Graph | Ctrl+Shift+G | Plots functions with math.js |
 | Image | rail button, Ctrl+V, or drop | The button offers **From file…** or **Paste from clipboard**. Ctrl+V pastes a copied picture or screenshot, even while reading |
+| Signature | rail button or More → Signature… | Draw your signature once (black or blue); it is kept on this computer only. After that, one click places it on the page; move and resize it like a picture. **Forget my signature** removes it |
 
 Selected items show a small bar with Edit (equations and graphs), colour, duplicate, bring forward, send backward, lock and delete. Undo is Ctrl+Z and redo is Ctrl+Y.
 

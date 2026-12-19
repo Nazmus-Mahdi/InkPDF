@@ -26,6 +26,7 @@ import { closeMenu, showDialog, showMenu, toast, type MenuItem } from './ui/over
 import { Rail } from './ui/rail';
 import { Sidebar } from './ui/sidebar';
 import { TextBar } from './ui/textBar';
+import { forgetSignature, savedSignature, signatureDialog } from './ui/signature';
 import { selectedTextRects } from './canvas/textHighlight';
 
 declare global {
@@ -302,6 +303,7 @@ export class App {
       equation: () => void this.insertEquation(),
       graph: () => void this.insertGraph(),
       image: anchor => void this.imageMenu(anchor),
+      signature: anchor => void this.signatureMenu(anchor),
       edit: o => void this.editObject(this.ann.active!, o),
       done: () => this.setAnnotating(false),
       activate: t => this.useTool(t),
@@ -1354,6 +1356,38 @@ export class App {
     }
   }
 
+  /** Signature: place the saved one, draw a new one, or forget it. Without one, opens the pad. */
+  async signatureMenu(anchor?: HTMLElement | { x: number; y: number }) {
+    if (!this.doc) return;
+    const saved = savedSignature();
+    if (!saved || !anchor) return void this.drawSignature();
+    showMenu(anchor, [
+      { label: 'Place my signature', icon: 'signature', action: () => void this.placeSignature(saved) },
+      { label: 'Draw a new signature…', icon: 'pen', action: () => void this.drawSignature() },
+      { separator: true },
+      { label: 'Forget my signature', icon: 'trash', action: () => { forgetSignature(); toast('Your saved signature was removed from this computer.'); } },
+    ]);
+  }
+
+  private async drawSignature() {
+    const url = await signatureDialog();
+    if (url) await this.placeSignature(url);
+  }
+
+  private async placeSignature(url: string) {
+    if (!this.doc) return;
+    if (!this.ann.annotating) this.useTool('select');
+    try {
+      const img = await FabricImage.fromURL(url);
+      // About 5.6 cm wide: the size of a handwritten signature on paper.
+      const s = 160 / (img.width || 1);
+      img.set({ scaleX: s, scaleY: s, kind: 'image' } as any);
+      await this.ann.insert([img]);
+    } catch {
+      toast('The signature could not be placed.');
+    }
+  }
+
   async editObject(layer: PageLayer, o: FabricObject) {
     if (!layer) return;
     let next: FabricObject | null = null;
@@ -1482,6 +1516,7 @@ export class App {
         { label: this.pageBookmarked() ? 'Remove bookmark' : 'Bookmark this page', icon: 'bookmark', hint: 'Ctrl+D', disabled: !has, action: () => void this.toggleBookmark() },
         { label: 'Notes list', icon: 'annotate', disabled: !has, action: () => this.showNotes() },
         { label: 'Export notes…', icon: 'export', disabled: !has, action: () => void this.exportNotes() },
+        { label: 'Signature…', icon: 'signature', disabled: !has, action: () => void this.signatureMenu(this.el.more) },
       ]),
       { label: 'Full screen', icon: 'fullscreen', hint: 'F11', action: () => this.toggleFullScreen() },
       { label: 'Show in folder', icon: 'folderOpen', disabled: !has || !this.doc?.path, action: () => void api.showInFolder(this.doc!.path) },

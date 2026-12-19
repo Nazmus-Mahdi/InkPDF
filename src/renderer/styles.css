@@ -375,6 +375,14 @@ li.open > .tree-item .twisty { transform: rotate(90deg); }
 }
 .swatch:hover { transform: scale(1.08); }
 .swatch.on { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14), 0 0 0 2px var(--card), 0 0 0 4px var(--accent); }
+/* Signature pad */
+.sig-body { display: flex; flex-direction: column; gap: 10px; }
+.sig-wrap { position: relative; align-self: center; width: 480px; height: 180px; border: 1px solid var(--stroke-2); border-radius: 8px; background: #fff; overflow: hidden; }
+.sig-pad { display: block; touch-action: none; cursor: crosshair; position: relative; z-index: 1; }
+.sig-hint { position: absolute; inset: 0; display: grid; place-items: center; color: #8a8a94; font: 13px var(--font); pointer-events: none; }
+.sig-line { position: absolute; left: 28px; right: 28px; bottom: 42px; border-bottom: 1px dashed #c8c8d0; pointer-events: none; }
+.sig-tools { display: flex; align-items: center; justify-content: space-between; }
+.sig-tools .swatches { display: flex; gap: 6px; }
 input.swatch.custom { -webkit-appearance: none; appearance: none; overflow: hidden; background: conic-gradient(#f44 0deg, #fd4 60deg, #4d6 120deg, #4dd 180deg, #46f 240deg, #d4f 300deg, #f44 360deg); cursor: default; }
 input.swatch.custom.on { background: var(--c); }
 input.swatch.custom::-webkit-color-swatch-wrapper { padding: 0; }
