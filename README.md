@@ -36,6 +36,7 @@ PDFs you open in Edge from the web are not affected.
 | Reorder pages | Open the sidebar and drag a page thumbnail to its new place (a blue line shows where it lands), or right-click it → Move page up / down. Annotations move with their page. A toast offers Undo |
 | Find text | Ctrl+F, then Enter / Shift+Enter or F3 |
 | Highlight text | Select text with the mouse. A small bar appears: click **Highlight**, or one of its colours. Or press **H** while the text is selected. It is saved as a normal PDF highlight, so Edge, Acrobat and other readers show it |
+| Copy text cleanly | Select text: the bar over it also has **Copy as running text** (or Ctrl+Shift+C), which joins the PDF's lines into sentences and re-joins words cut by a hyphen at a line end, and **Copy as a quote**, which gives “the text” (p. 12) for your notes. Ctrl+C still copies the text exactly as the PDF has it |
 | Zoom | Ctrl+wheel, Ctrl+= / Ctrl+-, Ctrl+0 to reset, or the zoom menu |
 | Fit page / fit width | The ↕ / ↔ button (it shows what it will do next) |
 | Hide my annotations | More → Hide my annotations shows the PDF as it was, without your ink, highlights and boxes, on screen only. Picking a tool, adding anything, or More → Show my annotations brings them back. Saving and printing are not changed |

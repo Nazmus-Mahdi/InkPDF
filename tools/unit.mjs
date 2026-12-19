@@ -44,6 +44,16 @@ check('a file held by another program is not overwritten', error?.code === 'EBUS
 check('the failed save leaves no temporary file', leftoverTmp(work).length === 0);
 check('the error says the file is in use', /another program/.test(saveErrorMessage(error)));
 
+// Clean copy: running text out of PDF lines (src/renderer/ui/cleanCopy.ts has no DOM needs).
+const cc = path.join(work, 'cleanCopy.mjs');
+await esbuild.build({ entryPoints: [path.join(root, 'src', 'renderer', 'ui', 'cleanCopy.ts')], outfile: cc, bundle: true, platform: 'node', format: 'esm', logLevel: 'error' });
+const { cleanText, quoteText } = await import(pathToFileURL(cc).href);
+check('clean copy joins lines with spaces', cleanText('The quick brown\nfox jumps over\nthe lazy dog.') === 'The quick brown fox jumps over the lazy dog.');
+check('clean copy joins a word cut by a hyphen at a line end', cleanText('a lot of informa-\ntion here') === 'a lot of information here');
+check('clean copy keeps real hyphens before a capital or a number', cleanText('the Navier-\nStokes and COVID-\n19 cases') === 'the Navier-Stokes and COVID-19 cases', cleanText('the Navier-\nStokes and COVID-\n19 cases'));
+check('clean copy keeps a paragraph break at an empty line', cleanText('First para ends.\n\nSecond   para\nstarts.') === 'First para ends.\n\nSecond para starts.');
+check('a quote gets its page numbers', quoteText('as shown in\nthe figure', [12]) === '“as shown in the figure” (p. 12)' && quoteText('x', [13, 12, 13]) === '“x” (pp. 12–13)');
+
 fs.rmSync(work, { recursive: true, force: true });
 const failed = results.filter(r => !r).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);
