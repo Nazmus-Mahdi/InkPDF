@@ -514,6 +514,24 @@ input.swatch.custom::-webkit-color-swatch { border: 0; opacity: 0; }
 .drop { position: absolute; inset: 12px; z-index: 50; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 14px; background: var(--accent-softer); pointer-events: none; }
 .drop-card { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 22px 32px; border-radius: 12px; background: var(--card); color: var(--accent); font-weight: 600; box-shadow: var(--shadow-3); }
 
+/* Zoom box: a strip at the bottom where you write big; the dashed frame shows where the ink lands. */
+.zoombox {
+  position: absolute; z-index: 33; left: 12px; right: 12px; bottom: 12px; display: flex; gap: 6px;
+  padding: 6px; border-radius: 10px; background: var(--card); box-shadow: var(--shadow-3); border: 1px solid var(--stroke);
+}
+.zoombox[hidden] { display: none; }
+.zb-surface { position: relative; flex: 1; min-width: 0; border-radius: 6px; overflow: hidden; background: #fff; box-shadow: inset 0 0 0 1px var(--stroke); }
+.zb-surface canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.zb-live { cursor: crosshair; }
+.zb-bar { display: grid; grid-template-columns: repeat(2, 32px); align-content: center; gap: 2px; }
+.zb-bar .zb-mag { display: grid; place-items: center; font-size: 11.5px; color: var(--text-2); }
+.zb-bar button:first-child, .zb-bar button:last-child { grid-column: span 2; width: auto; }
+.zb-frame { position: absolute; z-index: 12; pointer-events: none; border: 1.5px dashed var(--accent); border-radius: 2px; background: var(--accent-softer); }
+.zb-frame[hidden] { display: none; }
+.zoombox-open .doc-scroll .pdfViewer { margin-bottom: 204px; }
+.zoombox-open .rail { max-height: calc(100% - 228px); margin-top: -102px; }
+.zb-grip { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 2px solid #fff; box-shadow: var(--shadow-2, 0 1px 3px rgba(0,0,0,.3)); pointer-events: auto; cursor: move; }
+
 /* ================================================================ buttons, fields */
 
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 32px; padding: 0 14px; border: 1px solid var(--stroke-2); border-radius: var(--r); background: var(--card); white-space: nowrap; box-shadow: var(--shadow-1); }

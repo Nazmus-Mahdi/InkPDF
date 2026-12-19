@@ -1008,6 +1008,70 @@ check('open and save again keeps the same file size', Math.abs(sizeSaved3 - size
   await app.close();
 }
 
+// ---------------------------------------------------------------- zoom box: write big, the ink lands small
+{
+  const zFile = path.join(work, 'zoombox.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), zFile);
+  const z0 = await launch(zFile);
+  const zw = z0.win;
+  const zb = () => zw.evaluate(() => { const z = window.__app.zb; const f = document.querySelector('.zb-frame').getBoundingClientRect(); return { on: z?.on, box: z?.box && { ...z.box }, mag: z?.mag, share: z?.share, size: z?.size, frame: { w: f.width, h: f.height } }; });
+  const inkPixels = () => zw.evaluate(() => { const c = document.querySelector('.zb-ink'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; });
+  await zw.keyboard.press('z');
+  await zw.waitForTimeout(700);
+  const s0 = await zb();
+  const strip = await zw.locator('.zb-live').boundingBox();
+  check('Z opens the zoom box with a frame on the page', s0.on && s0.box?.page === 0 && strip && strip.height > 100 && s0.frame.w > 20 && await zw.locator('.zoombox').isVisible(), JSON.stringify(s0));
+  // A 150 px stroke in the strip, at 3x, lands as a 50 pt stroke inside the box.
+  await stroke(zw, [[strip.x + 60, strip.y + 90], [strip.x + 130, strip.y + 70], [strip.x + 210, strip.y + 100]]);
+  await zw.waitForTimeout(300);
+  const ink1 = await zw.evaluate(() => { const l = window.__app.ann.layers.get(0); const o = l.canvas.getObjects().at(-1); const xs = o.ink.pts.filter((_, i) => i % 3 === 0), ys = o.ink.pts.filter((_, i) => i % 3 === 1); return { n: l.canvas.getObjects().length, kind: o.kind, x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs) }; });
+  const b0 = s0.box;
+  check('a stroke in the strip lands small inside the box on the page', ink1.n === 1 && ink1.kind === 'ink' && Math.abs(ink1.w - 150 / s0.mag) < 2 && Math.abs(ink1.x - (b0.x + 60 / s0.mag)) < 2 && Math.abs(ink1.y - (b0.y + 70 / s0.mag)) < 2, JSON.stringify({ ink1, b0, mag: s0.mag }));
+  check('the strip shows the ink that is in the box', (await inkPixels()) > 200);
+  check('writing switches to annotating with the pen', await zw.evaluate(() => window.__app.ann.annotating && window.__app.ann.toolName === 'pen'));
+  // Writing near the right end moves the box on along the line.
+  await stroke(zw, [[strip.x + strip.width * 0.6, strip.y + 90], [strip.x + strip.width * 0.9, strip.y + 80]]);
+  await zw.waitForTimeout(400);
+  const s1 = await zb();
+  await zw.screenshot({ path: path.join(out, '50-zoom-box.png') });
+  check('writing near the right end moves the box on', s1.box.x > b0.x + s0.size.w * 0.4 && Math.abs(s1.box.y - b0.y) < 0.01, JSON.stringify({ before: b0, after: s1.box }));
+  await zw.locator('.zoombox button[title="New line"]').click();
+  await zw.waitForTimeout(400);
+  const s2 = await zb();
+  check('New line goes back to the left edge, one line down', Math.abs(s2.box.x - b0.margin) < 0.01 && Math.abs(s2.box.y - (b0.y + s0.size.h * 0.75)) < 0.01, JSON.stringify(s2.box));
+  await zw.locator('.zoombox button[title="Move the box back"]').click();
+  await zw.waitForTimeout(200);
+  await zw.locator('.zoombox button[title="Bigger writing"]').click();
+  await zw.waitForTimeout(300);
+  const s3 = await zb();
+  check('Bigger writing makes the box smaller on the page and is remembered', s3.mag > s0.mag && s3.size.w < s0.size.w && await zw.evaluate(() => localStorage.getItem('ink.zoomBox')) === String(s3.share), JSON.stringify({ mag: s3.mag, share: s3.share, w: s3.size.w }));
+  // Undo removes the strip's ink too.
+  await zw.keyboard.press('Control+z');
+  await zw.keyboard.press('Control+z');
+  await zw.waitForTimeout(300);
+  await zw.evaluate(() => window.__app.zb.moveTo(0, window.__app.zb.box.margin, window.__app.zb.box.y - window.__app.zb.size.h * 0.75));
+  await zw.waitForTimeout(500);
+  check('undo takes the strokes off the page and the strip', (await counts(zw))[0] === undefined && (await inkPixels()) === 0, JSON.stringify(await counts(zw)));
+  // The grip moves the box.
+  const grip = await zw.locator('.zb-grip').boundingBox();
+  const g0 = (await zb()).box;
+  await zw.mouse.move(grip.x + 7, grip.y + 7);
+  await zw.mouse.down();
+  await zw.mouse.move(grip.x + 87, grip.y + 47, { steps: 6 });
+  await zw.mouse.up();
+  await zw.waitForTimeout(300);
+  const g1 = (await zb()).box;
+  const zoom = await zw.evaluate(() => window.__app.ann.layers.get(0).zoom);
+  check('dragging the grip moves the box', Math.abs(g1.x - g0.x - 80 / zoom) < 3 && Math.abs(g1.y - g0.y - 40 / zoom) < 3, JSON.stringify({ g0, g1, zoom }));
+  await zw.keyboard.press('z');
+  await zw.waitForTimeout(200);
+  check('Z closes the zoom box', !(await zb()).on && !(await zw.locator('.zoombox').isVisible()));
+  check('no errors with the zoom box', z0.errors.length === 0, z0.errors.slice(0, 3).join(' | '));
+  await zw.keyboard.press('Control+s');
+  await zw.waitForTimeout(800);
+  await z0.app.close();
+}
+
 // ---------------------------------------------------------------- mixed page sizes, rotation, crop box
 ({ app, win, errors } = await launch(mixed));
 await win.keyboard.press('p');
