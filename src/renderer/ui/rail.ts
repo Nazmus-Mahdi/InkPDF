@@ -25,6 +25,7 @@ const TOOLS: { name: ToolName; icon: string; label: string; key: string }[] = [
   { name: 'shape', icon: 'shape', label: 'Shapes', key: 'S' },
   { name: 'text', icon: 'text', label: 'Text', key: 'T' },
   { name: 'laser', icon: 'laser', label: 'Laser pointer', key: 'K' },
+  { name: 'snip', icon: 'snip', label: 'Copy area as picture', key: 'C' },
 ];
 
 const SHAPES: { kind: ShapeKind; icon: string; label: string }[] = [
@@ -358,6 +359,14 @@ export class Rail {
         el.append(
           section('Colour', colorGrid(LASER_COLORS, s.color, c => { s.color = c; rerender(); })),
           h('div', { class: 'fly-note' }, 'Press and move to point. The trail fades by itself and is not saved.'),
+        );
+        break;
+      }
+      case 'snip': {
+        const s = toolSettings.snip;
+        el.append(
+          switchRow('Include my annotations', s.annotations, v => { s.annotations = v; saveToolSettings(); }),
+          h('div', { class: 'fly-note' }, 'Drag a box over the page. It goes to the clipboard as a sharp picture; paste it in Word, OneNote, an email or a chat.'),
         );
         break;
       }

@@ -281,6 +281,10 @@ export class Annotations extends Emitter implements LayerHost {
     this.emit('edit', { layer, obj });
   }
 
+  onCapture(layer: PageLayer, rect: { x: number; y: number; w: number; h: number }) {
+    this.emit('capture', { layer, rect });
+  }
+
   scrollBy(dx: number, dy: number) {
     if (this.canvasView) this.canvasView.pan(dx, dy);
     else this.view.container.scrollBy(dx, dy);

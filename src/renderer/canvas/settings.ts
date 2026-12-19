@@ -14,6 +14,7 @@ export const toolSettings = {
   shape: { kind: 'rect' as ShapeKind, color: INK_COLORS[2], size: 2, fill: false, snap: true },
   text: { color: INK_COLORS[0], size: 14 },
   laser: { color: LASER_COLORS[0] },
+  snip: { annotations: true },
   select: { lasso: false, snap: true },
   customColor: '#5c2e91',
 };

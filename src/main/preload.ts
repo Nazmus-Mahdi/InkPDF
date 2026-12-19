@@ -29,6 +29,8 @@ const api = {
   clipboardImage: (): Promise<{ bytes: Uint8Array; type: string } | null> => ipcRenderer.invoke('clipboard:image'),
   clipboardHasImage: (): Promise<boolean> => ipcRenderer.invoke('clipboard:has-image'),
   clearClipboard: (): Promise<void> => ipcRenderer.invoke('clipboard:clear'),
+  /** Puts a PNG on the system clipboard (Copy area as picture). */
+  copyImage: (png: Uint8Array): Promise<boolean> => ipcRenderer.invoke('clipboard:write-image', png),
   closeNow: () => ipcRenderer.send('win:close-now'),
   /** Opens a new window; with a spec, the window starts a new document. */
   newWindow: (newDoc?: unknown) => ipcRenderer.send('win:new', newDoc),
