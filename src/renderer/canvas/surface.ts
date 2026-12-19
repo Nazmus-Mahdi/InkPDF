@@ -3,6 +3,8 @@ import type { Canvas } from 'fabric';
 
 export interface Surface {
   readonly canvas: Canvas;
+  /** Client (window) px to scene units. */
+  clientToScene?(x: number, y: number): { x: number; y: number };
   /** CSS pixels per scene unit (PDF point). */
   readonly zoom: number;
   readonly note?: { paper: string } | null;

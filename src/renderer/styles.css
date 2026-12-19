@@ -366,6 +366,13 @@ li.open > .tree-item .twisty { transform: rotate(90deg); }
 .fly-sec { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .fly-sec:first-of-type { margin-top: 0; }
 .fly-lbl { font-size: 12px; color: var(--text-2); }
+/* Ruler */
+.ruler { position: absolute; z-index: 30; border-radius: 6px; background: rgba(236, 240, 246, 0.72); border: 1px solid rgba(60, 64, 80, 0.35); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12); backdrop-filter: blur(2px); cursor: move; touch-action: none; user-select: none; transform-origin: 50% 50%; }
+.ruler[hidden] { display: none; }
+#app:not(.annotating) .ruler { display: none; }
+.ruler-ticks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.ruler-angle { position: absolute; left: 50%; top: 62%; font: 600 12px var(--font); color: #30323c; pointer-events: none; }
+.ruler-handle { position: absolute; right: -14px; top: 50%; width: 22px; height: 22px; margin-top: -11px; border-radius: 50%; background: #fff; border: 2px solid var(--accent); cursor: grab; }
 .swatches { display: flex; flex-wrap: wrap; gap: 6px; }
 .swatch {
   position: relative; width: 26px; height: 26px; padding: 0; flex: none;

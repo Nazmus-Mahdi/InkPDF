@@ -11,6 +11,7 @@ import { toolSettings } from '../settings';
 import type { Tool } from '../tool';
 import { recognize, type Recognized } from '../recognize';
 import { makePolygon, makeShape, type ShapeStyle } from './shapes';
+import { rulerHook } from '../rulerState';
 
 /** Keep the pen this still (screen px) for this long (ms) to turn the stroke into a shape. */
 const HOLD_PX = 4;
@@ -106,6 +107,8 @@ export class InkTool implements Tool {
   private shape: Recognized | null = null;
   private still: { x: number; y: number } | null = null;
   private holdTimer: number | undefined;
+  /** Set when the stroke started next to the ruler: its edge in scene units. */
+  private ruled: { ax: number; ay: number; dx: number; dy: number } | null = null;
 
   constructor(readonly name: 'pen' | 'highlighter', private board: Board) {}
 
@@ -181,9 +184,23 @@ export class InkTool implements Tool {
     return { kind: 'ink', color: toolSettings.pen.color, opacity: 1, composite: 'source-over' };
   }
 
+  /** Moves a point onto the ruler's edge when the stroke follows the ruler. */
+  private onRuler(p: { x: number; y: number; pressure: number }): number[] {
+    const r = this.ruled;
+    if (!r) return [p.x, p.y, p.pressure];
+    const t = ((p.x - r.ax) * r.dx + (p.y - r.ay) * r.dy) / (r.dx * r.dx + r.dy * r.dy);
+    return [r.ax + t * r.dx, r.ay + t * r.dy, p.pressure];
+  }
+
   down(e: PointerEvent, p: { x: number; y: number; pressure: number }) {
     this.simulate = e.pointerType !== 'pen';
-    this.pts = [[p.x, p.y, p.pressure]];
+    const edge = rulerHook.near?.(e.clientX, e.clientY);
+    this.ruled = null;
+    if (edge && this.board.clientToScene) {
+      const a = this.board.clientToScene(edge.a.x, edge.a.y), b = this.board.clientToScene(edge.b.x, edge.b.y);
+      this.ruled = { ax: a.x, ay: a.y, dx: b.x - a.x, dy: b.y - a.y };
+    }
+    this.pts = [this.onRuler(p)];
     this.active = true;
     this.shape = null;
     this.still = null;
@@ -196,13 +213,13 @@ export class InkTool implements Tool {
     if (this.shape) {
       // After the snap, a line's far end still follows the pen.
       if (this.shape.kind === 'line' && pts.length) {
-        const q = pts[pts.length - 1];
-        this.shape = { kind: 'line', a: this.shape.a, b: { x: q.x, y: q.y } };
+        const [x, y] = this.onRuler(pts[pts.length - 1]);
+        this.shape = { kind: 'line', a: this.shape.a, b: { x, y } };
         this.draw();
       }
       return;
     }
-    for (const p of pts) this.pts.push([p.x, p.y, p.pressure]);
+    for (const p of pts) this.pts.push(this.onRuler(p));
     if (pts.length) this.watchHold(pts[pts.length - 1]);
     this.draw();
   }

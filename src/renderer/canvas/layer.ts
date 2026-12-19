@@ -111,6 +111,14 @@ export class PageLayer implements Surface {
   // ---------------------------------------------------------------- geometry
 
   /** CSS pixels per scene unit. */
+  clientToScene(x: number, y: number) {
+    const r = this.canvas.upperCanvasEl.getBoundingClientRect();
+    const m = this.canvas.viewportTransform;
+    const det = m[0] * m[3] - m[1] * m[2];
+    const vx = x - r.left - m[4], vy = y - r.top - m[5];
+    return { x: (m[3] * vx - m[2] * vy) / det, y: (-m[1] * vx + m[0] * vy) / det };
+  }
+
   get zoom() {
     return Math.sqrt(Math.abs(this.m[0] * this.m[3] - this.m[1] * this.m[2]));
   }
