@@ -1373,6 +1373,8 @@ await app.close();
 }
 ({ app, win, errors } = await launch(hlFile));
 await win.waitForTimeout(500);
+await win.evaluate(() => { window.__app.view.page = 1; }); // it reopens where it was left (page 2)
+await win.waitForTimeout(400);
 const back = await hlObjects(win, 0);
 const pdfjsHl = await win.locator('.page[data-page-number="1"] .annotationLayer section').count();
 check('reopening restores text highlights as editable, without copies', back.length === 1 && back[0].rects === 2 && (await hlObjects(win, 1)).length === 1 && pdfjsHl === 0 && !(await win.locator('.docstate.on').count()), JSON.stringify({ back, pdfjsHl }));
@@ -2249,6 +2251,30 @@ if (browser) {
   await page.screenshot({ path: path.join(out, '16-canvas-in-edge.png') });
   await browser.close();
 } else console.log('SKIP  Edge screenshots (Microsoft Edge not found)');
+
+// ---------------------------------------------------------------- open where you left off
+{
+  const rFile = path.join(work, 'resume.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), rFile);
+  let r0 = await launch(rFile);
+  check('a file opened for the first time starts at page 1', (await r0.win.evaluate(() => window.__app.view.page)) === 1);
+  await r0.win.evaluate(() => { window.__app.view.page = 4; });
+  await r0.win.waitForTimeout(900);
+  await r0.app.close();
+  r0 = await launch(rFile);
+  await r0.win.waitForTimeout(300);
+  const st = await r0.win.evaluate(() => ({ page: window.__app.view.page, box: document.querySelector('.page-in').value, toast: document.getElementById('toast')?.textContent ?? '' }));
+  check('opening it again goes to the page you left, and says so', st.page === 4 && st.box === '4' && /page 4, where you left off/.test(st.toast), JSON.stringify(st));
+  await r0.win.locator('#toast button', { hasText: 'Go to page 1' }).click();
+  await r0.win.waitForTimeout(900);
+  const p1 = await r0.win.evaluate(() => window.__app.view.page);
+  await r0.app.close();
+  r0 = await launch(rFile);
+  const again = await r0.win.evaluate(() => window.__app.view.page);
+  check('Go to page 1 goes back to the start, and the file then opens at the start', p1 === 1 && again === 1, `${p1}, ${again}`);
+  check('no errors when reopening where you left off', r0.errors.length === 0, r0.errors.slice(0, 3).join(' | '));
+  await r0.app.close();
+}
 
 fs.writeFileSync(path.join(out, 'e2e-results.json'), JSON.stringify(results, null, 1));
 fs.copyFileSync(five, path.join(out, 'saved-five-pages.pdf'));
