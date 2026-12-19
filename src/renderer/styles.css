@@ -306,6 +306,7 @@ li.open > .tree-item .twisty { transform: rotate(90deg); }
 
 /* Annotation layer over each page */
 .ink-layer { position: absolute; inset: 0; z-index: 10; pointer-events: none; }
+#app.ink-hidden .ink-layer { visibility: hidden; } /* Hide my annotations (screen only) */
 .ink-layer canvas, .ink-layer .canvas-container { pointer-events: inherit !important; }
 .annotating .ink-layer { pointer-events: auto; }
 .annotating .textLayer, .annotating .annotationLayer { pointer-events: none !important; }

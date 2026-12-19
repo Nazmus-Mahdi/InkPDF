@@ -1224,10 +1224,33 @@ export class App {
 
   setAnnotating(on: boolean) {
     if (on && !this.doc) return;
+    if (on) this.root.classList.remove('ink-hidden'); // drawing shows your annotations again
     this.ann.setAnnotating(on);
     this.syncAnnotateUi(on);
     if (!on) this.el.container.focus();
   }
+
+  get inkHidden() {
+    return this.root.classList.contains('ink-hidden');
+  }
+
+  /** Hides your annotations on screen, to read the PDF as it was. Drawing shows them again. */
+  toggleInk() {
+    if (!this.doc || this.canvas) return;
+    const hide = !this.inkHidden;
+    if (hide && this.ann.annotating) this.setAnnotating(false);
+    this.root.classList.toggle('ink-hidden', hide);
+    this.inkWatch?.();
+    this.inkWatch = null;
+    if (hide) {
+      // Anything that starts drawing or adds an item (a pasted picture, an equation) shows them again.
+      const show = () => { this.root.classList.remove('ink-hidden'); this.inkWatch?.(); this.inkWatch = null; };
+      const offs = [this.ann.on('mode', (on: boolean) => on && show()), this.ann.on('change', show)];
+      this.inkWatch = () => offs.forEach(f => f());
+    }
+    toast(hide ? 'Your annotations are hidden. Press A or pick a tool to show them again.' : 'Your annotations are shown.');
+  }
+  private inkWatch: (() => void) | null = null;
 
   private syncAnnotateUi(on: boolean) {
     this.root.classList.toggle('annotating', on);
@@ -1736,6 +1759,7 @@ export class App {
       { label: 'Full screen', icon: 'fullscreen', hint: 'F11', action: () => this.toggleFullScreen() },
       { label: 'Present', icon: 'present', hint: 'F5', disabled: !has || !!this.canvas, action: () => void this.presenter.start() },
       { label: 'Show in folder', icon: 'folderOpen', disabled: !has || !this.doc?.path, action: () => void api.showInFolder(this.doc!.path) },
+      { label: this.inkHidden ? 'Show my annotations' : 'Hide my annotations', icon: this.inkHidden ? 'eye' : 'eyeOff', disabled: !has || !!this.canvas, action: () => this.toggleInk() },
       { separator: true },
       { label: 'Reading focus', icon: 'focus', hint: 'F', disabled: !has, action: () => this.focusMenu() },
       { label: 'Theme', icon: 'theme', action: () => this.themeMenu() },
