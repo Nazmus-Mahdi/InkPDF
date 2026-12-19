@@ -297,10 +297,16 @@ async function buildAnnotation(doc: PDFDocument, page: PDFPage, o: FabricObject,
       const off = o.pathOffset;
       const p = pathOps(o.path as any[], (x, y) => apply(objM, x - off.x, y - off.y));
       sub = { ops: p.ops, box: p.box, pts: p.pts };
-      subtype = 'Line';
-      const [a, b] = [p.pts[0], p.pts[1]];
-      extra.L = [...a, ...b].map(r3);
-      if (p.subpaths > 1) extra.LE = ['None', 'OpenArrow'];
+      if (p.closed && p.subpaths === 1) {
+        // A held pen stroke turned into a polygon.
+        subtype = 'Polygon';
+        extra.Vertices = p.pts.flat().map(r3);
+      } else {
+        subtype = 'Line';
+        const [a, b] = [p.pts[0], p.pts[1]];
+        extra.L = [...a, ...b].map(r3);
+        if (p.subpaths > 1) extra.LE = ['None', 'OpenArrow'];
+      }
     }
     if (!sub || !sub.ops || (!stroke && !fill)) return null;
     const box = pad(sub.box, sw / 2 + 1);
@@ -476,6 +482,7 @@ function pathOps(path: any[][], tr: (x: number, y: number) => Pt) {
   let cur: Pt = [0, 0];
   let curScene: Pt = [0, 0];
   let subpaths = 0;
+  let closed = false;
   for (const seg of path) {
     const c = seg[0];
     if (c === 'M') {
@@ -508,10 +515,11 @@ function pathOps(path: any[][], tr: (x: number, y: number) => Pt) {
       pts.push(p1, p2, p3);
     } else if (c === 'Z' || c === 'z') {
       ops += ' h';
+      closed = true;
     }
   }
   void cur;
-  return { ops: ops.trim(), box: pts.length ? bounds(pts) : [0, 0, 0, 0], pts, subpaths };
+  return { ops: ops.trim(), box: pts.length ? bounds(pts) : [0, 0, 0, 0], pts, subpaths, closed };
 }
 
 function polyOps(pts: Pt[], close: boolean) {

@@ -23,6 +23,7 @@ On Linux, run the e2e test as `xvfb-run -a npm test` (Edge screenshots are skipp
 - `src/renderer/pdf/viewer.ts` — wraps pdf.js `PDFViewer`. `pdfio.ts` — reads/writes our annotations with @cantoo/pdf-lib.
 - `src/renderer/canvas/` — one Fabric canvas per page (`layer.ts`), coordinator with undo (`annotations.ts`), tools in `tools/`. `canvasView.ts` is the infinite-canvas camera; in canvas mode `Annotations` drives a single layer (index 0) from it instead of pdf.js pages.
 - `src/renderer/canvas/textHighlight.ts` — highlight from selected text (pdf.js text layer → one box per line). `ui/textBar.ts` — the bar over selected text (reading mode only).
+- Hold to make shapes: `InkTool` starts a timer on each move; if the pen stays within 4 px for 550 ms, `canvas/recognize.ts` (pure geometry) matches the stroke, and the stroke is committed as a shape (`makeShape`/`makePolygon` with the pen's style). Closed single-path shapes save as `/Polygon`.
 - `src/renderer/pdf/templates.ts` — page backgrounds as PDF content (grid and dots are tiling patterns), new documents, insert page. `ui/pageDialogs.ts` — New PDF and Insert page dialogs.
 - `src/renderer/ui/` — rail and flyouts (`rail.ts`), tab strip (`tabbar.ts`), sidebar, dialogs.
 - `src/renderer/styles.css` — all styling, light/dark via variables.

@@ -7,8 +7,8 @@ export const INK_COLORS = ['#1f1f1f', '#0f6cbd', '#c4314b', '#0e7a0d', '#8a3ffc'
 export const HIGHLIGHT_COLORS = ['#ffe14d', '#7ee081', '#6cc4ff', '#ff8ac6', '#ffb347'];
 
 export const toolSettings = {
-  pen: { color: INK_COLORS[0], size: 2 },
-  highlighter: { color: HIGHLIGHT_COLORS[0], size: 14, opacity: 0.45 },
+  pen: { color: INK_COLORS[0], size: 2, hold: true },
+  highlighter: { color: HIGHLIGHT_COLORS[0], size: 14, opacity: 0.45, hold: true },
   eraser: { mode: 'partial' as EraserMode, size: 18 },
   shape: { kind: 'rect' as ShapeKind, color: INK_COLORS[2], size: 2, fill: false, snap: true },
   text: { color: INK_COLORS[0], size: 14 },

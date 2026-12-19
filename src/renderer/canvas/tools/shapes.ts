@@ -148,8 +148,10 @@ function arrowPath(a: P, b: P, width: number): string {
   return `M ${a.x} ${a.y} L ${b.x} ${b.y} M ${h1.x} ${h1.y} L ${b.x} ${b.y} L ${h2.x} ${h2.y}`;
 }
 
-export function makeShape(kind: ShapeKind, a: P, b: P): FabricObject {
-  const s = toolSettings.shape;
+/** Stroke style for a shape: the Shapes tool's settings, or the pen's for a held stroke. */
+export type ShapeStyle = { color: string; size: number; fill: boolean };
+
+export function makeShape(kind: ShapeKind, a: P, b: P, s: ShapeStyle = toolSettings.shape): FabricObject {
   const common = {
     stroke: s.color,
     strokeWidth: s.size,
@@ -174,6 +176,20 @@ export function makeShape(kind: ShapeKind, a: P, b: P): FabricObject {
     case 'arrow':
       return new Path(arrowPath(a, b, s.size), { ...common, fill: '' });
   }
+}
+
+/** A closed polygon through the points (from "hold to make shapes"). */
+export function makePolygon(pts: P[], s: ShapeStyle = toolSettings.shape): FabricObject {
+  const d = pts.map((p, i) => `${i ? 'L' : 'M'} ${p.x} ${p.y}`).join(' ') + ' Z';
+  return new Path(d, {
+    stroke: s.color,
+    strokeWidth: s.size,
+    fill: s.fill ? s.color + '33' : '',
+    strokeUniform: true,
+    strokeLineCap: 'round',
+    strokeLineJoin: 'round',
+    kind: 'shape',
+  } as any);
 }
 
 function drawPreview(ctx: CanvasRenderingContext2D, kind: ShapeKind, a: P, b: P, zoom: number) {
