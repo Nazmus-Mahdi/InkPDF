@@ -1150,6 +1150,53 @@ await app.close();
   check('a deleted page leaves no hidden leftovers in the file', n === 5 && left === 0, `pages=${n}, ${left} unused objects`);
 }
 
+// ---------------------------------------------------------------- favourite pens
+{
+  const favFile = path.join(work, 'favourites.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), favFile);
+  ({ app, win, errors } = await launch(favFile));
+  const pen = () => win.evaluate(() => { const s = JSON.parse(localStorage.getItem('ink.toolSettings') ?? '{}').pen ?? {}; return { color: s.color, size: s.size, favs: (s.favs ?? []).map(f => `${f.color}/${f.size}`), tool: window.__app.ann.toolName, rail: document.querySelector('.rail').dataset.state }; });
+  await win.keyboard.press('2');
+  await win.waitForTimeout(400);
+  const p2 = await pen();
+  check('key 2 picks the second favourite pen without the side rail', p2.tool === 'pen' && p2.color === '#0f6cbd' && p2.size === 2 && p2.rail === 'hidden', JSON.stringify(p2));
+  const b = await pageBox(win, 1);
+  await stroke(win, [[b.x + 120, b.y + 330], [b.x + 220, b.y + 360], [b.x + 320, b.y + 330]]);
+  const inkFill = await win.evaluate(() => { const l = window.__app.ann.snapshot().get(0) ?? []; return JSON.parse(l[l.length - 1]).fill; });
+  check('the favourite pen draws in its colour', inkFill === '#0f6cbd', inkFill);
+  // Pen options: favourites row; save the current pen (after picking green) as a new favourite.
+  await win.locator('.quick .qt[data-tool="pen"]').click();
+  await win.waitForTimeout(250);
+  const favCount = await win.locator('.flyout .fav:not(.add)').count();
+  const addDisabled = await win.locator('.flyout .fav.add').isDisabled();
+  await win.locator('.flyout .swatch').nth(3).click(); // green
+  await win.waitForTimeout(150);
+  await win.locator('.flyout .fav.add').click();
+  await win.waitForTimeout(250);
+  const p3 = await pen();
+  check('pen options list the favourites, and + saves the current pen', favCount === 3 && addDisabled && p3.favs.length === 4 && p3.favs[3] === '#0e7a0d/2', JSON.stringify({ favCount, addDisabled, favs: p3.favs }));
+  // Right-click removes one.
+  await win.locator('.flyout .fav:not(.add)').first().click({ button: 'right' });
+  await win.waitForTimeout(250);
+  const p4 = await pen();
+  check('right-click removes a favourite', p4.favs.length === 3 && p4.favs[0] === '#0f6cbd/2', JSON.stringify(p4.favs));
+  await win.locator('.quick .qt[data-tool="pen"]').click();
+  await win.keyboard.press('Escape');
+  await win.keyboard.press('Control+s');
+  await win.waitForTimeout(1200);
+  await app.close();
+  ({ app, win, errors } = await launch(favFile));
+  await win.keyboard.press('3');
+  await win.waitForTimeout(400);
+  const p5 = await pen();
+  check('favourites are remembered, and key 3 picks the new one', p5.favs.length === 3 && p5.color === '#0e7a0d' && p5.tool === 'pen', JSON.stringify(p5));
+  check('no errors with favourite pens', errors.length === 0, errors.slice(0, 3).join(' | '));
+  // Back to the defaults for later sessions.
+  await win.evaluate(() => { const s = JSON.parse(localStorage.getItem('ink.toolSettings') ?? '{}'); delete s.pen; localStorage.setItem('ink.toolSettings', JSON.stringify(s)); });
+  await win.keyboard.press('Escape');
+  await app.close();
+}
+
 // ---------------------------------------------------------------- new PDF: pages and infinite canvas
 async function launchBlank(file) {
   const a = await electron.launch({
