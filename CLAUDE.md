@@ -49,6 +49,7 @@ On Linux, run the e2e test as `xvfb-run -a npm test` (Edge screenshots are skipp
 - `/InkPDFData` is written as UTF-8 bytes (`flateStream` of a string keeps only the low byte of each character). `decodeData` reads older Latin-1-style data too.
 - pdf.js removes unknown children of a page div on reset; a MutationObserver re-attaches layers. Don't remove it.
 - Dark pages (`pages-dark` / `pages-auto` on `#app`, `ink.pageColor` in localStorage) is a CSS filter on `.canvasWrapper`, `.ink-layer`, `.annotationLayer` inside `.pdfViewer` and on thumbnails. Screen only: never change colours in the saved data for it.
+- Hide my annotations (`App.toggleInk`) is `#app.ink-hidden` → `.ink-layer { visibility: hidden }`, screen only. `setAnnotating(true)`, and any `mode`/`change` event of the tab's `Annotations` while hidden, remove it, so nothing is drawn or added unseen.
 - Reading mode: `.ink-layer` has `pointer-events:none` so text selection and links work.
 - Open order: `ann.reset()` must run before `view.open()`. `open()` resolves after 'pagesinit' (it sets the start zoom there; pdf.js ignores earlier scale changes), and 'pagesinit' starts the page observer that `reset()` would otherwise disconnect.
 - Notes list (`notes.ts`, sidebar Notes tab) reads `ann.snapshot()` JSON only: boxes come from the stored geometry, highlight text from pdf.js text content (characters split evenly along each item's baseline). Export goes through `file:export-text` in main.

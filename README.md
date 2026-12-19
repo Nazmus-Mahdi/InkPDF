@@ -38,6 +38,7 @@ PDFs you open in Edge from the web are not affected.
 | Highlight text | Select text with the mouse. A small bar appears: click **Highlight**, or one of its colours. Or press **H** while the text is selected. It is saved as a normal PDF highlight, so Edge, Acrobat and other readers show it |
 | Zoom | Ctrl+wheel, Ctrl+= / Ctrl+-, Ctrl+0 to reset, or the zoom menu |
 | Fit page / fit width | The ↕ / ↔ button (it shows what it will do next) |
+| Hide my annotations | More → Hide my annotations shows the PDF as it was, without your ink, highlights and boxes, on screen only. Picking a tool, adding anything, or More → Show my annotations brings them back. Saving and printing are not changed |
 | Rotate the page | The rotate button, or the More menu |
 | Reading focus | F, or More → Reading focus. Dims the page except one, three or five lines around the pointer, to keep your eyes on the line you read. Screen only; text under the band can still be selected |
 | Full screen | F11, or More → Full screen |

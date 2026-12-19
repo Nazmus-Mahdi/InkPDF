@@ -1395,6 +1395,54 @@ await win.keyboard.press('Control+s');
 await win.waitForFunction(() => !document.querySelector('.docstate').classList.contains('on'), null, { timeout: 15000 });
 await app.close();
 
+// ---------------------------------------------------------------- hide my annotations (screen only)
+{
+  const hFile = path.join(work, 'hide-ink.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), hFile);
+  const h0 = await launch(hFile);
+  const hw = h0.win;
+  await hw.keyboard.press('p');
+  const pb = await pageBox(hw, 1);
+  await stroke(hw, [[pb.x + 120, pb.y + 320], [pb.x + 280, pb.y + 350]]);
+  await hw.keyboard.press('Escape');
+  const shown = () => hw.evaluate(() => getComputedStyle(document.querySelector('.ink-layer')).visibility);
+  await hw.locator('button[title="More options"]').click();
+  await hw.locator('.menu .item', { hasText: 'Hide my annotations' }).click();
+  await hw.waitForTimeout(200);
+  const hidden = await shown();
+  const kept = (await counts(hw))[0];
+  await hw.screenshot({ path: path.join(out, '55-annotations-hidden.png') });
+  await hw.locator('button[title="More options"]').click();
+  const label = await hw.locator('.menu .item', { hasText: 'Show my annotations' }).count();
+  await hw.keyboard.press('Escape');
+  check('More → Hide my annotations hides them on screen and keeps them', hidden === 'hidden' && kept === 1 && label === 1, JSON.stringify({ hidden, kept, label }));
+  await hw.keyboard.press('p');
+  await hw.waitForTimeout(200);
+  check('picking a tool shows them again', (await shown()) === 'visible');
+  await hw.keyboard.press('Escape');
+  await hw.locator('button[title="More options"]').click();
+  await hw.locator('.menu .item', { hasText: 'Hide my annotations' }).click();
+  await hw.keyboard.press('Control+s');
+  await savedToast(hw);
+  await hw.locator('button[title="More options"]').click();
+  await hw.locator('.menu .item', { hasText: 'Show my annotations' }).click();
+  await hw.waitForTimeout(200);
+  check('Show my annotations brings them back', (await shown()) === 'visible');
+  // Any change while they are hidden (here an undo; a pasted picture or an equation the same) shows them again.
+  await hw.locator('button[title="More options"]').click();
+  await hw.locator('.menu .item', { hasText: 'Hide my annotations' }).click();
+  await hw.evaluate(() => window.__app.ann.undo());
+  await hw.waitForTimeout(300);
+  check('a change while hidden shows them again', (await shown()) === 'visible');
+  await hw.evaluate(() => window.__app.ann.redo());
+  await hw.keyboard.press('Control+s');
+  await savedToast(hw);
+  check('no errors hiding annotations', h0.errors.length === 0, h0.errors.slice(0, 3).join(' | '));
+  await h0.app.close();
+  const hd = await PDFDocument.load(fs.readFileSync(hFile));
+  check('hiding is screen only: the saved file keeps the annotation', (hd.getPages()[0].node.Annots()?.size() ?? 0) === 1);
+}
+
 // A page turned by /Rotate 90 and a page with a crop box: the highlight must still sit on the text.
 const hlMixed = path.join(work, 'highlight-mixed.pdf');
 fs.copyFileSync(path.join(root, 'test-fixtures', 'mixed-pages.pdf'), hlMixed);
