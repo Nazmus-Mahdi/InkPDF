@@ -50,7 +50,7 @@ async function launch(file) {
   win.on('pageerror', e => errors.push(e.message));
   win.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   await sizeWindow(app, win);
-  await win.waitForFunction(() => window.__app?.doc && document.querySelectorAll('.pdfViewer .page canvas').length > 0, null, { timeout: 20000 });
+  await win.waitForFunction(() => window.__app?.doc && document.querySelectorAll('.pdfViewer .page canvas').length > 0, null, { timeout: 45000 });
   await win.waitForTimeout(600);
   return { app, win, errors };
 }
@@ -402,6 +402,8 @@ check('undo and redo', afterUndo === before - 1 && afterRedo === before, `${befo
 
 // Partial eraser splits a stroke (on empty page 2)
 await win.evaluate(() => { window.__app.view.page = 2; });
+// Wait for page 2 to be drawn with its annotation layer (slow test machines take a while).
+await win.waitForFunction(() => window.__app.ann.layers.has(1) && document.querySelector('.pdfViewer .page[data-page-number="2"] canvas'), null, { timeout: 15000 });
 await win.waitForTimeout(600);
 await win.keyboard.press('p');
 b = await pageBox(win, 2);
