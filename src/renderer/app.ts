@@ -23,6 +23,7 @@ import { uid } from './core/util';
 import { insertPageDialog, newDocDialog } from './ui/pageDialogs';
 import { compressPdf, type CompressLevel } from './pdf/compress';
 import { pdfjsLib } from './pdf/pdfjs';
+import { addInvisibleText, ocrFont, placeWords, recognize, type PlacedWord } from './pdf/ocr';
 import { describePages, extractPages, insertPdf, parsePageRange, unmarkInk } from './pdf/combine';
 import { SplitView } from './ui/splitView';
 import { DocViewer } from './pdf/viewer';
@@ -647,7 +648,78 @@ export class App {
       this.view.page = at;
       this.el.pageIn.value = String(at);
       toast(`Opened at page ${at}, where you left off.`, 6000, { label: 'Go to page 1', run: () => { this.view.page = 1; } });
+    } else void this.offerOcr(d);
+  }
+
+  // ================================================================== scanned pages (OCR)
+
+  /** Pages (0-based) with no text a reader could search: scans and photos of pages. */
+  private async pagesWithoutText(max = Infinity): Promise<number[]> {
+    const pdf = this.view.doc;
+    if (!pdf) return [];
+    const out: number[] = [];
+    for (let i = 0; i < Math.min(pdf.numPages, max); i++) {
+      const tc = await (await pdf.getPage(i + 1)).getTextContent();
+      const chars = tc.items.reduce((n, it) => n + ('str' in it ? it.str.trim().length : 0), 0);
+      if (chars < 8) out.push(i);
     }
+    return out;
+  }
+
+  /** A PDF whose first pages have no text at all is likely a scan: offer to make it searchable. */
+  private async offerOcr(d: OpenDoc) {
+    const first = Math.min(3, this.view.pageCount);
+    if (!first || (await this.pagesWithoutText(first)).length < first || this.doc !== d || this.busy) return;
+    toast('This PDF is a scan, so its words can’t be searched yet.', 10000, { label: 'Make searchable', run: () => void this.makeSearchable() });
+  }
+
+  /**
+   * Make scanned pages searchable: reads the words on every page that has no text (offline, with
+   * Tesseract) and adds them as invisible text, so Find, text selection, highlighting and other
+   * readers work. Like other page changes it is part of the next save, and the toast offers Undo.
+   */
+  async makeSearchable() {
+    const d = this.doc;
+    if (!d || this.canvas || this.busy) return;
+    const tab = this.tab;
+    const pdf = this.view.doc!;
+    toast('Looking for scanned pages…', 60000);
+    const todo = await this.pagesWithoutText();
+    if (!todo.length) return toast('Every page already has text you can search.', 4000);
+    let stop = false;
+    const found = new Map<number, PlacedWord[]>();
+    this.busy = true;
+    try {
+      for (const [k, i] of todo.entries()) {
+        if (stop || this.tab !== tab || tab.doc !== d) break;
+        toast(`Reading the words on page ${i + 1} (${k + 1} of ${todo.length})…`, 600000, { label: 'Stop', run: () => { stop = true; } });
+        const page = await pdf.getPage(i + 1);
+        const one = page.getViewport({ scale: 1 });
+        // About 300 dpi, the resolution Tesseract reads best, capped at 30 MP.
+        const scale = Math.min(300 / 72, Math.sqrt(30e6 / (one.width * one.height)));
+        const vp = page.getViewport({ scale });
+        const cv = document.createElement('canvas');
+        cv.width = Math.ceil(vp.width);
+        cv.height = Math.ceil(vp.height);
+        await page.render({ canvas: cv, canvasContext: cv.getContext('2d')!, viewport: vp, background: '#ffffff', annotationMode: pdfjsLib.AnnotationMode.DISABLE } as any).promise;
+        const words = await recognize(cv, false, scale * 72);
+        cv.width = cv.height = 0;
+        if (words.length) found.set(i, placeWords(words, (x, y) => vp.convertToPdfPoint(x, y)));
+      }
+    } catch (err) {
+      this.busy = false;
+      await showDialog({ title: 'Couldn’t read the scanned pages', body: h('p', { class: 'msg' }, friendlyError(err)), actions: [{ id: 'ok', label: 'OK', primary: true }] });
+      return;
+    }
+    this.busy = false;
+    if (this.tab !== tab || tab.doc !== d) return;
+    if (!found.size) return toast(stop ? 'Stopped. No text was added.' : 'No words could be read on the scanned pages.', 5000);
+    const n = found.size;
+    const what = `${n === 1 ? '1 page' : `${n} pages`} ${stop ? 'read before you stopped' : 'made searchable'}`;
+    await this.changePages(async doc => {
+      const font = await ocrFont(doc);
+      for (const [i, words] of found) addInvisibleText(doc, i, words, font);
+    }, i => i, this.view.page - 1, `${what[0].toUpperCase()}${what.slice(1)}. Find, select and highlight now work there.`);
   }
 
   /**
@@ -2026,6 +2098,7 @@ export class App {
       { label: 'Save pages as pictures…', icon: 'image', action: () => void this.pagePicturesFlow() },
       { separator: true },
       { label: 'Add page numbers…', icon: 'pageNumbers', action: () => void this.pageNumbersFlow() },
+      { label: 'Make scanned pages searchable', icon: 'ocr', action: () => void this.makeSearchable() },
       { label: this.pageBookmarked() ? 'Remove bookmark' : 'Bookmark this page', icon: 'bookmark', hint: 'Ctrl+D', action: () => void this.toggleBookmark() },
     ];
   }

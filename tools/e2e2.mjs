@@ -190,6 +190,97 @@ if (run('circle')) {
   await quit(r);
 }
 
+// ---------------------------------------------------------------- OCR: make scanned pages searchable
+/** Text lines drawn as a 200 dpi picture of an A4 page, by the app's own Chromium. */
+async function scanPng(win, lines) {
+  const url = await win.evaluate(lines => {
+    const c = document.createElement('canvas');
+    c.width = 1654; c.height = 2339;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fbfaf6'; g.fillRect(0, 0, c.width, c.height);
+    g.fillStyle = '#1a1a1a'; g.font = '44px Georgia, "DejaVu Serif", serif';
+    lines.forEach((t, i) => g.fillText(t, 160, 260 + i * 78));
+    return c.toDataURL('image/png');
+  }, lines);
+  return Buffer.from(url.split(',')[1], 'base64');
+}
+
+if (run('ocr')) {
+  const scan = path.join(work, 'scan.pdf');
+  {
+    const tmp = path.join(work, 'tmp-ocr.pdf');
+    fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), tmp);
+    const r = await launch(tmp);
+    const p1 = await scanPng(r.win, ['Flood mapping of the Dhaleshwari River', 'Water levels rose quickly during the monsoon.', 'The model was calibrated with gauge data.']);
+    const p2 = await scanPng(r.win, ['Second page of the scanned report', 'Rainfall frequency analysis for Bangladesh.']);
+    await quit(r);
+    const doc = await PDFDocument.create();
+    for (const png of [p1, p2]) {
+      const img = await doc.embedPng(png);
+      doc.addPage([595, 842]).drawImage(img, { x: 0, y: 0, width: 595, height: 842 });
+    }
+    fs.writeFileSync(scan, await doc.save());
+  }
+  const r = await launch(scan);
+  const w = r.win;
+  const offer = await w.waitForFunction(() => /is a scan/.test(document.getElementById('toast')?.textContent ?? ''), null, { timeout: 15000 }).then(() => true, () => false);
+  check('opening a scanned PDF offers to make it searchable', offer);
+  await w.screenshot({ path: path.join(out, 'ocr-offer.png') });
+  const t0 = Date.now();
+  await w.locator('#toast button', { hasText: 'Make searchable' }).click();
+  const done = await w.waitForFunction(() => /made searchable/.test(document.getElementById('toast')?.textContent ?? ''), null, { timeout: 180000 }).then(() => true, () => false);
+  const secs = ((Date.now() - t0) / 1000).toFixed(1);
+  check('Make searchable reads both pages', done, `${secs} s, ${await w.evaluate(() => document.getElementById('toast')?.textContent)}`);
+  await w.waitForTimeout(800);
+  const text = await w.evaluate(async () => {
+    const d = window.__app.view.doc;
+    const out = [];
+    for (let i = 1; i <= d.numPages; i++) out.push((await (await d.getPage(i)).getTextContent()).items.map(t => t.str).join(' '));
+    return out;
+  });
+  check('the words of the scan are now text in the PDF', /Dhaleshwari/.test(text[0]) && /monsoon/.test(text[0]) && /Rainfall/.test(text[1]), JSON.stringify(text).slice(0, 300));
+  // Find works.
+  await w.keyboard.press('Control+f');
+  await w.keyboard.type('calibrated');
+  await w.keyboard.press('Enter');
+  await w.waitForTimeout(1200);
+  const hits = await w.evaluate(() => document.querySelectorAll('.textLayer .highlight').length);
+  check('Find finds a word from the scan', hits >= 1, `${hits} highlights`);
+  // The invisible text sits on the picture of the word.
+  const pos = await w.evaluate(() => {
+    const el = document.querySelector('.textLayer .highlight');
+    const r = el.getBoundingClientRect();
+    const p = document.querySelector('.pdfViewer .page[data-page-number="1"]').getBoundingClientRect();
+    return { x: (r.left - p.left) / p.width, y: (r.top - p.top) / p.height, w: r.width / p.width };
+  });
+  // "calibrated" is on the third line (baseline at 416 of 2339 px, so its top is near 0.165), about a third across.
+  check('the found word sits where it is on the scan', pos.y > 0.15 && pos.y < 0.18 && pos.x > 0.25 && pos.x < 0.4 && pos.w > 0.08 && pos.w < 0.2, JSON.stringify(pos));
+  // A phrase across two words.
+  await w.locator('.findbar input').fill('Flood mapping');
+  await w.keyboard.press('Enter');
+  await w.waitForTimeout(1000);
+  check('Find finds a phrase of two scanned words', await w.evaluate(() => document.querySelectorAll('.textLayer .highlight').length) >= 1);
+  await w.screenshot({ path: path.join(out, 'ocr-find.png') });
+  await w.keyboard.press('Escape');
+  // Save, and the text is in the file for other readers too.
+  await w.keyboard.press('Control+s');
+  await w.waitForFunction(() => /Saved/.test(document.getElementById('toast')?.textContent ?? ''), null, { timeout: 15000 });
+  const bytes = fs.readFileSync(scan);
+  const saved = await PDFDocument.load(bytes);
+  check('saved file keeps the pages and adds the words as invisible text', saved.getPageCount() === 2 && bytes.length > 0, `${saved.getPageCount()} pages, ${bytes.length} bytes`);
+  // Running it again finds nothing more to do.
+  await w.evaluate(() => window.__app.makeSearchable());
+  await w.waitForTimeout(1500);
+  check('running it again says every page already has text', /already has text/.test(await w.evaluate(() => document.getElementById('toast')?.textContent ?? '')));
+  check('no errors with OCR', r.errors.length === 0, r.errors.slice(0, 3).join(' | '));
+  await quit(r);
+  // Reopen: the words are still there.
+  const r2 = await launch(scan);
+  const again = await r2.win.evaluate(async () => (await (await window.__app.view.doc.getPage(2)).getTextContent()).items.map(t => t.str).join(' '));
+  check('after reopening, the scan is still searchable (and no scan offer)', /Bangladesh/.test(again) && !/is a scan/.test(await r2.win.evaluate(() => document.getElementById('toast')?.textContent ?? '')), again.slice(0, 120));
+  await quit(r2);
+}
+
 fs.writeFileSync(path.join(out, 'e2e2-results.json'), JSON.stringify(results, null, 1));
 const failed = results.filter(x => !x.ok).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);
