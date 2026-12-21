@@ -4,7 +4,7 @@
 
 <h1 align="center">Ink PDF</h1>
 
-<p align="center">A clean PDF reader for Windows, with a pen, highlighter and smart tools when you want them.</p>
+<p align="center">A clean PDF reader for Windows, with smart tools only when you want them.</p>
 
 <p align="center">
   <a href="../../releases/latest"><b>⬇ Download for Windows</b></a> &nbsp;·&nbsp; Windows 10 and 11, 64-bit &nbsp;·&nbsp; <a href="docs/GUIDE.md">Full guide</a>
