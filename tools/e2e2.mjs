@@ -318,6 +318,22 @@ if (run('audio')) {
   const tB = rec.ts[1];
   check('clicking a stroke plays the recording from the moment it was written', play.playing && play.kind === 'lecture' && Math.abs(play.t - Math.max(0, tB - 2000)) < 900, JSON.stringify({ ...play, tB }));
   await w.screenshot({ path: path.join(out, 'audio-playing.png') });
+  // Like a replay: ink written after this moment shows faded while it plays (screen only).
+  const fade = await w.evaluate(() => {
+    const l = [...window.__app.ann.layers.values()][0];
+    const c = l.canvas;
+    let seen = [];
+    const spy = () => { seen = c.getObjects().map(o => +o.opacity.toFixed(2)); };
+    c.on('after:render', spy);
+    c.off('after:render', spy);
+    c.on('before:render', () => {});
+    const order = c.__eventListeners['after:render'];
+    order.unshift(spy);
+    c.renderAll();
+    order.splice(order.indexOf(spy), 1);
+    return { seen, saved: c.getObjects().map(o => o.opacity) };
+  });
+  check('while it plays, the stroke written later is faded on screen only', fade.seen[0] === 1 && fade.seen[1] < 0.5 && fade.saved.every(x => x === 1), JSON.stringify(fade));
   await w.click('.audiobar .ab-btn[title="Close"]');
   await w.waitForTimeout(200);
   check('closing the player stops it', await w.evaluate(() => window.__app.player.audio.paused && document.querySelector('.audiobar').hidden));
@@ -373,6 +389,81 @@ if (run('audio')) {
   const audioDict = again.catalog.lookup(PDFName.of('InkPDFAudio'));
   check('saving again keeps exactly two recordings', audioDict instanceof PDFDict && audioDict.keys().length === 2, String(audioDict?.keys?.().length));
   check('no errors after reopening audio notes', r.errors.length === 0, r.errors.slice(0, 3).join(' | '));
+  await quit(r);
+}
+
+// ---------------------------------------------------------------- search your handwriting
+/** Block capitals as pen strokes (each letter: polylines in a 0..1 × 0..1 box, y down). */
+const LETTERS = {
+  L: [[[0, 0], [0, 1], [0.8, 1]]],
+  I: [[[0.4, 0], [0.4, 1]], [[0.1, 0], [0.7, 0]], [[0.1, 1], [0.7, 1]]],
+  F: [[[0, 0], [0, 1]], [[0, 0], [0.8, 0]], [[0, 0.48], [0.6, 0.48]]],
+  T: [[[0, 0], [0.9, 0]], [[0.45, 0], [0.45, 1]]],
+  E: [[[0.8, 0], [0, 0], [0, 1], [0.8, 1]], [[0, 0.5], [0.6, 0.5]]],
+  N: [[[0, 1], [0, 0], [0.8, 1], [0.8, 0]]],
+  W: [[[0, 0], [0.22, 1], [0.45, 0.35], [0.68, 1], [0.9, 0]]],
+  H: [[[0, 0], [0, 1]], [[0.8, 0], [0.8, 1]], [[0, 0.5], [0.8, 0.5]]],
+};
+async function writeWord(win, word, x, y, size = 46) {
+  for (const ch of word) {
+    for (const line of LETTERS[ch]) {
+      const pts = [];
+      for (let i = 0; i < line.length - 1; i++) {
+        const [a, b] = [line[i], line[i + 1]];
+        for (let k = 0; k < 6; k++) pts.push([x + (a[0] + (b[0] - a[0]) * k / 6) * size * 0.62, y + (a[1] + (b[1] - a[1]) * k / 6) * size]);
+      }
+      pts.push([x + line[line.length - 1][0] * size * 0.62, y + line[line.length - 1][1] * size]);
+      await w_stroke(win, pts);
+    }
+    x += size * 0.78;
+  }
+}
+async function w_stroke(win, pts) {
+  await win.mouse.move(pts[0][0], pts[0][1]);
+  await win.mouse.down();
+  for (const [x, y] of pts.slice(1)) await win.mouse.move(x, y, { steps: 2 });
+  await win.mouse.up();
+}
+
+if (run('handwriting')) {
+  const file = path.join(work, 'handwriting.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), file);
+  const r = await launch(file);
+  const w = r.win;
+  await w.keyboard.press('p');
+  await w.waitForTimeout(300);
+  const b = await pageBox(w, 1);
+  await writeWord(w, 'LIFT', b.x + 140, b.y + 330);
+  await writeWord(w, 'THEN', b.x + 140, b.y + 430);
+  await w.waitForTimeout(300);
+  await w.keyboard.press('Escape');
+  await w.keyboard.press('Control+f');
+  await w.keyboard.type('lift');
+  const chip = await w.waitForFunction(() => /in your writing/.test(document.querySelector('.find-hw')?.textContent ?? ''), null, { timeout: 60000 }).then(() => true, () => false);
+  const st = await w.evaluate(() => ({ chip: document.querySelector('.find-hw')?.textContent, hits: window.__app.hwHits.map(x => x.text) }));
+  check('Find also finds a word written by hand', chip && st.hits.length === 1, JSON.stringify(st));
+  // The printed text has no "lift", so the first match in the writing is marked at once.
+  await w.waitForSelector('.hw-mark', { timeout: 5000 }).catch(() => {});
+  const mark = await w.evaluate(() => {
+    const m = document.querySelector('.hw-mark');
+    if (!m) return null;
+    const r = m.getBoundingClientRect();
+    return { x: r.left, y: r.top, w: r.width, h: r.height };
+  });
+  const ok = mark && Math.abs(mark.x - (b.x + 140)) < 25 && Math.abs(mark.y - (b.y + 330)) < 25 && mark.w > 100;
+  check('the handwritten word is marked on the page', ok, JSON.stringify({ mark, at: [b.x + 140, b.y + 330] }));
+  await w.screenshot({ path: path.join(out, 'handwriting-search.png') });
+  // A second search reads nothing again (cached) and finds the other word.
+  await w.locator('.findbar input').fill('then');
+  const t0 = Date.now();
+  await w.waitForFunction(() => /in your writing/.test(document.querySelector('.find-hw')?.textContent ?? '') && window.__app.hwHits[0]?.text?.toLowerCase().includes('the'), null, { timeout: 20000 }).catch(() => {});
+  const second = await w.evaluate(() => window.__app.hwHits.map(x => x.text));
+  check('searching again uses what was already read', second.length >= 1 && Date.now() - t0 < 5000, `${JSON.stringify(second)} in ${Date.now() - t0} ms`);
+  // A word that isn't written anywhere.
+  await w.locator('.findbar input').fill('zebra');
+  await w.waitForTimeout(1200);
+  check('a word that isn\'t written shows no handwriting match', await w.evaluate(() => document.querySelector('.find-hw').hidden));
+  check('no errors with handwriting search', r.errors.length === 0, r.errors.slice(0, 3).join(' | '));
   await quit(r);
 }
 

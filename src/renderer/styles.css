@@ -547,6 +547,12 @@ input.swatch.custom::-webkit-color-swatch { border: 0; opacity: 0; }
 .find-in::-webkit-search-cancel-button { display: none; }
 .find-count { min-width: 70px; padding: 0 6px; color: var(--text-2); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .findbar.notfound .find-count { color: var(--danger); }
+.findbar:has(.find-hw:not([hidden])).notfound .find-count { color: var(--text-2); }
+.find-hw { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; margin: 0 4px; border: 0; border-radius: 13px; background: var(--accent-soft); color: var(--accent); font-size: 12px; white-space: nowrap; cursor: pointer; }
+.find-hw.busy { background: var(--hover); color: var(--text-2); cursor: default; }
+.find-hw[hidden] { display: none; }
+.hw-mark { position: absolute; z-index: 3; pointer-events: none; border-radius: 4px; background: rgba(255, 200, 0, 0.28); box-shadow: 0 0 0 2px #f2a900; animation: hw-in 260ms ease-out; }
+@keyframes hw-in { from { transform: scale(1.25); opacity: 0; } }
 .fb { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--r); background: transparent; color: var(--text); }
 .fb:hover { background: var(--hover); }
 .fb.toggle.on { background: var(--accent-soft); color: var(--accent); }

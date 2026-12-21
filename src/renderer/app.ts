@@ -46,6 +46,7 @@ import { TextBar } from './ui/textBar';
 import { RefPreview } from './ui/refPreview';
 import { fmtTime, LEAD_IN_MS, micError, Player, Recorder, type AudioClip } from './ui/audio';
 import { AudioBar } from './ui/audioBar';
+import { HandwritingIndex, type HwHit } from './ui/handwriting';
 import { makeVoice } from './canvas/tools/voice';
 import { forgetSignature, savedSignature, signatureDialog } from './ui/signature';
 import { selectedTextRects } from './canvas/textHighlight';
@@ -154,6 +155,7 @@ export class App {
     recent: HTMLElement;
     findbar: HTMLElement;
     findInput: HTMLInputElement;
+    hwChip: HTMLButtonElement;
     findCount: HTMLElement;
     loading: HTMLElement;
     drop: HTMLElement;
@@ -242,8 +244,10 @@ export class App {
     const wordBtn = h('button', { type: 'button', class: 'fb toggle', title: 'Whole words', 'aria-pressed': 'false' }, icon('wholeWord', 17));
     caseBtn.onclick = () => { this.findOpts.caseSensitive = !this.findOpts.caseSensitive; caseBtn.classList.toggle('on', this.findOpts.caseSensitive); this.runFind(); };
     wordBtn.onclick = () => { this.findOpts.entireWord = !this.findOpts.entireWord; wordBtn.classList.toggle('on', this.findOpts.entireWord); this.runFind(); };
+    this.el.hwChip = h('button', { type: 'button', class: 'find-hw', title: 'Matches in your handwriting: click to go to the next one', onclick: () => void this.nextHw() });
+    this.el.hwChip.hidden = true;
     this.el.findbar = h('div', { class: 'findbar', role: 'search' },
-      icon('search', 16), this.el.findInput, this.el.findCount,
+      icon('search', 16), this.el.findInput, this.el.findCount, this.el.hwChip,
       caseBtn, wordBtn,
       h('div', { class: 'vsep' }),
       h('button', { type: 'button', class: 'fb', title: 'Previous (Shift+Enter)', onclick: () => this.runFind(true, true) }, icon('chevronUp', 17)),
@@ -1977,7 +1981,23 @@ export class App {
 
   /** Audio notes being recorded: which document and tab, and the id the recording will have. */
   private rec: { r: Recorder; tab: DocTab; doc: OpenDoc; clip: string } | null = null;
-  private player = new Player();
+  private player = this.makePlayer();
+
+  /** The player; while a recording plays, ink written after that moment shows faded, like a replay. */
+  private makePlayer() {
+    const p = new Player();
+    const sync = () => {
+      const c = p.clip;
+      const tab = c && this.tabs.find(t => t.doc?.audio.includes(c));
+      for (const t of this.tabs) if (t !== tab) t.ann.setReplay(null);
+      if (tab && c) tab.ann.setReplay(c.kind === 'lecture' && !p.audio.ended ? c.id : null, p.time);
+    };
+    p.audio.addEventListener('timeupdate', sync);
+    p.audio.addEventListener('seeked', sync);
+    p.audio.addEventListener('ended', sync);
+    p.audio.addEventListener('emptied', sync);
+    return p;
+  }
   private audioBar!: AudioBar;
 
   /** Starts or stops recording audio notes for the current document. */
@@ -2387,6 +2407,7 @@ export class App {
   closeFind() {
     this.el.findbar.hidden = true;
     this.view.closeFind();
+    this.clearHw();
     this.el.container.focus();
   }
 
@@ -2395,12 +2416,114 @@ export class App {
     if (!q) {
       this.view.closeFind();
       this.el.findCount.textContent = '';
+      this.clearHw();
       return;
     }
+    // Nothing in the printed text, but found in your writing: Enter goes through those.
+    if (again && this.hwHits.length && this.findTotal === 0) return void this.nextHw(previous);
     this.view.find(q, { again, previous, ...this.findOpts });
+    if (!again) {
+      clearTimeout(this.hwTimer);
+      this.hwTimer = setTimeout(() => void this.searchHw(q), 350) as unknown as number;
+    }
+  }
+
+  // ================================================================== search your handwriting
+
+  private hwIndex = new WeakMap<DocTab, HandwritingIndex>();
+  private hwHits: HwHit[] = [];
+  private hwAt = -1;
+  private hwSeq = 0;
+  private hwTimer: number | undefined;
+  /** Matches in the printed text, from pdf.js (-1 while unknown). */
+  private findTotal = -1;
+  private hwMarks: HTMLElement[] = [];
+
+  /** Looks for the words in your handwriting too (reading any writing that is new or changed first). */
+  private async searchHw(q: string) {
+    const tab = this.tab;
+    if (!tab.doc || tab.canvas) return;
+    const seq = ++this.hwSeq;
+    let index = this.hwIndex.get(tab);
+    if (!index) this.hwIndex.set(tab, (index = new HandwritingIndex(tab.ann)));
+    const chip = this.el.hwChip;
+    this.clearMarks();
+    this.hwHits = [];
+    this.hwAt = -1;
+    if (index.pending()) {
+      chip.hidden = false;
+      chip.classList.add('busy');
+      chip.textContent = 'Reading your writing…';
+    }
+    let hits: HwHit[] = [];
+    try {
+      hits = await index.search(q, (d, n) => {
+        if (seq === this.hwSeq) chip.textContent = `Reading your writing… ${d + 1}/${n}`;
+      }, () => seq !== this.hwSeq);
+    } catch {
+      hits = [];
+    }
+    if (seq !== this.hwSeq || this.tab !== tab || this.el.findbar.hidden) return;
+    chip.classList.remove('busy');
+    this.hwHits = hits;
+    this.showHwCount();
+    // Found only in your writing: go to the first one.
+    if (hits.length && this.findTotal === 0) void this.nextHw();
+  }
+
+  private showHwCount() {
+    const n = this.hwHits.length, chip = this.el.hwChip;
+    chip.hidden = !n;
+    chip.textContent = '';
+    if (!n) return;
+    if (this.findTotal === 0) this.el.findCount.textContent = 'Not in the text';
+    chip.append(icon('pen', 14), h('span', {}, this.hwAt >= 0 ? `${this.hwAt + 1} of ${n} in your writing` : `${n} in your writing`));
+  }
+
+  private clearMarks() {
+    this.hwMarks.forEach(m => m.remove());
+    this.hwMarks = [];
+  }
+
+  private clearHw() {
+    this.hwSeq++;
+    clearTimeout(this.hwTimer);
+    this.hwHits = [];
+    this.hwAt = -1;
+    this.clearMarks();
+    this.el.hwChip.hidden = true;
+  }
+
+  /** Goes to the next (or previous) match in your handwriting and marks it. */
+  private async nextHw(previous = false) {
+    const n = this.hwHits.length;
+    if (!n) return;
+    this.hwAt = (this.hwAt + (previous ? -1 : 1) + n) % n;
+    const hit = this.hwHits[this.hwAt];
+    this.showHwCount();
+    this.clearMarks();
+    if (this.view.page !== hit.page + 1) this.view.page = hit.page + 1;
+    const layer = await this.ann.ensureLayer(hit.page);
+    if (!layer) return;
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const c = this.el.container.getBoundingClientRect();
+    const mid = layer.sceneToClient(hit.x + hit.w / 2, hit.y + hit.h / 2);
+    this.el.container.scrollBy({ top: mid.y - (c.top + c.height / 2), left: 0 });
+    await new Promise(r => requestAnimationFrame(r));
+    const a = layer.sceneToClient(hit.x, hit.y), b = layer.sceneToClient(hit.x + hit.w, hit.y + hit.h);
+    const box = layer.el.getBoundingClientRect();
+    const pad = 3;
+    const mark = h('div', { class: 'hw-mark' });
+    Object.assign(mark.style, {
+      left: `${Math.min(a.x, b.x) - box.left - pad}px`, top: `${Math.min(a.y, b.y) - box.top - pad}px`,
+      width: `${Math.abs(b.x - a.x) + 2 * pad}px`, height: `${Math.abs(b.y - a.y) + 2 * pad}px`,
+    });
+    layer.el.append(mark);
+    this.hwMarks.push(mark);
   }
 
   private showFindCount(m: { current: number; total: number } | undefined) {
+    this.findTotal = m ? m.total : -1;
     if (!m || !this.el.findInput.value) {
       this.el.findCount.textContent = '';
       return;

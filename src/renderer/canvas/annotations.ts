@@ -308,6 +308,34 @@ export class Annotations extends Emitter implements LayerHost {
    */
   audioTap: ((o: FabricObject) => boolean) | null = null;
 
+  /** While a recording plays: its id and the moment (ms). What was written later shows faded. */
+  private replay: { clip: string; t: number } | null = null;
+  private replayHooked = new WeakSet<object>();
+
+  /** Fades the ink written after this moment of a recording (screen only), or ends that with null. */
+  setReplay(clip: string | null, t = 0) {
+    const was = this.replay;
+    this.replay = clip ? { clip, t } : null;
+    if (!was && !clip) return;
+    for (const l of this.layers.values()) {
+      const c = l.canvas;
+      if (!this.replayHooked.has(c)) {
+        this.replayHooked.add(c);
+        const saved = new Map<FabricObject, number>();
+        c.on('before:render', () => {
+          const r = this.replay;
+          if (!r) return;
+          for (const o of c.getObjects()) if (o.audio && o.audio.clip === r.clip && o.audio.t > r.t && o.kind !== 'voice') { saved.set(o, o.opacity); o.opacity = o.opacity * 0.22; }
+        });
+        c.on('after:render', () => {
+          for (const [o, op] of saved) o.opacity = op;
+          saved.clear();
+        });
+      }
+      if (c.getObjects().some(o => o.audio?.clip === (clip ?? was?.clip))) c.requestRenderAll();
+    }
+  }
+
   onAdded(_layer: PageLayer, obj: FabricObject) {
     this.stamp?.(obj);
   }
