@@ -16,6 +16,11 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 app.setAppUserModelId('app.inkpdf.reader');
+// Tests record from Chromium's fake microphone (a beep), and never ask for permission.
+if (process.env.INK_PDF_FAKE_MIC) {
+  app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+  app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
+}
 // Tests run with their own settings folder.
 if (process.env.INK_PDF_USER_DATA) app.setPath('userData', process.env.INK_PDF_USER_DATA);
 

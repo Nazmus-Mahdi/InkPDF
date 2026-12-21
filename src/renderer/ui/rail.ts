@@ -16,6 +16,11 @@ export interface RailActions {
   image(anchor: HTMLElement): void;
   signature(anchor: HTMLElement): void;
   edit(o: FabricObject): void;
+  /** Plays the recording of an object (a voice note, or ink written while recording). */
+  play(o: FabricObject): void;
+  /** Starts or stops recording audio notes. */
+  record(): void;
+  recording(): boolean;
   done(): void;
   activate(tool: ToolName): void;
   /** Measure: set the scale from a line of known length, or type it. */
@@ -32,6 +37,7 @@ const TOOLS: { name: ToolName; icon: string; label: string; key: string }[] = [
   { name: 'laser', icon: 'laser', label: 'Laser pointer', key: 'K' },
   { name: 'snip', icon: 'snip', label: 'Copy area as picture', key: 'C' },
   { name: 'comment', icon: 'comment', label: 'Comment', key: 'N' },
+  { name: 'voice', icon: 'mic', label: 'Voice note', key: 'O' },
   { name: 'measure', icon: 'measure', label: 'Measure', key: 'M' },
 ];
 
@@ -80,12 +86,15 @@ export class Rail {
     const imgBtn: HTMLButtonElement = this.rbtn('image', 'Image (from file or clipboard)', () => actions.image(imgBtn));
     const sigBtn: HTMLButtonElement = this.rbtn('signature', 'Signature', () => actions.signature(sigBtn));
     sigBtn.dataset.action = 'signature';
+    const recBtn = this.rbtn('audio', 'Record audio notes: what you write is linked to the recording (Ctrl+Shift+R)', () => actions.record());
+    recBtn.dataset.action = 'record';
     this.el.append(
       h('div', { class: 'rsep' }),
       this.rbtn('equation', 'Equation (Ctrl+E)', () => actions.equation()),
       this.rbtn('graph', 'Graph (Ctrl+Shift+G)', () => actions.graph()),
       imgBtn,
       sigBtn,
+      recBtn,
       h('div', { class: 'rsep' }),
     );
     this.undoBtn = this.rbtn('undo', 'Undo (Ctrl+Z)', () => void ann.undo());
@@ -447,6 +456,9 @@ export class Rail {
     const single = sel.length === 1 ? sel[0] : null;
     if (single && (single.kind === 'equation' || single.kind === 'graph' || single.kind === 'comment')) {
       bar.append(h('button', { type: 'button', class: 'sb text', onclick: () => this.actions.edit(single) }, icon('edit', 16), h('span', {}, 'Edit')), h('div', { class: 'vsep' }));
+    }
+    if (single?.audio) {
+      bar.append(h('button', { type: 'button', class: 'sb text', onclick: () => this.actions.play(single) }, icon('play', 16), h('span', {}, single.kind === 'voice' ? 'Play' : 'Play from here')), h('div', { class: 'vsep' }));
     }
     const recolorable = sel.filter(o => ['ink', 'shape', 'text', 'highlight', 'texthl'].includes(o.kind ?? ''));
     if (recolorable.length) {

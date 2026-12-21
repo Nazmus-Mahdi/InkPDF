@@ -5,6 +5,7 @@ import type { DocViewer } from '../pdf/viewer';
 import type { CanvasView } from './canvasView';
 import { invert, mul, PageLayer, type LayerHost, type Mat } from './layer';
 import { toolSettings } from './settings';
+import { inkScenePoints } from './tools/ink';
 import { isCover, makeTextHighlight, mergeLines, selectedTextRects, togglePeek, type Box } from './textHighlight';
 import type { ToolName } from './tool';
 
@@ -59,6 +60,11 @@ export class Annotations extends Emitter implements LayerHost {
     const l = pageEl && this.layers.get(Number(pageEl.dataset.pageNumber) - 1);
     if (!l) return;
     const p = l.toScene(e.clientX, e.clientY);
+    // Voice notes, and ink linked to a recording, play when clicked.
+    if (this.audioTap) {
+      const sound = l.canvas.getObjects().filter(o => o.audio && o.visible !== false).reverse().find(o => hitsObject(o, p, 6 / l.zoom));
+      if (sound && this.audioTap(sound)) return;
+    }
     const hit = l.canvas.getObjects().filter(isCover).reverse().find(o => {
       const r = o.getBoundingRect();
       return p.x >= r.left && p.x <= r.left + r.width && p.y >= r.top && p.y <= r.top + r.height;
@@ -294,6 +300,22 @@ export class Annotations extends Emitter implements LayerHost {
     this.emit('selection');
   }
 
+  /** Set by the app: called for every new object (audio notes link new ink to the recording). */
+  stamp: ((o: FabricObject) => void) | null = null;
+  /**
+   * Set by the app: a click while reading landed on an object that has a recording.
+   * Returns true when it played it (then nothing else handles the click).
+   */
+  audioTap: ((o: FabricObject) => boolean) | null = null;
+
+  onAdded(_layer: PageLayer, obj: FabricObject) {
+    this.stamp?.(obj);
+  }
+
+  onVoice(layer: PageLayer, at: { x: number; y: number }) {
+    this.emit('voice', { layer, at });
+  }
+
   onEdit(layer: PageLayer, obj: FabricObject) {
     this.emit('edit', { layer, obj });
   }
@@ -474,4 +496,14 @@ export class Annotations extends Emitter implements LayerHost {
     c.requestRenderAll();
     layer.commit();
   }
+}
+
+/** Whether a scene point is on an object: on a stroke's line (within `tol`), or inside anything else's box. */
+export function hitsObject(o: FabricObject, p: { x: number; y: number }, tol: number): boolean {
+  const r = o.getBoundingRect();
+  if (p.x < r.left - tol || p.x > r.left + r.width + tol || p.y < r.top - tol || p.y > r.top + r.height + tol) return false;
+  const s = inkScenePoints(o);
+  if (!s) return true;
+  const reach = s.size / 2 + tol;
+  return s.pts.some(q => Math.hypot(q[0] - p.x, q[1] - p.y) <= reach);
 }

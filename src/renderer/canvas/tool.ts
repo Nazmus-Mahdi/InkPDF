@@ -1,6 +1,6 @@
 import type { Surface as Board } from './surface';
 
-export type ToolName = 'select' | 'pen' | 'highlighter' | 'eraser' | 'shape' | 'text' | 'hand' | 'laser' | 'snip' | 'comment' | 'measure';
+export type ToolName = 'select' | 'pen' | 'highlighter' | 'eraser' | 'shape' | 'text' | 'hand' | 'laser' | 'snip' | 'comment' | 'measure' | 'voice';
 
 /** A tool receives raw pointer events in scene coordinates when it owns input. */
 export interface Tool {

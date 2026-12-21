@@ -281,6 +281,101 @@ if (run('ocr')) {
   await quit(r2);
 }
 
+// ---------------------------------------------------------------- audio notes linked to ink, and voice notes
+if (run('audio')) {
+  const file = path.join(work, 'audio.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), file);
+  let r = await launch(file);
+  let w = r.win;
+  await w.keyboard.press('Control+Shift+r');
+  const bar = await w.waitForSelector('.audiobar.recording', { timeout: 8000 }).then(() => true, () => false);
+  check('Ctrl+Shift+R starts recording audio notes, with the recording bar', bar);
+  await w.keyboard.press('p');
+  await w.waitForTimeout(1500);
+  const b = await pageBox(w, 1);
+  const A = [[b.x + 150, b.y + 300], [b.x + 230, b.y + 290], [b.x + 300, b.y + 310]];
+  const B = [[b.x + 150, b.y + 420], [b.x + 260, b.y + 410], [b.x + 380, b.y + 430]];
+  await stroke(w, A);
+  await w.waitForTimeout(1800);
+  await stroke(w, B);
+  await w.waitForTimeout(900);
+  await w.screenshot({ path: path.join(out, 'audio-recording.png') });
+  await w.click('.ab-stop');
+  await w.waitForFunction(() => window.__app.doc.audio.length === 1, null, { timeout: 8000 }).catch(() => {});
+  const rec = await w.evaluate(() => {
+    const d = window.__app.doc;
+    const objs = [...window.__app.ann.layers.values()].flatMap(l => l.canvas.getObjects());
+    return { clips: d.audio.map(c => ({ kind: c.kind, dur: c.dur, bytes: c.bytes.length, mime: c.mime })), ts: objs.map(o => o.audio?.t ?? null), same: objs.every(o => o.audio?.clip === d.audio[0]?.id) };
+  });
+  check('stopping keeps the recording, and each stroke remembers its moment', rec.clips.length === 1 && rec.clips[0].dur > 3500 && rec.clips[0].bytes > 2000 && rec.same && rec.ts.length === 2 && rec.ts[0] > 800 && rec.ts[1] - rec.ts[0] > 1500, JSON.stringify(rec));
+  // Back to reading, then click stroke B: it plays from just before B was written.
+  await w.keyboard.press('Escape');
+  await w.waitForTimeout(300);
+  await w.mouse.click(B[1][0], B[1][1] + 1);
+  await w.waitForSelector('.audiobar.playing', { timeout: 5000 }).catch(() => {});
+  await w.waitForTimeout(300);
+  const play = await w.evaluate(() => ({ playing: !window.__app.player.audio.paused, t: window.__app.player.time, kind: window.__app.player.clip?.kind }));
+  const tB = rec.ts[1];
+  check('clicking a stroke plays the recording from the moment it was written', play.playing && play.kind === 'lecture' && Math.abs(play.t - Math.max(0, tB - 2000)) < 900, JSON.stringify({ ...play, tB }));
+  await w.screenshot({ path: path.join(out, 'audio-playing.png') });
+  await w.click('.audiobar .ab-btn[title="Close"]');
+  await w.waitForTimeout(200);
+  check('closing the player stops it', await w.evaluate(() => window.__app.player.audio.paused && document.querySelector('.audiobar').hidden));
+  // A voice note.
+  await w.keyboard.press('o');
+  await w.waitForTimeout(300);
+  const vx = b.x + 480, vy = b.y + 300;
+  await w.mouse.click(vx, vy);
+  const dlg = await w.waitForSelector('dialog .voice-rec', { timeout: 8000 }).then(() => true, () => false);
+  check('the voice note tool opens the recorder where you click', dlg);
+  await w.waitForTimeout(1300);
+  await w.screenshot({ path: path.join(out, 'voice-recording.png') });
+  await w.locator('dialog .btn.primary', { hasText: 'Stop and add' }).click();
+  await w.waitForFunction(() => window.__app.doc.audio.length === 2, null, { timeout: 8000 }).catch(() => {});
+  const vn = await w.evaluate(() => {
+    const objs = [...window.__app.ann.layers.values()].flatMap(l => l.canvas.getObjects());
+    const v = objs.find(o => o.kind === 'voice');
+    return v ? { note: v.note, clip: window.__app.doc.audio.find(c => c.id === v.audio.clip)?.kind } : null;
+  });
+  check('a voice note is pinned to the page with its recording', vn && vn.clip === 'voice' && /^0:0[1-2]$/.test(vn.note), JSON.stringify(vn));
+  // Save and reopen.
+  await w.keyboard.press('Control+s');
+  await w.waitForFunction(() => /Saved/.test(document.getElementById('toast')?.textContent ?? ''), null, { timeout: 15000 });
+  check('no errors with audio notes and voice notes', r.errors.length === 0, r.errors.slice(0, 3).join(' | '));
+  await quit(r);
+  const saved = await PDFDocument.load(fs.readFileSync(file));
+  const annots = saved.getPage(0).node.Annots();
+  const subs = [];
+  for (let i = 0; i < (annots?.size() ?? 0); i++) subs.push(annots.lookup(i).get(PDFName.of('Subtype'))?.toString());
+  const att = (() => {
+    for (let i = 0; i < annots.size(); i++) {
+      const a = annots.lookup(i);
+      if (a.get(PDFName.of('Subtype'))?.toString() === '/FileAttachment') return a.lookup(PDFName.of('FS')).lookup(PDFName.of('EF')).lookup(PDFName.of('F')).getContents().length;
+    }
+    return 0;
+  })();
+  check('saved: ink as Ink annotations, the voice note as a file attachment other readers can play', subs.filter(x => x === '/Ink').length === 2 && att > 1000, `${subs.join(',')}, attachment ${att} bytes`);
+  r = await launch(file);
+  w = r.win;
+  const back = await w.evaluate(() => ({ clips: window.__app.doc.audio.map(c => c.kind).sort(), linked: [...window.__app.ann.layers.values()].flatMap(l => l.canvas.getObjects()).filter(o => o.audio).length }));
+  check('after reopening, both recordings and their links are back', back.clips.join() === 'lecture,voice' && back.linked === 3, JSON.stringify(back));
+  // Clicking the voice note while reading plays it.
+  await w.mouse.click(vx + 4, vy - 14);
+  await w.waitForSelector('.audiobar.playing', { timeout: 5000 }).catch(() => {});
+  const vp = await w.evaluate(() => ({ playing: !window.__app.player.audio.paused, kind: window.__app.player.clip?.kind }));
+  check('clicking a voice note plays it', vp.playing && vp.kind === 'voice', JSON.stringify(vp));
+  // Save again: no duplicated recordings.
+  await w.evaluate(() => window.__app.closePlayer());
+  await w.evaluate(() => window.__app.setDirty?.(true));
+  await w.keyboard.press('Control+s');
+  await w.waitForTimeout(1500);
+  const again = await PDFDocument.load(fs.readFileSync(file));
+  const audioDict = again.catalog.lookup(PDFName.of('InkPDFAudio'));
+  check('saving again keeps exactly two recordings', audioDict instanceof PDFDict && audioDict.keys().length === 2, String(audioDict?.keys?.().length));
+  check('no errors after reopening audio notes', r.errors.length === 0, r.errors.slice(0, 3).join(' | '));
+  await quit(r);
+}
+
 fs.writeFileSync(path.join(out, 'e2e2-results.json'), JSON.stringify(results, null, 1));
 const failed = results.filter(x => !x.ok).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);

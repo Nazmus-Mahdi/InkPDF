@@ -44,6 +44,9 @@ import { Sidebar } from './ui/sidebar';
 import { FocusLine, type FocusSize } from './ui/focusLine';
 import { TextBar } from './ui/textBar';
 import { RefPreview } from './ui/refPreview';
+import { fmtTime, LEAD_IN_MS, micError, Player, Recorder, type AudioClip } from './ui/audio';
+import { AudioBar } from './ui/audioBar';
+import { makeVoice } from './canvas/tools/voice';
 import { forgetSignature, savedSignature, signatureDialog } from './ui/signature';
 import { selectedTextRects } from './canvas/textHighlight';
 import { Ruler } from './ui/ruler';
@@ -68,6 +71,8 @@ interface OpenDoc {
   hadInk: boolean;
   /** Your own bookmarks (Ctrl+D), saved into the file. */
   bookmarks: Bookmark[];
+  /** Recordings: audio notes linked to ink, and voice notes. Saved inside the PDF. */
+  audio: AudioClip[];
 }
 
 /** One open document: its own viewer, annotations, rail and sidebar. Only the active tab is shown. */
@@ -165,6 +170,7 @@ export class App {
     this.ruler = new Ruler(this.el.stage);
     measureHook.scale = () => this.measureScale();
     this.textBar = new TextBar(this.el.stage, () => this.el.container, () => !!this.doc && !this.canvas && !this.ann.annotating, c => void this.highlightText(c));
+    this.audioBar = new AudioBar(this.el.stage);
     this.refPreview = new RefPreview(() => (this.doc && !this.canvas ? this.view : null), () => !this.ann.annotating);
     this.activate(this.createTab());
     this.focusLine = new FocusLine(this.el.stage);
@@ -346,6 +352,9 @@ export class App {
       image: anchor => void this.imageMenu(anchor),
       signature: anchor => void this.signatureMenu(anchor),
       edit: o => void this.editObject(this.ann.active!, o),
+      play: o => void this.playObject(o),
+      record: () => void this.toggleRecording(),
+      recording: () => !!this.rec,
       done: () => this.setAnnotating(false),
       activate: t => this.useTool(t),
       measureScale: how => void this.setMeasureScale(how),
@@ -452,6 +461,8 @@ export class App {
 
   /** Asks to save a tab with unsaved changes. Resolves false when the user cancels. */
   private async confirmClose(tab: DocTab): Promise<boolean> {
+    // An audio notes recording in this tab is kept first, so closing asks to save it too.
+    if (this.rec?.tab === tab) await this.stopRecording();
     if (!tab.dirty || !tab.doc) return true;
     if (tab !== this.tab) this.activate(tab);
     const choice = await showDialog({
@@ -481,6 +492,8 @@ export class App {
 
   /** Removes a tab without asking. */
   private discardTab(tab: DocTab) {
+    if (this.rec?.tab === tab) this.rec.r.cancel(), (this.rec = null), this.audioBar.hide();
+    if (this.player.clip && tab.doc?.audio.includes(this.player.clip)) this.closePlayer();
     tab.view.close();
     tab.ann.reset({});
     tab.canvas?.dispose();
@@ -583,7 +596,7 @@ export class App {
           throw err;
         }
       }
-      this.doc = { path: file.path, name: file.name, base: ink.base, password, hadInk: ink.found > 0 || Object.keys(ink.pages).length > 0, bookmarks: ink.canvas ? [] : cleanBookmarks(ink.bookmarks, this.view.pageCount) };
+      this.doc = { path: file.path, name: file.name, base: ink.base, password, hadInk: ink.found > 0 || Object.keys(ink.pages).length > 0, bookmarks: ink.canvas ? [] : cleanBookmarks(ink.bookmarks, this.view.pageCount), audio: ink.audio ?? [] };
       api.opened(file.path);
       if (ink.canvas) await this.enterCanvas(ink.pages[0] ?? [], ink.canvas);
       this.showDoc();
@@ -769,13 +782,13 @@ export class App {
     }
     try {
       if (spec.kind === 'canvas') {
-        this.doc = { path: '', name: 'Untitled canvas', base: new Uint8Array(), hadInk: false, bookmarks: [] };
+        this.doc = { path: '', name: 'Untitled canvas', base: new Uint8Array(), hadInk: false, bookmarks: [], audio: [] };
         await this.enterCanvas([], { bg: spec.template });
       } else {
         const bytes = await makePagesPdf(spec);
         this.ann.reset({});
         await this.view.open(bytes.slice());
-        this.doc = { path: '', name: 'Untitled', base: bytes, hadInk: false, bookmarks: [] };
+        this.doc = { path: '', name: 'Untitled', base: bytes, hadInk: false, bookmarks: [], audio: [] };
       }
       this.showDoc();
     } catch (err) {
@@ -854,7 +867,7 @@ export class App {
     // PDF user space -> scene: x = k·u + left, y = bottom − k·v.
     const t = [k, 0, 0, -k, box.x, box.y + box.h];
     const canvas: CanvasMeta = { bg: cv.bg, view: { x: cv.x, y: cv.y, z: cv.z } };
-    return writeInk({ base, pages: list.length ? new Map([[0, list]]) : new Map(), transforms: new Map([[0, t]]), meta: { canvas } });
+    return writeInk({ base, pages: list.length ? new Map([[0, list]]) : new Map(), transforms: new Map([[0, t]]), meta: { canvas }, audio: this.doc?.audio ?? [] });
   }
 
   private setCanvasBg(bg: CanvasBg) {
@@ -1331,10 +1344,10 @@ export class App {
     const pdfDoc = tab.view.doc!;
     let base = d.base;
     if ((pdfDoc.annotationStorage as any).size > 0) base = await pdfDoc.saveDocument();
-    if (!pages.size && !d.hadInk && !d.bookmarks.length && base === d.base) return base;
+    if (!pages.size && !d.hadInk && !d.bookmarks.length && !d.audio.length && base === d.base) return base;
     const transforms = new Map<number, number[]>();
     for (const i of pages.keys()) transforms.set(i, await ann.baseTransform(i));
-    return writeInk({ base, pages, transforms, password: d.password, meta: d.bookmarks.length ? { bookmarks: d.bookmarks } : undefined });
+    return writeInk({ base, pages, transforms, password: d.password, meta: d.bookmarks.length ? { bookmarks: d.bookmarks } : undefined, audio: d.audio });
   }
 
   /** Save a smaller copy: large pictures scaled down and stored as JPEG. The open file stays as it is. */
@@ -1862,6 +1875,9 @@ export class App {
       if (data) next = (await makeEquation(data)).img;
     } else if (o.kind === 'comment') {
       return this.editComment(layer, o);
+    } else if (o.kind === 'voice') {
+      this.playObject(o);
+      return;
     } else if (o.kind === 'graph' && o.graph) {
       const cfg = await graphDialog(o.graph);
       if (cfg) next = await makeGraph(cfg);
@@ -1948,6 +1964,122 @@ export class App {
     });
     tab.ann.on('edit', ({ layer, obj }: { layer: PageLayer; obj: FabricObject }) => void this.editObject(layer, obj));
     tab.ann.on('capture', ({ layer, rect }: { layer: PageLayer; rect: Box }) => void this.copyArea(layer, rect));
+    tab.ann.on('voice', ({ layer, at }: { layer: PageLayer; at: { x: number; y: number } }) => void this.recordVoiceNote(tab, layer, at));
+    // While audio notes are recording, everything new in this tab remembers the moment.
+    tab.ann.stamp = o => {
+      const r = this.rec;
+      if (r && r.tab === tab && !o.audio && o.kind !== 'voice') o.audio = { clip: r.clip, t: Math.round(r.r.elapsed()) };
+    };
+    tab.ann.audioTap = o => this.playObject(o, tab);
+  }
+
+  // ================================================================== sound: audio notes and voice notes
+
+  /** Audio notes being recorded: which document and tab, and the id the recording will have. */
+  private rec: { r: Recorder; tab: DocTab; doc: OpenDoc; clip: string } | null = null;
+  private player = new Player();
+  private audioBar!: AudioBar;
+
+  /** Starts or stops recording audio notes for the current document. */
+  async toggleRecording() {
+    if (this.rec) return this.stopRecording();
+    const d = this.doc;
+    if (!d || this.busy) return;
+    let r: Recorder;
+    try {
+      r = await Recorder.start();
+    } catch (err) {
+      await showDialog({ title: 'Can’t record', body: h('p', { class: 'msg' }, micError(err)), actions: [{ id: 'ok', label: 'OK', primary: true }] });
+      return;
+    }
+    this.closePlayer();
+    this.rec = { r, tab: this.tab, doc: d, clip: uid('a') };
+    this.audioBar.recording(r, () => void this.stopRecording());
+    toast('Recording. What you write now is linked to this moment, so you can tap it later to hear it.', 5000);
+  }
+
+  async stopRecording() {
+    const rec = this.rec;
+    if (!rec) return;
+    this.rec = null;
+    this.audioBar.hide();
+    const out = await rec.r.stop();
+    if (!this.tabs.includes(rec.tab) || rec.tab.doc !== rec.doc) return;
+    if (out.dur < 500 || !out.bytes.length) return toast('The recording was too short to keep.');
+    const clip: AudioClip = { id: rec.clip, kind: 'lecture', mime: out.mime, bytes: out.bytes, dur: out.dur, at: rec.r.at };
+    rec.doc.audio.push(clip);
+    this.setDirty(true, rec.tab);
+    toast(`Recording kept (${fmtTime(out.dur)}). Click anything you wrote meanwhile to hear that moment.`, 6000, { label: 'Play', run: () => void this.playClip(clip, 0) });
+  }
+
+  /** Plays a recording from a moment, with the player bar. */
+  async playClip(clip: AudioClip, from: number) {
+    if (this.rec) return toast('Stop recording first.');
+    // The bar shows at once: play() resolves only once enough of the recording has loaded.
+    this.player.load(clip);
+    this.audioBar.player(this.player, this.doc?.audio ?? [clip], c => void this.playClip(c, 0), () => this.closePlayer());
+    try {
+      await this.player.play(clip, from);
+    } catch (err) {
+      // Pausing or closing before it started is not a failure.
+      if ((err as any)?.name === 'AbortError') return;
+      this.closePlayer();
+      toast('This recording couldn’t be played.');
+    }
+  }
+
+  closePlayer() {
+    this.player.stop();
+    if (this.audioBar.showing === 'play') this.audioBar.hide();
+  }
+
+  /** An object with a recording was clicked: a voice note plays from its start, ink from when it was written. */
+  playObject(o: FabricObject, tab = this.tab): boolean {
+    const a = o.audio;
+    const clip = a && tab.doc?.audio.find(c => c.id === a.clip);
+    if (!a || !clip) return false;
+    void this.playClip(clip, o.kind === 'voice' ? 0 : Math.max(0, a.t - LEAD_IN_MS));
+    return true;
+  }
+
+  /** The lecture recordings of the current document, for the menu. */
+  private lectures() {
+    return (this.doc?.audio ?? []).filter(c => c.kind === 'lecture');
+  }
+
+  /** Voice note: records a short comment, then pins it at the point that was clicked. */
+  private async recordVoiceNote(tab: DocTab, layer: PageLayer, at: { x: number; y: number }) {
+    const d = tab.doc;
+    if (!d) return;
+    if (this.rec) return toast('Stop the audio notes recording first.');
+    let r: Recorder;
+    try {
+      r = await Recorder.start();
+    } catch (err) {
+      await showDialog({ title: 'Can’t record', body: h('p', { class: 'msg' }, micError(err)), actions: [{ id: 'ok', label: 'OK', primary: true }] });
+      return;
+    }
+    const time = h('div', { class: 'voice-time' }, '0:00');
+    const bar = h('i', {});
+    const body = h('div', { class: 'voice-rec' }, h('span', { class: 'rec-dot' }), time, h('span', { class: 'ab-meter' }, bar));
+    const tick = setInterval(() => {
+      time.textContent = fmtTime(r.elapsed());
+      bar.style.transform = `scaleX(${r.level().toFixed(2)})`;
+      // Voice notes are short; long talks are what audio notes are for.
+      if (r.elapsed() > 10 * 60_000) (document.querySelector('dialog .btn.primary') as HTMLButtonElement | null)?.click();
+    }, 100);
+    const id = await showDialog({ title: 'Recording a voice note', body, actions: [{ id: 'cancel', label: 'Cancel' }, { id: 'save', label: 'Stop and add', primary: true }] });
+    clearInterval(tick);
+    if (id !== 'save') return r.cancel();
+    const out = await r.stop();
+    if (tab.doc !== d || !this.tabs.includes(tab)) return;
+    if (out.dur < 300 || !out.bytes.length) return toast('The voice note was too short to keep.');
+    const clip: AudioClip = { id: uid('a'), kind: 'voice', mime: out.mime, bytes: out.bytes, dur: out.dur, at: r.at };
+    d.audio.push(clip);
+    const o = makeVoice(at.x, at.y, clip.id, fmtTime(out.dur));
+    layer.canvas.add(o);
+    layer.commit();
+    toast(`Voice note added (${fmtTime(out.dur)}). Click it to hear it.`, 4000);
   }
 
   /** R: shows or hides the ruler. Showing it starts the pen, like P, if you are reading. */
@@ -2073,6 +2205,8 @@ export class App {
         sub('Notes', 'annotate', () => [
           { label: 'Notes list', icon: 'annotate', action: () => this.showNotes() },
           { label: 'Export notes…', icon: 'export', action: () => void this.exportNotes() },
+          { label: this.rec ? 'Stop recording audio notes' : 'Record audio notes', icon: this.rec ? 'stop' : 'mic', hint: 'Ctrl+Shift+R', action: () => void this.toggleRecording() },
+          ...(this.lectures().length ? [{ label: 'Play the recording', icon: 'play', action: () => void this.playClip(this.lectures()[this.lectures().length - 1], 0) }] : []),
           { label: this.inkHidden ? 'Show my annotations' : 'Hide my annotations', icon: this.inkHidden ? 'eye' : 'eyeOff', action: () => this.toggleInk() },
         ], !has),
       ]),
@@ -2222,7 +2356,7 @@ export class App {
       ['Handwriting', [['Z', 'Zoom box: write big, the ink lands small']]],
       ['Annotating', [
         ['A', 'Show or hide the tools'], ['V · L', 'Select · lasso'], ['P · H · E', 'Pen · highlighter · eraser'], ['S · T', 'Shapes · text'],
-        ['K', 'Laser pointer (for presenting)'], ['C', 'Copy an area as a picture'], ['N', 'Comment (sticky note)'], ['M', 'Measure lengths and areas'],
+        ['K', 'Laser pointer (for presenting)'], ['C', 'Copy an area as a picture'], ['N', 'Comment (sticky note)'], ['O', 'Voice note'], ['M', 'Measure lengths and areas'], ['Ctrl+Shift+R', 'Record audio notes (linked to what you write)'],
         ['Ctrl+E · Ctrl+Shift+G', 'Equation · graph'], ['Ctrl+Z · Ctrl+Y', 'Undo · redo'], ['Ctrl+C · X · V · D', 'Copy · cut · paste · duplicate'],
         ['Delete', 'Delete selection'], ['Ctrl+] · Ctrl+[', 'Bring forward · send backward'], ['Space + drag · middle button', 'Pan'],
         ['1 – 9', 'Favourite pens'], ['Shift while drawing shapes', 'Square, circle, 15° angles'], ['Esc', 'Back to reading'],
@@ -2423,11 +2557,12 @@ export class App {
     }
     // Ctrl+D duplicates a selection (above); with nothing selected it bookmarks the page.
     if (ctrl && k === 'd' && !this.canvas) return run(() => void this.toggleBookmark());
+    if (ctrl && e.shiftKey && k === 'r' && this.doc) return run(() => void this.toggleRecording());
     if (ctrl || e.altKey) return;
     if (k === 'r' && !e.shiftKey) return run(() => this.toggleRuler());
     // H with text selected while reading highlights that text; otherwise it picks the highlighter.
     if (k === 'h' && !this.ann.annotating && !this.canvas && selectedTextRects(window.getSelection()).size) return run(() => void this.highlightText());
-    const tools: Record<string, ToolName> = { v: 'select', p: 'pen', h: 'highlighter', e: 'eraser', s: 'shape', t: 'text', k: 'laser', c: 'snip', n: 'comment', m: 'measure' };
+    const tools: Record<string, ToolName> = { v: 'select', p: 'pen', h: 'highlighter', e: 'eraser', s: 'shape', t: 'text', k: 'laser', c: 'snip', n: 'comment', m: 'measure', o: 'voice' };
     if (tools[k]) return run(() => {
       // P, H, E and K (laser) behave like the title-bar quick tools: no rail. Other tools bring the rail.
       const quick = k === 'p' || k === 'h' || k === 'e' || k === 'k';
