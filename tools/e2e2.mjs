@@ -318,6 +318,22 @@ if (run('audio')) {
   const tB = rec.ts[1];
   check('clicking a stroke plays the recording from the moment it was written', play.playing && play.kind === 'lecture' && Math.abs(play.t - Math.max(0, tB - 2000)) < 900, JSON.stringify({ ...play, tB }));
   await w.screenshot({ path: path.join(out, 'audio-playing.png') });
+  // Like a replay: ink written after this moment shows faded while it plays (screen only).
+  const fade = await w.evaluate(() => {
+    const l = [...window.__app.ann.layers.values()][0];
+    const c = l.canvas;
+    let seen = [];
+    const spy = () => { seen = c.getObjects().map(o => +o.opacity.toFixed(2)); };
+    c.on('after:render', spy);
+    c.off('after:render', spy);
+    c.on('before:render', () => {});
+    const order = c.__eventListeners['after:render'];
+    order.unshift(spy);
+    c.renderAll();
+    order.splice(order.indexOf(spy), 1);
+    return { seen, saved: c.getObjects().map(o => o.opacity) };
+  });
+  check('while it plays, the stroke written later is faded on screen only', fade.seen[0] === 1 && fade.seen[1] < 0.5 && fade.saved.every(x => x === 1), JSON.stringify(fade));
   await w.click('.audiobar .ab-btn[title="Close"]');
   await w.waitForTimeout(200);
   check('closing the player stops it', await w.evaluate(() => window.__app.player.audio.paused && document.querySelector('.audiobar').hidden));

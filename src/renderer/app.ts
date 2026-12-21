@@ -1981,7 +1981,23 @@ export class App {
 
   /** Audio notes being recorded: which document and tab, and the id the recording will have. */
   private rec: { r: Recorder; tab: DocTab; doc: OpenDoc; clip: string } | null = null;
-  private player = new Player();
+  private player = this.makePlayer();
+
+  /** The player; while a recording plays, ink written after that moment shows faded, like a replay. */
+  private makePlayer() {
+    const p = new Player();
+    const sync = () => {
+      const c = p.clip;
+      const tab = c && this.tabs.find(t => t.doc?.audio.includes(c));
+      for (const t of this.tabs) if (t !== tab) t.ann.setReplay(null);
+      if (tab && c) tab.ann.setReplay(c.kind === 'lecture' && !p.audio.ended ? c.id : null, p.time);
+    };
+    p.audio.addEventListener('timeupdate', sync);
+    p.audio.addEventListener('seeked', sync);
+    p.audio.addEventListener('ended', sync);
+    p.audio.addEventListener('emptied', sync);
+    return p;
+  }
   private audioBar!: AudioBar;
 
   /** Starts or stops recording audio notes for the current document. */
