@@ -490,6 +490,15 @@ input.swatch.custom::-webkit-color-swatch { border: 0; opacity: 0; }
 .textbar .sb.hl-color { min-width: 30px; padding: 0 6px; }
 .textbar .cdot.small { width: 12px; height: 12px; }
 
+/* ---- reference preview on hover */
+.ref-preview {
+  position: fixed; z-index: 60; width: 520px; padding: 0;
+  background: var(--card); border: 1px solid var(--stroke-2); border-radius: var(--r-l);
+  box-shadow: var(--shadow-3); overflow: hidden; pointer-events: none;
+}
+.ref-preview-page { display: block; background: #fff; }
+.ref-preview-cap { font-size: 12px; padding: 4px 10px; color: var(--text-2); border-top: 1px solid var(--stroke); }
+
 /* ---- find bar */
 .findbar {
   position: absolute; z-index: 32; top: 12px; right: 92px;

@@ -9,7 +9,7 @@ Windows PDF reader (Electron) with annotation tools in a hover rail. See README.
 | `npm install` then `node node_modules/electron/install.js` | Setup (npm may block Electron's postinstall) |
 | `npm run typecheck` | Must be clean before finishing |
 | `npm run build` | esbuild bundle to `dist/` |
-| `npm test` | Real-app end-to-end test (`tools/e2e.mjs`, 314 checks). Run after every change |
+| `npm test` | Real-app end-to-end tests: `tools/e2e.mjs` (314 checks), then `tools/e2e2.mjs` (features added in 1.1; `node tools/e2e2.mjs refs` runs one section). Run after every change |
 | `npm run test:unit` | Fast checks of `src/main/fileio.ts` (atomic save) |
 | `npm run dist` | NSIS installer to `release/` |
 | `node tools/check-dpi.mjs <file.pdf>` | Prints resolution of saved image stamps |
@@ -88,5 +88,7 @@ On Linux, run the e2e test as `xvfb-run -a npm test` (Edge screenshots are skipp
 - Installer is unsigned.
 
 ## Screen-only helpers
+
+- Reference preview on hover (`ui/refPreview.ts`): one document-level `mouseover` listener watches `section[data-internal-link] a` in the active tab's container. The link's href is pdf.js's `getDestinationHash` (escaped name or JSON explicit dest, or `page=N`); `resolveHref` turns it back into page + top, and the target page is rendered into a 520 px popup (side margins cut, a blue mark at the target line). Reading mode only; off switch in View (`ink.refPreview`).
 
 - Reading focus (`ui/focusLine.ts`): two shades in the stage (`pointer-events: none`) above and below a band that follows the pointer; size (1/3/5 lines) in localStorage `ink.focusLine`.

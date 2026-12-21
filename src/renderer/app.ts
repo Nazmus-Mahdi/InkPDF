@@ -42,6 +42,7 @@ import { MEASURE_UNITS, PAPER_SCALE, formatScale, formatValue, measureHook, rati
 import { Sidebar } from './ui/sidebar';
 import { FocusLine, type FocusSize } from './ui/focusLine';
 import { TextBar } from './ui/textBar';
+import { RefPreview } from './ui/refPreview';
 import { forgetSignature, savedSignature, signatureDialog } from './ui/signature';
 import { selectedTextRects } from './canvas/textHighlight';
 import { Ruler } from './ui/ruler';
@@ -104,6 +105,8 @@ export class App {
   private focusLine!: FocusLine;
   private busy = false;
   private textBar!: TextBar;
+  /** Popup that shows where a link in the PDF points (citations, figures) while you hover it. */
+  private refPreview!: RefPreview;
   /** The see-through straightedge for drawing straight lines (R). */
   private ruler!: Ruler;
   private tabs: DocTab[] = [];
@@ -161,6 +164,7 @@ export class App {
     this.ruler = new Ruler(this.el.stage);
     measureHook.scale = () => this.measureScale();
     this.textBar = new TextBar(this.el.stage, () => this.el.container, () => !!this.doc && !this.canvas && !this.ann.annotating, c => void this.highlightText(c));
+    this.refPreview = new RefPreview(() => (this.doc && !this.canvas ? this.view : null), () => !this.ann.annotating);
     this.activate(this.createTab());
     this.focusLine = new FocusLine(this.el.stage);
     this.wireWindow();
@@ -2033,6 +2037,7 @@ export class App {
       { label: 'Zoom box', icon: 'zoombox', hint: 'Z', disabled: !pdf, action: () => void this.toggleZoomBox() },
       { label: 'Ruler', icon: 'ruler', hint: 'R', checked: this.ruler.visible ? true : undefined, disabled: !has, action: () => this.toggleRuler() },
       { label: 'Reading focus', icon: 'focus', hint: 'F', disabled: !has, action: () => this.focusMenu() },
+      { label: 'Preview links on hover', icon: 'eye', checked: this.refPreview.on ? true : undefined, action: () => this.refPreview.set(!this.refPreview.on) },
       ...(this.canvas ? [] : [
         { label: 'Rotate clockwise', icon: 'rotateRight', disabled: !has, action: () => this.view.rotate(90) },
         { label: 'Rotate counterclockwise', icon: 'rotateLeft', disabled: !has, action: () => this.view.rotate(-90) },

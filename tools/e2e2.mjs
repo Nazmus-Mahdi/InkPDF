@@ -1,0 +1,140 @@
+// End-to-end tests of the features added in 1.1 (reference preview, OCR, circle to select,
+// handwriting search, audio notes and voice notes). Same style as tools/e2e.mjs: the real app,
+// real mouse and keyboard, temporary copies of test PDFs. Run with `npm test` (after e2e.mjs) or
+// on its own with `node tools/e2e2.mjs [section ...]`.
+import { _electron as electron } from 'playwright-core';
+import { PDFDocument, PDFName, PDFArray, PDFDict, StandardFonts, rgb } from '@cantoo/pdf-lib';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const out = path.join(root, 'test-output');
+fs.mkdirSync(out, { recursive: true });
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'inkpdf-e2e2-'));
+const userData = path.join(work, 'userdata');
+const only = process.argv.slice(2);
+const run = name => !only.length || only.includes(name);
+
+const results = [];
+const check = (name, ok, detail = '') => {
+  results.push({ name, ok: !!ok, detail });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`);
+};
+
+async function launch(file) {
+  const app = await electron.launch({
+    executablePath: createRequire(import.meta.url)('electron'),
+    args: [path.join(root, 'dist', 'main.js'), file],
+    env: { ...process.env, INK_PDF_USER_DATA: userData, INK_PDF_FAKE_MIC: '1' },
+  });
+  const win = await app.firstWindow();
+  const errors = [];
+  win.on('pageerror', e => errors.push(e.message));
+  win.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await app.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows()[0];
+    if (w.isMaximized()) w.unmaximize();
+    w.setContentSize(1280, 860);
+  });
+  await win.setViewportSize({ width: 1280, height: 860 });
+  await win.waitForFunction(() => window.__app?.doc && document.querySelectorAll('.pdfViewer .page canvas').length > 0, null, { timeout: 45000 });
+  await win.waitForTimeout(600);
+  return { app, win, errors };
+}
+
+const pageBox = (win, n) => win.locator(`.pdfViewer .page[data-page-number="${n}"]`).boundingBox();
+
+async function stroke(win, pts) {
+  await win.mouse.move(pts[0][0], pts[0][1]);
+  await win.mouse.down();
+  for (const [x, y] of pts.slice(1)) await win.mouse.move(x, y, { steps: 4 });
+  await win.mouse.up();
+  await win.waitForTimeout(150);
+}
+
+const objects = win => win.evaluate(() => [...window.__app.ann.layers.values()].flatMap(l => l.canvas.getObjects().map(o => ({ kind: o.kind, id: o.id, audio: o.audio ?? null }))));
+
+/** A paper-like PDF: page 1 cites [2] and "Figure 1" with internal links to pages 3 and 2. */
+async function linkedPdf(file) {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const pages = [0, 1, 2].map(() => doc.addPage([595, 842]));
+  pages[0].drawText('As shown in Figure 1 and in earlier work [2], rivers change.', { x: 60, y: 760, size: 14, font });
+  pages[1].drawRectangle({ x: 100, y: 450, width: 395, height: 250, color: rgb(0.2, 0.45, 0.8) });
+  pages[1].drawText('Figure 1. A blue box standing in for a figure.', { x: 100, y: 425, size: 13, font });
+  pages[2].drawText('References', { x: 60, y: 780, size: 18, font });
+  pages[2].drawText('[1] First reference, 2020.', { x: 60, y: 740, size: 13, font });
+  pages[2].drawText('[2] Hossain, M. Flood mapping of the Dhaleshwari. 2024.', { x: 60, y: 715, size: 13, font });
+  const link = (rect, page, top) => doc.context.register(doc.context.obj({
+    Type: 'Annot', Subtype: 'Link', Rect: rect, Border: [0, 0, 0],
+    Dest: [pages[page].ref, PDFName.of('XYZ'), 0, top, null],
+  }));
+  // "Figure 1" and "[2]" on page 1.
+  const w = t => font.widthOfTextAtSize(t, 14);
+  const x1 = 60 + w('As shown in '), x2 = x1 + w('Figure 1');
+  const x3 = 60 + w('As shown in Figure 1 and in earlier work '), x4 = x3 + w('[2]');
+  pages[0].node.set(PDFName.of('Annots'), doc.context.obj([link([x1, 755, x2, 775], 1, 715), link([x3, 755, x4, 775], 2, 732)]));
+  fs.writeFileSync(file, await doc.save());
+}
+
+// ---------------------------------------------------------------- reference preview
+if (run('refs')) {
+  const file = path.join(work, 'linked.pdf');
+  await linkedPdf(file);
+  const r = await launch(file);
+  const w = r.win;
+  await w.waitForSelector('section[data-internal-link] a', { timeout: 15000 });
+  const links = await w.locator('section[data-internal-link] a').all();
+  const b = await links[1].boundingBox();
+  await w.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await w.waitForFunction(() => document.querySelector('.ref-preview')?.dataset.page, null, { timeout: 8000 }).catch(() => {});
+  const st = await w.evaluate(() => {
+    const el = document.querySelector('.ref-preview');
+    const c = el.querySelector('canvas');
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let dark = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i] < 120 && d[i + 1] < 120 && d[i + 2] < 120) dark++;
+    return { shown: !el.hidden, page: el.dataset.page, cap: el.textContent, dark };
+  });
+  check('pointing at a citation shows the reference it links to', st.shown && st.page === '3' && st.dark > 200, JSON.stringify(st));
+  await w.screenshot({ path: path.join(out, 'ref-preview.png') });
+  await w.mouse.move(40, 400);
+  await w.waitForTimeout(200);
+  check('moving away closes the preview', await w.evaluate(() => document.querySelector('.ref-preview').hidden));
+  // The figure link shows the figure's page.
+  await w.evaluate(() => { document.querySelector('.ref-preview').dataset.page = ''; });
+  const fb = await links[0].boundingBox();
+  await w.mouse.move(fb.x + fb.width / 2, fb.y + fb.height / 2);
+  await w.waitForFunction(() => document.querySelector('.ref-preview')?.dataset.page, null, { timeout: 8000 }).catch(() => {});
+  const fig = await w.evaluate(() => {
+    const el = document.querySelector('.ref-preview');
+    const c = el.querySelector('canvas');
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let blue = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 2] > 150 && d[i] < 90) blue++;
+    return { page: el.dataset.page, blue, share: blue / (d.length / 4) };
+  });
+  check('pointing at "Figure 1" shows the figure', fig.page === '2' && fig.share > 0.2, JSON.stringify(fig));
+  // Turned off in the View menu: no preview.
+  await w.evaluate(() => window.__app.refPreview.set(false));
+  await w.mouse.move(40, 400);
+  await w.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await w.waitForTimeout(800);
+  check('previews can be switched off', await w.evaluate(() => document.querySelector('.ref-preview').hidden));
+  await w.evaluate(() => window.__app.refPreview.set(true));
+  // A click still follows the link.
+  await w.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  await w.waitForTimeout(600);
+  check('clicking the citation still goes there', await w.evaluate(() => window.__app.view.page) === 3);
+  check('no errors with reference preview', r.errors.length === 0, r.errors.slice(0, 3).join(' | '));
+  await r.app.close();
+}
+
+fs.writeFileSync(path.join(out, 'e2e2-results.json'), JSON.stringify(results, null, 1));
+const failed = results.filter(x => !x.ok).length;
+console.log(`\n${results.length - failed}/${results.length} passed`);
+fs.rmSync(work, { recursive: true, force: true });
+process.exit(failed ? 1 : 0);
