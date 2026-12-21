@@ -16,6 +16,7 @@ import { ShapeTool } from './tools/shapes';
 import { LaserTool } from './tools/laser';
 import { SnipTool } from './tools/snip';
 import { CommentTool } from './tools/comment';
+import { VoiceTool } from './tools/voice';
 import { MeasureTool } from './tools/measure';
 import { showSelectChip } from './circleSelect';
 import { HandTool, TextTool } from './tools/text';
@@ -51,6 +52,10 @@ export interface LayerHost {
   onSelection(layer: PageLayer): void;
   onEdit(layer: PageLayer, obj: FabricObject): void;
   onCapture(layer: PageLayer, rect: { x: number; y: number; w: number; h: number }): void;
+  /** A voice note is to be recorded at this scene point. */
+  onVoice(layer: PageLayer, at: { x: number; y: number }): void;
+  /** A new object was added by a tool or a paste (not by undo or reloading). */
+  onAdded(layer: PageLayer, obj: FabricObject): void;
   scrollBy(dx: number, dy: number): void;
   setTool(name: ToolName): void;
 }
@@ -102,6 +107,7 @@ export class PageLayer implements Surface {
       laser: new LaserTool(this),
       snip: new SnipTool(this),
       comment: new CommentTool(this),
+      voice: new VoiceTool(this),
       measure: new MeasureTool(this),
     };
     this.tool = this.tools.select;
@@ -247,9 +253,10 @@ export class PageLayer implements Surface {
     const c = this.canvas;
     c.on('object:added', ({ target }) => {
       if (!target.id) target.id = uid('o');
+      if (!this.restoring) this.host.onAdded(this, target);
       if (target.kind === 'ink' || target.kind === 'highlight' || target.kind === 'texthl') target.perPixelTargetFind = true;
       if (target.kind === 'shape' || target.kind === 'ink' || target.kind === 'highlight') target.strokeUniform = true;
-      if (target.locked || target.kind === 'texthl' || target.kind === 'comment' || target.kind === 'measure') applyLock(target, !!target.locked);
+      if (target.locked || target.kind === 'texthl' || target.kind === 'comment' || target.kind === 'measure' || target.kind === 'voice') applyLock(target, !!target.locked);
       target.set({ borderColor: '#0f6cbd', cornerColor: '#ffffff', cornerStrokeColor: '#0f6cbd', cornerStyle: 'circle', transparentCorners: false, cornerSize: 9, borderScaleFactor: 1.2 });
     });
     c.on('object:modified', ({ target }) => {
@@ -271,7 +278,7 @@ export class PageLayer implements Surface {
     c.on('object:scaling', sel);
     c.on('object:rotating', sel);
     c.on('mouse:dblclick', ({ target }) => {
-      if (target && (target.kind === 'equation' || target.kind === 'graph' || target.kind === 'comment')) this.host.onEdit(this, target);
+      if (target && (target.kind === 'equation' || target.kind === 'graph' || target.kind === 'comment' || target.kind === 'voice')) this.host.onEdit(this, target);
     });
   }
 
@@ -407,6 +414,10 @@ export class PageLayer implements Surface {
         this.canvas.requestRenderAll();
       }
     }
+  }
+
+  recordVoice(at: { x: number; y: number }) {
+    this.host.onVoice(this, at);
   }
 
   editNew(o: FabricObject) {

@@ -22,6 +22,18 @@ import { stampName } from '../canvas/stamps';
 
 const MARK = 'InkPDF';
 const DATA = 'InkPDFData';
+/** Catalog dictionary of recordings (audio notes, voice notes): id -> audio stream. */
+const AUDIO = 'InkPDFAudio';
+
+/** A recording kept in the file. */
+export interface StoredAudio {
+  id: string;
+  kind: 'lecture' | 'voice';
+  mime: string;
+  dur: number;
+  at: number;
+  bytes: Uint8Array;
+}
 const RASTER = 600 / 72; // 600 dpi
 // Enough for a full A4 or Letter page at 600 dpi (about 35 MP); larger items scale down to fit.
 const MAX_RASTER_PX = 36e6;
@@ -35,6 +47,8 @@ export interface InkContent {
   canvas?: CanvasMeta;
   /** Your own bookmarks, unchecked (see cleanBookmarks). */
   bookmarks?: unknown;
+  /** Recordings for audio notes and voice notes. */
+  audio?: StoredAudio[];
 }
 
 export interface CanvasMeta {
@@ -61,12 +75,14 @@ export async function readInk(bytes: Uint8Array, password?: string): Promise<Ink
   let pages: Record<number, string[]> = {};
   let canvas: CanvasMeta | undefined;
   let bookmarks: unknown;
+  let audioList: unknown;
   if (raw instanceof PDFRawStream) {
     try {
       const json = JSON.parse(decodeData(decodePDFRawStream(raw).decode()));
       if (json && typeof json.pages === 'object') pages = json.pages;
       if (json?.canvas && typeof json.canvas === 'object') canvas = json.canvas;
       if (Array.isArray(json?.bookmarks)) bookmarks = json.bookmarks;
+      if (Array.isArray(json?.audio)) audioList = json.audio;
     } catch {
       pages = {};
     }
@@ -87,6 +103,8 @@ export async function readInk(bytes: Uint8Array, password?: string): Promise<Ink
     if (keep.size()) page.node.set(PDFName.of('Annots'), keep);
     else page.node.delete(PDFName.of('Annots'));
   }
+  const audio = readAudio(doc, audioList);
+  doc.catalog.delete(PDFName.of(AUDIO));
   const dataRef = doc.catalog.get(PDFName.of(DATA));
   if (dataRef instanceof PDFRef) doc.context.delete(dataRef);
   doc.catalog.delete(PDFName.of(DATA));
@@ -95,7 +113,53 @@ export async function readInk(bytes: Uint8Array, password?: string): Promise<Ink
   // The removed annotations' appearances and pictures would otherwise stay in the file.
   dropUnreachable(doc);
   const base = await doc.save({ useObjectStreams: false, updateFieldAppearances: false });
-  return { base, pages, found, canvas, bookmarks };
+  return { base, pages, found, canvas, bookmarks, audio };
+}
+
+/** The recordings listed in the editable data, with their bytes from /InkPDFAudio. */
+function readAudio(doc: PDFDocument, list: unknown): StoredAudio[] {
+  const dict = doc.catalog.lookup(PDFName.of(AUDIO));
+  if (!(dict instanceof PDFDict) || !Array.isArray(list)) return [];
+  const out: StoredAudio[] = [];
+  for (const m of list) {
+    if (!m || typeof m.id !== 'string' || !/^[\w-]{1,64}$/.test(m.id)) continue;
+    const s = dict.lookup(PDFName.of(m.id));
+    if (!(s instanceof PDFRawStream)) continue;
+    let bytes: Uint8Array;
+    try {
+      bytes = decodePDFRawStream(s).decode();
+    } catch {
+      continue;
+    }
+    out.push({
+      id: m.id,
+      kind: m.kind === 'voice' ? 'voice' : 'lecture',
+      mime: typeof m.mime === 'string' && /^audio\/[\w.+-]+$/.test(m.mime) ? m.mime : 'audio/webm',
+      dur: Number(m.dur) || 0,
+      at: Number(m.at) || 0,
+      bytes,
+    });
+  }
+  return out;
+}
+
+/**
+ * Writes the recordings the document still uses: every audio-notes recording, and voice-note
+ * recordings whose note is still there. Returns id -> stream.
+ */
+function writeAudio(doc: PDFDocument, audio: StoredAudio[], used: Set<string>): Map<string, PDFRef> {
+  const refs = new Map<string, PDFRef>();
+  const ctx = doc.context;
+  const dict = ctx.obj({}) as PDFDict;
+  for (const a of audio) {
+    if (a.kind === 'voice' && !used.has(a.id)) continue;
+    // Opus is already compressed: stored as it is.
+    const ref = ctx.register(ctx.stream(a.bytes, { Type: 'EmbeddedFile', Subtype: a.mime, Params: { Size: a.bytes.length } }));
+    refs.set(a.id, ref);
+    dict.set(PDFName.of(a.id), ref);
+  }
+  if (refs.size) doc.catalog.set(PDFName.of(AUDIO), ctx.register(dict));
+  return refs;
 }
 
 /**
@@ -119,10 +183,12 @@ export interface WriteInput {
   onProgress?: (done: number, total: number) => void;
   /** Extra fields stored with the editable data (an infinite canvas stores its background and view). */
   meta?: Record<string, unknown>;
+  /** Recordings (audio notes, voice notes). */
+  audio?: StoredAudio[];
 }
 
 /** Returns the base document with the annotations added. */
-export async function writeInk({ base, pages, transforms, password, onProgress, meta }: WriteInput): Promise<Uint8Array> {
+export async function writeInk({ base, pages, transforms, password, onProgress, meta, audio = [] }: WriteInput): Promise<Uint8Array> {
   const doc = await PDFDocument.load(base, { updateMetadata: false, ignoreEncryption: true, password } as any);
   dropUnreachable(doc);
   const pdfPages = doc.getPages();
@@ -130,6 +196,15 @@ export async function writeInk({ base, pages, transforms, password, onProgress, 
   let done = 0;
   const now = pdfDate(new Date());
   const stored: Record<number, string[]> = {};
+  // Recordings still in use: voice notes on the pages.
+  const used = new Set<string>();
+  for (const list of pages.values()) for (const s of list) {
+    const m = /"kind":"voice"/.test(s) && /"audio":\{"clip":"([\w-]+)"/.exec(s);
+    if (m) used.add(m[1]);
+  }
+  const audioRefs = writeAudio(doc, audio, used);
+  const audioMeta = audio.filter(a => audioRefs.has(a.id)).map(({ id, kind, mime, dur, at }) => ({ id, kind, mime, dur, at }));
+  if (audioMeta.length) meta = { ...meta, audio: audioMeta };
   for (const [i, list] of [...pages].sort((a, b) => a[0] - b[0])) {
     const page = pdfPages[i];
     const t = transforms.get(i);
@@ -138,7 +213,7 @@ export async function writeInk({ base, pages, transforms, password, onProgress, 
     const toUser = invert(t);
     const objs = await util.enlivenObjects<FabricObject>(list.map(s => JSON.parse(s)));
     for (const o of objs) {
-      const dict = await buildAnnotation(doc, page, o, toUser, now);
+      const dict = await buildAnnotation(doc, page, o, toUser, now, audioRefs);
       if (dict) page.node.addAnnot(doc.context.register(dict));
       onProgress?.(++done, total);
     }
@@ -193,7 +268,7 @@ export function dropUnreachable(doc: PDFDocument): number {
 
 type Pt = [number, number];
 
-async function buildAnnotation(doc: PDFDocument, page: PDFPage, o: FabricObject, toUser: Mat, now: string): Promise<PDFDict | null> {
+async function buildAnnotation(doc: PDFDocument, page: PDFPage, o: FabricObject, toUser: Mat, now: string, audioRefs: Map<string, PDFRef> = new Map()): Promise<PDFDict | null> {
   const ctx = doc.context;
   const objM = mul(toUser, o.calcTransformMatrix() as unknown as Mat); // object local -> user space
   const common: Record<string, any> = {
@@ -223,6 +298,29 @@ async function buildAnnotation(doc: PDFDocument, page: PDFPage, o: FabricObject,
       Name: 'Comment',
       Open: false,
       C: fill.rgb.map(r3),
+      AP: { N: formXObject(doc, box, content, {}) },
+    });
+  }
+
+  // ---- voice note: a file attachment holding the recording, with our icon as its appearance
+  if (o.kind === 'voice' && o instanceof Path) {
+    const ref = o.audio ? audioRefs.get(o.audio.clip) : undefined;
+    if (!ref) return null;
+    const off = o.pathOffset;
+    const p = pathOps(o.path as any[], (x, y) => apply(objM, x - off.x, y - off.y));
+    const fill = parseColor(o.fill as string) ?? parseColor('#8fd3ff')!;
+    const box = pad(p.box, 1);
+    const content = `0.9 w 1 j 1 J ${rgbOp(fill, 'rg')} 0.17 0.17 0.17 RG ${p.ops} B`;
+    const name = `Voice note${o.note ? ' ' + o.note.replace(/:/g, '.') : ''}.webm`;
+    return ctx.obj({
+      ...common,
+      F: 4 | 8 | 16,
+      Subtype: 'FileAttachment',
+      Rect: box.map(r3),
+      Contents: PDFHexString.fromText(`Voice note${o.note ? ` (${o.note})` : ''}`),
+      Name: 'PushPin',
+      C: fill.rgb.map(r3),
+      FS: { Type: 'Filespec', F: PDFString.of(name), UF: PDFHexString.fromText(name), Desc: PDFHexString.fromText('Voice note recorded in Ink PDF'), EF: { F: ref } },
       AP: { N: formXObject(doc, box, content, {}) },
     });
   }

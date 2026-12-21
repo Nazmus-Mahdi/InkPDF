@@ -18,6 +18,8 @@ export interface Surface {
   /** Opens the editor for an object just made (a new sticky note). */
   editNew?(obj: import('fabric').FabricObject): void;
   /** Circle to select: offers to select `objs`, which the just-drawn `loop` goes around (scene point `at`). */
+  /** Voice note: asks the app to record one and pin it at this scene point. */
+  recordVoice?(at: { x: number; y: number }): void;
   offerSelect?(objs: import('fabric').FabricObject[], loop: import('fabric').FabricObject, at: { x: number; y: number }): void;
 }
 
