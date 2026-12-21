@@ -13,6 +13,7 @@ import { recognize, type Recognized } from '../recognize';
 import { makePolygon, makeShape, type ShapeStyle } from './shapes';
 import { rulerHook } from '../rulerState';
 import { isScribble, underScribble } from '../scribble';
+import { insideLoop, isLoop } from '../circleSelect';
 
 /** Keep the pen this still (screen px) for this long (ms) to turn the stroke into a shape. */
 const HOLD_PX = 4;
@@ -247,12 +248,22 @@ export class InkTool implements Tool {
         }
       }
     }
+    // Circle to select: a loop around existing notes offers to select them.
+    let circled: FabricObject[] = [];
+    if (this.name === 'pen' && !this.shape && toolSettings.pen.circle && this.board.offerSelect) {
+      const pts = this.pts.map(p => ({ x: p[0], y: p[1] }));
+      if (isLoop(pts, this.board.zoom)) circled = insideLoop(this.board.canvas.getObjects(), pts);
+    }
     const obj = this.shape ? this.shapeObject(this.shape) : makeInkPath(this.pts, this.data(), this.style());
     this.shape = null;
     this.board.clearTop();
     if (obj) {
       this.board.canvas.add(obj);
       this.board.commit();
+      if (circled.length) {
+        const end = this.pts[this.pts.length - 1];
+        this.board.offerSelect!(circled, obj, { x: end[0], y: end[1] });
+      }
     }
     this.pts = [];
   }
