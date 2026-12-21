@@ -86,6 +86,12 @@ import {
   X,
   ZoomIn,
   ZoomOut,
+  ScanText,
+  Mic,
+  AudioLines,
+  Play,
+  Pause,
+  CircleStop,
 } from 'lucide';
 
 const ICONS: Record<string, IconNode> = {
@@ -175,6 +181,12 @@ const ICONS: Record<string, IconNode> = {
   close: X,
   zoomIn: ZoomIn,
   zoomOut: ZoomOut,
+  ocr: ScanText,
+  mic: Mic,
+  audio: AudioLines,
+  play: Play,
+  pause: Pause,
+  stop: CircleStop,
 };
 
 export function icon(name: string, size = 16): SVGElement {

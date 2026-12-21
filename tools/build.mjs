@@ -48,6 +48,15 @@ const font = path.join(nm, '@mathjax', 'mathjax-newcm-font');
 copy(path.join(font, 'svg.js'), path.join(dist, 'vendor', 'mathjax-fonts', 'mathjax-newcm-font', 'svg.js'));
 copy(path.join(font, 'svg'), path.join(dist, 'vendor', 'mathjax-fonts', 'mathjax-newcm-font', 'svg'), jsOnly);
 
+// Tesseract OCR (scanned pages, handwriting search): worker, the LSTM engine builds Tesseract picks
+// from (plain, SIMD, relaxed SIMD) and English data (best_int, about 3 MB). All offline.
+const tess = path.join(dist, 'vendor', 'tesseract');
+copy(path.join(nm, 'tesseract.js', 'dist', 'worker.min.js'), path.join(tess, 'worker.min.js'));
+for (const f of ['tesseract-core-lstm.wasm.js', 'tesseract-core-simd-lstm.wasm.js', 'tesseract-core-relaxedsimd-lstm.wasm.js']) {
+  copy(path.join(nm, 'tesseract.js-core', f), path.join(tess, 'core', f));
+}
+copy(path.join(nm, '@tesseract.js-data', 'eng', '4.0.0_best_int', 'eng.traineddata.gz'), path.join(tess, 'lang', 'eng.traineddata.gz'));
+
 const common = {
   bundle: true,
   minify: !dev,
