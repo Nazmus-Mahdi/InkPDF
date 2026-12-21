@@ -499,6 +499,16 @@ input.swatch.custom::-webkit-color-swatch { border: 0; opacity: 0; }
 .ref-preview-page { display: block; background: #fff; }
 .ref-preview-cap { font-size: 12px; padding: 4px 10px; color: var(--text-2); border-top: 1px solid var(--stroke); }
 
+/* ---- circle to select */
+.circle-select-chip {
+  position: fixed; z-index: 61; height: 30px; padding: 0 14px; border-radius: 15px;
+  border: 1px solid var(--accent); background: var(--accent); color: var(--accent-text);
+  font: 600 13px var(--font); box-shadow: var(--shadow-2); cursor: pointer;
+  animation: chip-in 120ms ease-out;
+}
+.circle-select-chip:hover { background: var(--accent-hover); }
+@keyframes chip-in { from { opacity: 0; transform: scale(0.9); } to { opacity: 1; transform: none; } }
+
 /* ---- find bar */
 .findbar {
   position: absolute; z-index: 32; top: 12px; right: 92px;

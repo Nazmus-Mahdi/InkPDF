@@ -76,7 +76,7 @@ export class SelectTool implements Tool {
   }
 }
 
-function inPolygon(o: FabricObject, poly: P[]): boolean {
+export function inPolygon(o: FabricObject, poly: P[]): boolean {
   const s = inkScenePoints(o);
   if (s) {
     // A stroke is selected when most of its points are inside the lasso.

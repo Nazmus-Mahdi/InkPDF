@@ -17,6 +17,7 @@ import { LaserTool } from './tools/laser';
 import { SnipTool } from './tools/snip';
 import { CommentTool } from './tools/comment';
 import { MeasureTool } from './tools/measure';
+import { showSelectChip } from './circleSelect';
 import { HandTool, TextTool } from './tools/text';
 
 export type Mat = number[];
@@ -410,6 +411,28 @@ export class PageLayer implements Surface {
 
   editNew(o: FabricObject) {
     this.host.onEdit(this, o);
+  }
+
+  /** Scene point to window px. */
+  sceneToClient(x: number, y: number) {
+    const r = this.canvas.upperCanvasEl.getBoundingClientRect();
+    const m = this.canvas.viewportTransform;
+    return { x: r.left + m[0] * x + m[2] * y + m[4], y: r.top + m[1] * x + m[3] * y + m[5] };
+  }
+
+  offerSelect(objs: FabricObject[], loop: FabricObject, at: { x: number; y: number }) {
+    showSelectChip(this.sceneToClient(at.x, at.y), () => {
+      const c = this.canvas;
+      const keep = objs.filter(o => c.getObjects().includes(o));
+      if (c.getObjects().includes(loop)) {
+        c.remove(loop);
+        this.commit();
+      }
+      this.host.setTool('select');
+      if (!keep.length) return;
+      c.setActiveObject(keep.length === 1 ? keep[0] : new ActiveSelection(keep, { canvas: c }));
+      c.requestRenderAll();
+    });
   }
 
   topContext(): CanvasRenderingContext2D {

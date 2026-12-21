@@ -19,6 +19,8 @@ export const toolSettings = {
     hold: true,
     /** Scribble over your writing to erase it. */
     scribble: true,
+    /** Draw a loop around your notes to get a Select button for them. */
+    circle: true,
     /** Favourite pens: one click (or keys 1 to 9) picks the colour and thickness. */
     favs: [
       { color: INK_COLORS[0], size: 1.5 },

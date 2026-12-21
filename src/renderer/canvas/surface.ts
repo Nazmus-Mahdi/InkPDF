@@ -17,6 +17,8 @@ export interface Surface {
   capture?(rect: { x: number; y: number; w: number; h: number }): void;
   /** Opens the editor for an object just made (a new sticky note). */
   editNew?(obj: import('fabric').FabricObject): void;
+  /** Circle to select: offers to select `objs`, which the just-drawn `loop` goes around (scene point `at`). */
+  offerSelect?(objs: import('fabric').FabricObject[], loop: import('fabric').FabricObject, at: { x: number; y: number }): void;
 }
 
 export function isDark(color: string) {

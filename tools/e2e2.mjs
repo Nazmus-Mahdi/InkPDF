@@ -45,6 +45,9 @@ async function launch(file) {
   return { app, win, errors };
 }
 
+/** Closes the app without the "save changes?" question. */
+const quit = r => r.app.evaluate(({ app }) => app.exit(0)).catch(() => {});
+
 const pageBox = (win, n) => win.locator(`.pdfViewer .page[data-page-number="${n}"]`).boundingBox();
 
 async function stroke(win, pts) {
@@ -130,7 +133,61 @@ if (run('refs')) {
   await w.waitForTimeout(600);
   check('clicking the citation still goes there', await w.evaluate(() => window.__app.view.page) === 3);
   check('no errors with reference preview', r.errors.length === 0, r.errors.slice(0, 3).join(' | '));
-  await r.app.close();
+  await quit(r);
+}
+
+// ---------------------------------------------------------------- circle to select
+if (run('circle')) {
+  const file = path.join(work, 'circle.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), file);
+  const r = await launch(file);
+  const w = r.win;
+  await w.keyboard.press('p');
+  await w.waitForTimeout(300);
+  const b = await pageBox(w, 1);
+  const x = b.x + 200, y = b.y + 220;
+  // Three short words.
+  for (let i = 0; i < 3; i++) await stroke(w, [[x + i * 50, y], [x + i * 50 + 15, y - 12], [x + i * 50 + 30, y + 4]]);
+  const loop = cx => Array.from({ length: 41 }, (_, i) => [cx + 130 * Math.cos(i / 40 * 2 * Math.PI), y - 4 + 60 * Math.sin(i / 40 * 2 * Math.PI)]);
+  // A loop around empty space: no button, the loop stays as ink.
+  await stroke(w, loop(x + 60 + 400));
+  await w.waitForTimeout(200);
+  const empty = await w.evaluate(() => ({ chip: !!document.querySelector('.circle-select-chip'), n: window.__app.ann.snapshot().get(0)?.length }));
+  check('a loop around nothing stays as ink, with no Select button', !empty.chip && empty.n === 4, JSON.stringify(empty));
+  // A loop around the three words.
+  await stroke(w, loop(x + 60));
+  const chip = await w.waitForSelector('.circle-select-chip', { timeout: 3000 }).catch(() => null);
+  check('circling your writing with the pen shows a Select button', !!chip);
+  await w.screenshot({ path: path.join(out, 'circle-select-chip.png') });
+  await w.click('.circle-select-chip');
+  await w.waitForTimeout(300);
+  const st = await w.evaluate(() => {
+    const a = window.__app.ann;
+    const l = [...a.layers.values()].find(l => l.canvas.getActiveObject());
+    const act = l?.canvas.getActiveObject();
+    return { tool: a.toolName, selected: act ? (act.getObjects ? act.getObjects().length : 1) : 0, n: a.snapshot().get(0)?.length };
+  });
+  check('tapping Select removes the loop and selects what was inside', st.tool === 'select' && st.selected === 3 && st.n === 4, JSON.stringify(st));
+  await w.screenshot({ path: path.join(out, 'circle-select-done.png') });
+  // Delete them in one go; one Undo brings them back.
+  await w.keyboard.press('Delete');
+  await w.waitForTimeout(200);
+  const after = await w.evaluate(() => window.__app.ann.snapshot().get(0)?.length ?? 0);
+  await w.keyboard.press('Control+z');
+  await w.waitForTimeout(200);
+  const undone = await w.evaluate(() => window.__app.ann.snapshot().get(0)?.length ?? 0);
+  check('the selection can be deleted, and Undo brings it back', after === 1 && undone === 4, `${after} → ${undone}`);
+  // Ignored button: the loop stays.
+  await w.keyboard.press('p');
+  await w.waitForTimeout(200);
+  await stroke(w, loop(x + 60));
+  await w.waitForSelector('.circle-select-chip', { timeout: 3000 }).catch(() => null);
+  await w.keyboard.press('Escape');
+  await w.waitForTimeout(200);
+  const kept = await w.evaluate(() => ({ chip: !!document.querySelector('.circle-select-chip'), n: window.__app.ann.snapshot().get(0)?.length }));
+  check('pressing a key closes the button and keeps the circle as ink', !kept.chip && kept.n === 5, JSON.stringify(kept));
+  check('no errors with circle to select', r.errors.length === 0, r.errors.slice(0, 3).join(' | '));
+  await quit(r);
 }
 
 fs.writeFileSync(path.join(out, 'e2e2-results.json'), JSON.stringify(results, null, 1));
