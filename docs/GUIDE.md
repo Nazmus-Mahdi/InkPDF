@@ -1,0 +1,151 @@
+# Ink PDF: full guide
+
+Everything Ink PDF does, and how. The short version with pictures is in the [README](../README.md).
+
+- Reading looks like Edge: one slim title bar, pages, find, zoom, rotate, thumbnails and contents.
+- Annotation tools sit in a floating rail on the right edge. It is hidden while you read. Move the pointer to the right edge to show it, or press **A** or click **Annotate**.
+- Pen, highlighter and eraser also sit in the top bar, next to **Annotate**, for one-click access.
+- **Ctrl+S** saves into the same PDF. The saved file is the only version: no backup copies are kept.
+- Annotations are saved as standard PDF annotations, so Edge, Acrobat and other readers show them. Ink PDF can still edit them later.
+
+## 1. Install
+
+1. Download `Ink-PDF-Setup-1.1.0.exe` from the repository's **Releases** page, or build it (section 5).
+2. Run it.
+3. Windows SmartScreen may warn, because the installer is not signed. Click **More info**, then **Run anyway**.
+4. Choose the install folder (the default is your user folder, so no admin rights are needed).
+5. Start Ink PDF from the Start menu or the desktop shortcut.
+
+### Make it the default for PDFs (optional)
+
+1. Right-click any PDF, then **Open with → Choose another app**.
+2. Pick **Ink PDF** and tick **Always use this app**.
+
+PDFs you open in Edge from the web are not affected.
+
+## 2. Use
+
+| Task | How |
+|---|---|
+| Open a PDF | Ctrl+O, drag a file onto the window, or pick from Recent |
+| Open where you left off | A PDF you open again goes to the page you were last on, and a toast says so (with **Go to page 1** if you want the start). Kept for your last 300 files, on this PC only |
+| Several PDFs in one window | When a PDF is open, the next one opens in a new tab (Open, New PDF, drag and drop, or a PDF opened from Explorer). Click a tab or press Ctrl+Tab / Ctrl+Shift+Tab to switch. Ctrl+W or the × closes a tab and asks first if it has unsaved changes. Middle-click or right-click a tab for more. The tab bar shows only while two or more PDFs are open |
+| Split view | Ctrl+\ or More → View → Split view shows the same PDF again on the right, so a figure, a table or the references stay in view while you read on the left. Each side scrolls on its own. The right side shows your annotations and follows your changes, but you draw and edit on the left. Ctrl+\ again closes it |
+| New PDF | **New PDF** on the start screen, More → New PDF, or Ctrl+Shift+N. Pick **Pages** (A4, Letter, A5, Legal; portrait or landscape; blank, lined, grid or dotted; up to 500 pages) or **Infinite canvas** (blank, dotted or grid) |
+| Add or remove pages | More → Pages → Insert page… / Delete this page, or right-click a page in the sidebar. The new page matches the current page's size unless you pick another. A toast offers Undo |
+| Duplicate a page | More → Pages → Duplicate this page, or right-click a page in the sidebar → Duplicate page. The copy goes right after it, with its annotations. Handy for a filled-in template or a worksheet you want to try again. Links and form fields from the original are not copied. A toast offers Undo |
+| Page numbers | More → Pages → Add page numbers…: 1, Page 1, Page 1 of 9 or 1 / 9, at the bottom centre, bottom right or top right. Start on a later page to skip a cover, and pick the first number. They are written onto the pages as real text, so they print and show in every reader; sideways pages get them upright. A toast offers Undo |
+| Reorder pages | Open the sidebar and drag a page thumbnail to its new place (a blue line shows where it lands), or right-click it → Move page up / down. Annotations move with their page. A toast offers Undo |
+| Turn one page | Right-click a page in the sidebar → Turn page right / Turn page left, for a scan with a sideways page. Only that page turns, in the file itself, and its annotations turn with it. (The rotate button turns the view of every page and is not saved.) A toast offers Undo |
+| Find text | Ctrl+F, then Enter / Shift+Enter or F3 |
+| Find your handwriting | Find also looks through what you wrote with the pen. The find bar shows **N in your writing**: click it to go to each match, marked with a yellow box (with no match in the printed text, Enter goes through them and the first one is shown at once). It reads your writing offline; only pages whose writing changed are read again. Neat printed letters read best; joined-up cursive is harder |
+| Preview a reference | Hold the pointer on a link inside the PDF (a citation like [12], "Figure 3", an equation or section number) and a small window shows the place it points to, with a blue mark at the line. Click to go there as before. View → Preview links on hover turns it off |
+| Make a scan searchable | When a scanned PDF opens, a message offers **Make searchable** (also More → Pages → Make scanned pages searchable). Ink PDF reads the words on every page without text and adds them as invisible text over the picture, so Find, selecting, highlighting and copying work, in other readers too after saving. Offline, English. A toast offers Undo |
+| Cover words to test yourself | Select text, then click **Cover** (the first button in the bar over the selection). A solid strip hides the words, like tape over flash-card answers. While reading, click a cover to peek through it, and click again to cover the words again. Peeking is screen only: the file always saves the words covered. To remove a cover, select it in annotate mode and press Delete |
+| Highlight text | Select text with the mouse. A small bar appears: click **Highlight**, or one of its colours. Or press **H** while the text is selected. It is saved as a normal PDF highlight, so Edge, Acrobat and other readers show it |
+| Copy text cleanly | Select text: the bar over it also has **Copy as running text** (or Ctrl+Shift+C), which joins the PDF's lines into sentences and re-joins words cut by a hyphen at a line end, and **Copy as a quote**, which gives “the text” (p. 12) for your notes. Ctrl+C still copies the text exactly as the PDF has it |
+| Zoom | Ctrl+wheel, Ctrl+= / Ctrl+-, Ctrl+0 to reset, or the zoom menu |
+| Fit page / fit width | The ↕ / ↔ button (it shows what it will do next) |
+| Hide my annotations | More → Notes → Hide my annotations shows the PDF as it was, without your ink, highlights and boxes, on screen only. Picking a tool, adding anything, or More → Notes → Show my annotations brings them back. Saving and printing are not changed |
+| Rotate the page | The rotate button, or More → View |
+| Reading focus | F, or More → View → Reading focus. Dims the page except one, three or five lines around the pointer, to keep your eyes on the line you read. Screen only; text under the band can still be selected |
+| Full screen | F11, or More → View → Full screen |
+| Ruler | R, or More → View → Ruler. Pen and highlighter strokes that start next to its top edge come out perfectly straight along it. Drag the ruler to move it; drag its round handle (or scroll over it) to turn it, with Shift for 15° steps |
+| Dark pages | More → View → Page colour → **Dark pages** shows white paper as dark grey and black text as light, on screen only. Colours keep their hue. **Dark with a dark theme** does this only while the app theme is dark. Saved files and printing are not changed. Each PDF opens with normal pages |
+| Warm paper | More → View → Page colour → **Warm paper** shows white paper as a soft cream, easier on the eyes for long reading. Black text stays black and your ink keeps its colours. Screen only: saving and printing are not affected |
+| Default mode | Every PDF you open starts fresh: normal page colour, no ruler, reading focus or zoom box, annotations shown, and tool options (pen colour and size, eraser, shapes…) back to their defaults. Favourite pens, your stamps and signature, the theme and Recent files are kept |
+| Window buttons | Minimize, maximize and close are at the top right. In full screen (F11) and Present (F5) Windows hides them, so Ink PDF shows its own there (Minimize, Exit full screen, Close); Esc also leaves full screen. More → **Exit** closes the app, asking about unsaved changes |
+| Present | F5, or More → View → Present. Full screen, one whole page at a time on black. ← → / Page Up / Page Down / Space, the mouse wheel or a click move between pages; Home / End jump to the first / last page; B or W blanks the screen to black or white. P, H and E still draw on the page (Esc stops drawing). Esc or F5 stops and puts the view back |
+| Go to page | Ctrl+G, or type in the page box |
+| Back after a link | After you click a link or a contents entry (for example a citation that jumps to the references), a **Back to page N** button shows at the bottom left. Click it, press Alt+←, or use the mouse's back button to return to the same spot. Alt+→ goes forward again |
+| Pages and contents | The sidebar button at the top left |
+| Your own bookmarks | Ctrl+D bookmarks the page you are on (again removes it), or right-click a page thumbnail. They are listed at the top of **Contents**, marked on the thumbnails, and saved into the PDF's own bookmarks, so Edge and Acrobat show them too. Right-click one to rename or remove it |
+| Audio notes | Ctrl+Shift+R, the record button on the tool rail, or More → Notes → Record audio notes. A bar at the top shows the time, a level meter, Pause and Stop. Everything you write while it records remembers the moment. Later, click a stroke while reading (or select it → **Play from here**) to hear the recording from just before you wrote it; ink written after that moment shows faded while it plays. More → Notes → Play the recording plays it from the start. Recordings (about 15 MB per hour) are saved inside the PDF |
+| Voice notes | The Voice note tool (O): click a spot, speak, then **Stop and add**. A small microphone note is pinned there; click it while reading (or double-click it) to hear it. Other readers show it as a file attachment they can play |
+| Notes list | More → Notes → Notes list, or the **Notes** tab in the sidebar. It lists every annotation by page, with its type, colour and text (highlights show the words they cover). Click one to jump to it. **Export…** (also in the More menu) saves the list as a Markdown file |
+| Search your notes | In the Notes list, type in **Search notes** to keep only the notes whose type, colour, text or page match every word, or pick a type (Highlights, Pen, Text, Shapes, Pictures and math). The count shows how many match |
+| Start annotating | A or the **Annotate** button (shows the tool rail), or hover the right edge |
+| Quick pen / highlighter / eraser | The three buttons in the top bar, or P / H / E. These draw without opening the side rail. Esc or the Annotate button stops drawing |
+| Write small by hand (zoom box) | Z, or More → View → Zoom box. A strip opens at the bottom and a dashed box sits on the page. Write big in the strip and the ink lands small inside the box, with the pen or highlighter you picked. Writing near the strip's right end moves the box along; ↵ starts a new line under the first one, and it goes on to the next page at the bottom. Drag the blue dot to move the box; the magnifier buttons make the writing bigger or smaller. Z or × closes it. Not in infinite canvas documents |
+| Tool options | Click the active tool again (the options drop down under a top-bar button), or right-click any tool |
+| Stamps | More → Add to page → Stamp, or the rail's picture button → Stamp. Pick Approved, Not approved, Draft, Final, Confidential, For comment, or Reviewed / Received with today's date. **Make a stamp…** makes your own (text, colour, date); the last five are kept in the menu. A stamp is a picture: move and resize it like one. Saved as a PDF stamp with its standard name, so other readers list it as Approved, Draft and so on |
+| Save / save a copy | Ctrl+S / Ctrl+Shift+S |
+| Save a smaller copy | More → Save a smaller copy…: big pictures are scaled down and stored as JPEG (**Balanced** about 200 dpi, **Smallest** about 130 dpi). Text, drawings and your notes stay sharp and editable; the open file is not changed |
+| Print | Ctrl+P |
+| Merge PDFs | More → Pages → Add pages from PDF…, pick one or more PDFs, then choose where the pages go (after this page, at the start or at the end). Their Ink PDF annotations stay editable. The files you pick are not changed. A toast offers Undo |
+| Split a PDF | More → Pages → Extract pages…, type the pages (like 1-3, 5), then save them as one new PDF or one PDF per page. Annotations go with their pages. The open file is not changed, and a file that already exists in the folder is never replaced |
+| Save pages as pictures | More → Pages → Save pages as pictures…: type the pages (like 1-3, 5, or all), pick **For the screen** (150 dpi) or **For printing** (300 dpi), and a folder. Each page becomes a PNG named after the file and page, for slides, reports or a chat. Highlighters keep the text under them readable. Switch off **Include my annotations** for the page alone. Files already there are kept |
+| All shortcuts | F1 |
+
+### Tools
+
+| Tool | Key | Notes |
+|---|---|---|
+| Select | V | Lasso mode and snapping in its options |
+| Pen | P | Pressure from pen input; colour and thickness. **Circle to select**: draw a loop around your notes and tap the **Select** button that appears, to move, recolour or delete them without changing tools (ignore it and the loop stays as ink; switch off in the pen options). **Hold to make shapes**: draw a line, rectangle, circle or triangle, then keep the pen still for a moment; it turns into a clean shape (switch off in the pen options). **Scribble to erase**: scrub back and forth over what you wrote and it is erased; the scribble is not kept, Undo brings the ink back, and a scribble on empty paper stays as ink (switch off in the pen options). **Favourites**: keys 1 to 9 pick a saved pen (colour and thickness); in the pen options, **+** saves the current pen and right-click removes one |
+| Highlighter | H | Multiply blend, so text stays readable. Hold the pen still at the end of a stroke to straighten it |
+| Eraser | E | Partial (cuts strokes) or whole-object |
+| Shapes | S | Rectangle, ellipse, triangle, line, arrow; optional fill. **Snap to corners** (on by default): ends jump to nearby corners and line ends; a blue ring shows the target |
+| Text | T | Click to place a text box |
+| Laser pointer | K | For presenting or screen sharing: a glowing dot, and a trail that fades by itself. Nothing is added to the page. Four colours in its options |
+| Copy area as picture | C | Drag a box over a page: it goes to the clipboard as a sharp picture (220 dpi) with your annotations. Paste it in Word, OneNote, an email or a chat. Switch off **Include my annotations** for the page alone |
+| Equation | Ctrl+E | LaTeX with live preview |
+| Graph | Ctrl+Shift+G | Plots functions with math.js |
+| Voice note | O | Click to record a spoken comment and pin it there. See Voice notes above |
+| Comment | N | Click the page to pin a sticky note and type a comment (Ctrl+Enter saves). Double-click a note to edit it, change its colour or delete it. Saved as standard PDF sticky notes, so Edge and Acrobat show them; listed in the Notes list |
+| Measure | M | Lengths and areas on drawings, plans and maps. Drag for a distance; pick **Area** and click each corner (double-click, or click the first corner, to close it). Without a scale it measures the paper in mm. Set the scale in its options: **Type it…** (like 1 : 500, in m) or **From a line…** (drag over the scale bar and say how long it is). The scale is remembered for each file on this computer. Measurements save as stamps that show the value in other readers too |
+| Image | rail button, Ctrl+V, or drop | The button offers **From file…** or **Paste from clipboard**. Ctrl+V pastes a copied picture or screenshot, even while reading |
+| Signature | rail button or More → Add to page → Signature… | Draw your signature once (black or blue); it is kept on this computer only. After that, one click places it on the page; move and resize it like a picture. **Forget my signature** removes it |
+
+Selected items show a small bar with Edit (equations and graphs), colour, duplicate, bring forward, send backward, lock and delete. Undo is Ctrl+Z and redo is Ctrl+Y.
+
+Touch: one finger scrolls, pen and mouse draw. Space or the middle mouse button pans.
+
+### Infinite canvas
+
+- A canvas opens with the tools out. The wheel pans (Shift+wheel sideways), Ctrl+wheel zooms, Ctrl+0 fits the drawing. In reading mode (Esc), drag the empty canvas to move around.
+- More → Background switches between blank, dotted and grid.
+- Saving writes **one PDF page that fits the drawing plus a 24 pt margin**, with the same background. Other readers see that page. Ink PDF reopens the file as an editable canvas, at the same view.
+- A new document has no file yet: the first Ctrl+S asks where to save (it starts in Documents).
+
+## 3. How saving works
+
+1. Ctrl+S writes to a temporary file, then replaces the original in one step. A crash or full disk can't leave a half-written PDF.
+2. No backups or older versions are kept: the last save is the file.
+3. If the file is open in another program and locked, Ink PDF says so and offers **Save a copy**.
+4. Closing with unsaved changes asks Save / Don't save / Cancel.
+
+## 4. Limits
+
+- Text boxes are saved as real text (PDF text-box comments), so other readers show them and can select, copy and edit the text. Other readers draw them in Helvetica, so lines can look a little narrower than in Ink PDF. Text that Helvetica can't show (for example Bangla, Greek or emoji) is drawn as a sharp picture inside the text box; the text itself is still there to copy.
+- Equations, graphs and images are saved as image stamps. Other readers show them sharp (600 dpi; pictures keep their own resolution if it is lower) but cannot edit them.
+- If you change an Ink PDF annotation in another app, Ink PDF restores its own copy the next time you save in Ink PDF.
+- Password-protected PDFs open, but are saved without the password.
+- There is no Read Aloud.
+- Text recognition (scans and handwriting) reads English only, and works best on clear print.
+- Very large canvas drawings (over about 5 m a side) use the PDF UserUnit setting; a few old readers ignore it and show them smaller.
+
+## 5. Build from source
+
+Needs Node.js 22 or later.
+
+```powershell
+npm install
+node node_modules/electron/install.js
+npm run build
+npm start
+```
+
+| Command | Does |
+|---|---|
+| `npm run typecheck` | TypeScript check |
+| `npm test` | End-to-end tests of the real app (`tools/e2e.mjs`, 315 checks, then `tools/e2e2.mjs`, 39 checks for the 1.1 features; it borrows the clipboard and restores your text) |
+| `node tools/screenshots.mjs` | Makes the README pictures in `docs\images` from the real app |
+| `npm run test:unit` | Quick checks of safe saving (no app window) |
+| `npm run dist` | Builds `release\Ink-PDF-Setup-<version>.exe` |
+| `python tools/make-icons.py` | Rebuilds `build\icon.png`, `build\icon.ico` and the title-bar logos `build\logo-20..40.png` from `build\logo-4096.png` (needs Pillow) |
+| `node tools/check-dpi.mjs <file.pdf>` | Shows the resolution of saved image stamps |
+
+Test screenshots and saved sample files go to `test-output\`.
+
+The tests also run on Linux under a virtual display (`xvfb-run -a npm test`); the Microsoft Edge screenshots are skipped there. GitHub runs typecheck, build and all tests on Windows for every pull request (`.github/workflows/test.yml`).
