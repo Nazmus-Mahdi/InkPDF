@@ -8,7 +8,7 @@ A Chrome button that saves the page you are reading as a Markdown note in Ink PD
 
 ## Put it in Chrome (once)
 
-1. Install an Ink PDF that has web clips, start it once, and open or create a notes folder.
+1. Install Ink PDF 1.2.0 or later, start it once, and open or create a notes folder.
 2. In Chrome, open `chrome://extensions` and switch on **Developer mode** (top right).
 3. Click **Load unpacked** and pick this `clipper` folder.
 4. Click the puzzle-piece button in Chrome's toolbar and pin **Ink PDF Web Clipper**.
