@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Save to Ink PDF</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main id="note" hidden>
+    <input id="title" type="text" spellcheck="false" aria-label="Note name">
+    <p id="about"></p>
+    <pre id="preview" tabindex="0" aria-label="Preview of the note"></pre>
+    <footer>
+      <span id="where"></span>
+      <button id="save" type="button">Save to Ink PDF</button>
+    </footer>
+  </main>
+  <p id="message" role="status">Reading the page…</p>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

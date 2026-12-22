@@ -233,6 +233,11 @@ export class NotesView {
     }
   }
 
+  /** A web clip was saved in a notes folder: list it. The open note and its unsaved text stay as they are. */
+  async folderChanged(root: string) {
+    if (this.vault?.path === root) await this.refresh();
+  }
+
   private files() {
     return this.entries.filter(e => e.kind !== 'folder').map(e => e.rel);
   }

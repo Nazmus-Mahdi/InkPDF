@@ -9,8 +9,8 @@ Windows PDF reader (Electron) with annotation tools in a hover rail. See README.
 | `npm install` then `node node_modules/electron/install.js` | Setup (npm may block Electron's postinstall) |
 | `npm run typecheck` | Must be clean before finishing |
 | `npm run build` | esbuild bundle to `dist/` |
-| `npm test` | Real-app end-to-end tests: `tools/e2e.mjs` (314 checks), then `tools/e2e2.mjs` (features added in 1.1, and split view reached by menu/button), then `tools/e2e3.mjs` (notes mode and the start screen; `node tools/e2e2.mjs refs` runs one section). Run after every change |
-| `npm run test:unit` | Fast checks of `src/main/fileio.ts` (atomic save) |
+| `npm test` | Real-app end-to-end tests: `tools/e2e.mjs` (314 checks), then `tools/e2e2.mjs` (features added in 1.1, and split view reached by menu/button), then `tools/e2e3.mjs` (notes mode and the start screen; `node tools/e2e2.mjs refs` runs one section), then `tools/e2e4.mjs` (web clips; on Windows CI also in Google Chrome). Run after every change |
+| `npm run test:unit` | Fast checks without the app: atomic save, clean copy, notes model, web clips |
 | `npm run dist` | NSIS installer to `release/` |
 | `node tools/check-dpi.mjs <file.pdf>` | Prints resolution of saved image stamps |
 
@@ -52,6 +52,7 @@ On Linux, run the e2e test as `xvfb-run -a npm test` (Edge screenshots are skipp
 - Notes save themselves 0.8 s after typing (Obsidian's behaviour; PDFs still save only on Ctrl+S, per the owner). `closeWindow` flushes the open note first.
 - Renaming or moving a note rewrites links to it in every note (`relink`, like Obsidian's "Automatically update internal links").
 - PDF links: `[[paper.pdf#page=3]]` (inside the vault) or `[name](file:///…/paper.pdf#page=3)` (outside) open the PDF side at that page (`App.openPdfAt`). Ctrl+Shift+L in a note inserts a link to the page of the PDF being read (`App.activePdf`).
+- Web clips: `clipper/` is a Chrome extension (plain JS, no build; the owner loads it unpacked, no Web Store). `page.js` runs in the tab with `vendor/defuddle.js` (unchanged npm `defuddle` `dist/index.full.js`; new version → update `vendor/LICENSES.md`), `note.js` writes the note, `popup.js` puts it on the clipboard and opens `inkpdf://clip?name=…&hash=<sha256 of the note>`. Main (`src/main/clip.ts`, `takeClip` in `main.ts`, `saveClip` in `vault.ts`) saves only when the clipboard matches the hash (any web page can open an `inkpdf:` link), always as a new file in `clippings` of the most recent notes folder, never raises a window (owner's wish: save quietly), sends `vault:changed` so open windows list it, and quits when it was started only for the clip. Problems show as a Windows notification. The packaged app registers the link at start (`registerClipLinks`), so Ink PDF must have run once; a source copy registers only with `INK_PDF_CLIP_LINKS` (CI).
 - The start screen offers Open PDF, Create PDF, Open notes, Create notes, and lists recent notes folders above recent PDFs.
 
 ## Invariants (break these and saved files go wrong)

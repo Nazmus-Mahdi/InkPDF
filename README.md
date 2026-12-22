@@ -24,6 +24,8 @@ Start Ink PDF and pick **Open notes** or **Create notes**. Your notes are plain 
 
 [[Links]] between notes, linked mentions, tags, checklists, pictures, an outline, Ctrl+O to jump to any note, and links that open a PDF at a page (`[[paper.pdf#page=3]]`). Notes save themselves as you type.
 
+A **Chrome button** saves web pages into your notes: [how to add it](clipper/README.md).
+
 ## New in 1.1
 
 | | |

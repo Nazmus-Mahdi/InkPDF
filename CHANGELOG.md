@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+New:
+- **Save web pages as notes.** A Chrome button (the `clipper` folder) saves the page you are reading, or the part you selected, as a Markdown note in the `clippings` folder of your notes. Ink PDF saves it quietly, even when it is closed. How to add it: `clipper/README.md`.
+- Pictures that a note links from the web (https) show in Reading view.
+
 ## 1.2.0
 
 New:

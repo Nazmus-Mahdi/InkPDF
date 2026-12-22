@@ -41,7 +41,7 @@
     "start": "node tools/build.mjs && electron .",
     "dev": "node tools/build.mjs --dev && electron .",
     "typecheck": "tsc -p .",
-    "test": "node tools/e2e.mjs && node tools/e2e2.mjs && node tools/e2e3.mjs",
+    "test": "node tools/e2e.mjs && node tools/e2e2.mjs && node tools/e2e3.mjs && node tools/e2e4.mjs",
     "test:unit": "node tools/unit.mjs",
     "dist": "node tools/build.mjs && electron-builder --win nsis"
   },

@@ -78,6 +78,24 @@ const M = await import(pathToFileURL(mm).href);
   check('notes that don\'t link the renamed note are left alone', M.relink('Only [[Welcome]]', 'a.md', 'Research/Flood maps.md', 'x.md', files) === null);
 }
 
+// Web clips: the note the extension writes (clipper/note.js) and the link the app reads (src/main/clip.ts).
+const cl = path.join(work, 'clip.mjs');
+await esbuild.build({ entryPoints: [path.join(root, 'src', 'main', 'clip.ts')], outfile: cl, bundle: true, platform: 'node', format: 'esm', logLevel: 'error' });
+const C = await import(pathToFileURL(cl).href);
+const N = await import(pathToFileURL(path.join(root, 'clipper', 'note.js')).href);
+{
+  const now = new Date(2026, 11, 23, 3);
+  const page = { title: 'Rivers\n & rain', url: 'https://x.org/a?b=1#c', author: '', published: 'Nov 3, 2026', markdown: 'Text \ud83c\r\nmore' };
+  const note = N.buildNote(page, now);
+  check('a clip starts with its details and has clean line ends', note === '---\ntitle: Rivers & rain\nsource: https://x.org/a?b=1#c\npublished: 2026-11-03\nclipped: 2026-12-23\n---\n\nText \ufffd\nmore\n', JSON.stringify(note));
+  const vals = ['a: b', '- x', '"q"', '12:30', 'true', 'C #1', '[1] x', 'Plain title', 'জল'].map(N.value);
+  check('details are in quotes only where YAML needs them', vals.join('|') === '"a: b"|"- x"|"\\"q\\""|"12:30"|"true"|"C #1"|"[1] x"|Plain title|জল', vals.join('|'));
+  const clip = C.parseClipLink(await N.clipLink('50% of জল & “rain” ' + '😀'.repeat(200), note));
+  check('the app reads the name and knows the note by its hash', clip?.name.startsWith('50% of জল & “rain” 😀') && !/\ufffd/.test(clip.name) && C.isClip(clip, note) && C.isClip(clip, note.replace(/\n/g, '\r\n')) && !C.isClip(clip, note + 'x'), clip?.name.slice(0, 24));
+  check('other links are not clips', [null, null, null].every((x, i) => C.parseClipLink(['inkpdf://clip?name=a', 'https://clip/?hash=' + clip.hash, 'inkpdf://open?hash=' + clip.hash][i]) === x));
+  check('the link is found among the arguments', C.clipArg(['Ink PDF.exe', '--x', 'inkpdf://clip?a']) === 'inkpdf://clip?a' && C.clipArg(['Ink PDF.exe', 'C:\\a.pdf']) === null);
+}
+
 fs.rmSync(work, { recursive: true, force: true });
 const failed = results.filter(r => !r).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);

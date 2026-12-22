@@ -129,6 +129,7 @@ Notes live in a **notes folder** (Obsidian calls it a vault): a normal folder of
 | Find a note | Ctrl+O: type a few letters, Enter. If nothing matches, Enter creates it |
 | Links panel | On the right: **Linked mentions** (notes that link here), outgoing links, unlinked mentions, the outline of headings and the note's tags |
 | Back and forward | Alt+← and Alt+→, or the arrows above the note |
+| Save web pages | A Chrome button saves the page you are reading as a note in `clippings`, without opening Ink PDF's window. See [clipper/README.md](../clipper/README.md) |
 | Today's note | The calendar button opens (or makes) a note named after today, like `2026-12-22` |
 
 ## 3. How saving works

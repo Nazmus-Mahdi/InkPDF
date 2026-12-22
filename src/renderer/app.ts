@@ -2691,6 +2691,7 @@ export class App {
       wb('fullscreen', 'Exit full screen (Esc)', () => (this.pres?.on ? void this.pres.stop() : this.toggleFullScreen())),
       wb('close', 'Close', () => api.closeWindow(), 'fs-close')));
     api.on('app:theme', (t: string) => localStorage.setItem('ink.theme', t));
+    api.on('vault:changed', (root: string) => void this.nv.folderChanged(root));
 
     window.addEventListener('keydown', e => this.onKey(e, true));
     window.addEventListener('keyup', e => this.onKey(e, false));
