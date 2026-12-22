@@ -314,6 +314,7 @@ export class App {
       openPdf: (p, page) => void this.openPdfAt(p, page),
       activePdf: () => this.activePdf(),
       leave: () => this.leaveNotes(),
+      dirtyChanged: () => this.syncWindow(),
       setTitle: t => {
         this.el.name.textContent = t;
         this.el.name.title = this.nv.vault?.path ?? '';
@@ -395,6 +396,7 @@ export class App {
   }
 
   async openNotesDialog() {
+    if (!(await this.nv.confirmLeave())) return;
     const v = await api.vault.pick();
     if (!v) return;
     this.enterNotes();
@@ -402,6 +404,7 @@ export class App {
   }
 
   async createNotes() {
+    if (!(await this.nv.confirmLeave())) return;
     const name = await promptDialog('Create notes', 'Name of the new notes folder', 'My notes', 'Choose where…');
     if (name === null) return;
     const r = await api.vault.create(name);
@@ -412,6 +415,7 @@ export class App {
   }
 
   private async openRecentVault(p: string) {
+    if (!(await this.nv.confirmLeave())) return;
     const v = await api.vault.openRecent(p);
     if (!v) {
       toast('That notes folder isn’t there any more');
@@ -434,7 +438,7 @@ export class App {
 
   private leaveNotes() {
     if (!this.nv.active) return;
-    void this.nv.flush();
+    // An unsaved note stays as it is (not saved, not lost): back in notes it is still there.
     this.nv.show(false);
     this.root.classList.remove('notes-mode');
     this.el.notesBtn.classList.remove('on');
@@ -585,7 +589,7 @@ export class App {
   /** Tells the main process which files this window has open and whether any has unsaved changes. */
   private syncWindow() {
     api.setFiles(this.tabs.map(t => t.doc?.path ?? '').filter(Boolean));
-    api.setDirty(this.tabs.some(t => t.dirty));
+    api.setDirty(this.tabs.some(t => t.dirty) || !!this.nv?.unsaved);
   }
 
   /** Asks to save a tab with unsaved changes. Resolves false when the user cancels. */
@@ -660,8 +664,11 @@ export class App {
     try {
       // A save or page change may still be running: let it finish first.
       for (let n = 0; this.busy && n < 600; n++) await new Promise(r => setTimeout(r, 100));
-      // Notes save themselves; write the last few keystrokes now.
-      await this.nv.flush();
+      // A note with unsaved changes asks first, like a PDF.
+      if (this.nv.unsaved) {
+        if (!this.nv.active) this.enterNotes();
+        if (!(await this.nv.confirmLeave())) return;
+      }
       for (const t of [...this.tabs]) if (!(await this.confirmClose(t))) return;
       api.closeNow();
     } finally {
