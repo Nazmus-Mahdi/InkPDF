@@ -467,6 +467,70 @@ if (run('handwriting')) {
   await quit(r);
 }
 
+// ---------------------------------------------------------------- split view, the way people reach it
+if (run('split')) {
+  // 1.0.9 greyed the item out with no PDF open (and on infinite canvas), and clicking did nothing.
+  const app0 = await electron.launch({
+    executablePath: createRequire(import.meta.url)('electron'),
+    args: [path.join(root, 'dist', 'main.js')],
+    env: { ...process.env, INK_PDF_USER_DATA: userData },
+  });
+  const w0 = await app0.firstWindow();
+  const errs0 = [];
+  w0.on('pageerror', e => errs0.push(e.message));
+  await w0.setViewportSize({ width: 1280, height: 860 });
+  await w0.waitForFunction(() => window.__app, null, { timeout: 20000 });
+  await w0.waitForTimeout(500);
+  await w0.locator('.titlebar button[title="More options"]').click();
+  await w0.locator('.menu .item', { hasText: 'View' }).click();
+  const item = w0.locator('.menu .item', { hasText: 'Split view' });
+  const enabled = await item.isEnabled();
+  await item.click();
+  await w0.waitForTimeout(300);
+  const msg = await w0.evaluate(() => document.getElementById('toast')?.textContent ?? '');
+  check('with no PDF open, Split view is not greyed out and says what to do', enabled && /Open a PDF first/.test(msg), msg);
+  check('no errors on the start screen', errs0.length === 0, errs0.join(' | '));
+  await app0.evaluate(({ app }) => app.exit(0)).catch(() => {});
+
+  const f = path.join(work, 'split-btn.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), f);
+  const r = await launch(f);
+  const w = r.win;
+  // More → View → Split view, clicked like a person would.
+  await w.locator('.titlebar button[title="More options"]').click();
+  await w.locator('.menu .item', { hasText: 'View' }).click();
+  const it = w.locator('.menu .item', { hasText: 'Split view' });
+  const en = await it.isEnabled();
+  await it.click();
+  await w.waitForSelector('.split-view .pdfViewer .page canvas', { timeout: 15000 });
+  const state = () => w.evaluate(() => ({ open: !!document.querySelector('.split-view'), btn: document.querySelector('.split-btn')?.classList.contains('on'), pages: window.__app.splits.get(window.__app.tab)?.view.pageCount }));
+  const s1 = await state();
+  check('More → View → Split view opens the second view', en && s1.open && s1.pages === 5 && s1.btn, JSON.stringify(s1));
+  await w.screenshot({ path: path.join(out, 'split-view-menu.png') });
+  // The title-bar button closes it and opens it again.
+  await w.locator('.split-btn').click();
+  await w.waitForTimeout(400);
+  const s2 = await state();
+  await w.locator('.split-btn').click();
+  await w.waitForSelector('.split-view .pdfViewer .page canvas', { timeout: 15000 });
+  const s3 = await state();
+  check('the title-bar split button closes and opens it', !s2.open && !s2.btn && s3.open && s3.btn, JSON.stringify({ s2, s3 }));
+  // The right side scrolls with the mouse wheel on its own.
+  const box = await w.locator('.split-view').boundingBox();
+  const top0 = await w.evaluate(() => document.querySelector('.split-view').scrollTop);
+  await w.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await w.mouse.wheel(0, 1200);
+  await w.waitForTimeout(500);
+  const top1 = await w.evaluate(() => document.querySelector('.split-view').scrollTop);
+  check('the right side scrolls with the wheel', top1 > top0 + 300, `${top0} → ${top1}`);
+  // Closing the tab closes split view too (it used to stay on the start screen).
+  await w.keyboard.press('Control+w');
+  await w.waitForTimeout(600);
+  check('closing the tab also closes its split view', await w.evaluate(() => !document.querySelector('.split-view') && !document.querySelector('.tab-pane.split')));
+  check('no errors with split view', r.errors.length === 0, r.errors.slice(0, 3).join(' | '));
+  await quit(r);
+}
+
 fs.writeFileSync(path.join(out, 'e2e2-results.json'), JSON.stringify(results, null, 1));
 const failed = results.filter(x => !x.ok).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);

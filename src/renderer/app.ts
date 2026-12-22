@@ -143,6 +143,8 @@ export class App {
     pageCount: HTMLElement;
     zoomBtn: HTMLButtonElement;
     fitBtn: HTMLButtonElement;
+    /** Split view on/off (title bar). */
+    splitBtn: HTMLButtonElement;
     quick: HTMLDivElement;
     annotBtn: HTMLButtonElement;
     saveBtn: HTMLButtonElement;
@@ -222,6 +224,7 @@ export class App {
       h('div', { class: 'tsep opt' }),
       (this.el.fitBtn = tb('fitPage', 'Fit to page', () => this.toggleFit(), 'opt')),
       tb('rotateRight', 'Rotate page clockwise', () => this.view.rotate(90), 'opt pdf-only'),
+      (this.el.splitBtn = tb('split', 'Split view (Ctrl+\\)', () => void this.toggleSplit(), 'opt pdf-only split-btn')),
     );
 
     this.el.searchBtn = tb('search', 'Find (Ctrl+F)', () => this.openFind(), 'doc-only pdf-only');
@@ -397,6 +400,7 @@ export class App {
     this.root.classList.toggle('is-canvas', !!tab.canvas);
     if (prev && prev !== tab) this.showActive();
     this.renderTabs();
+    this.syncSplitBtn();
   }
 
   /** Brings the title bar up to date with the active tab after a switch. */
@@ -498,6 +502,9 @@ export class App {
   private discardTab(tab: DocTab) {
     if (this.rec?.tab === tab) this.rec.r.cancel(), (this.rec = null), this.audioBar.hide();
     if (this.player.clip && tab.doc?.audio.includes(this.player.clip)) this.closePlayer();
+    this.splits.get(tab)?.close();
+    this.splits.delete(tab);
+    this.syncSplitBtn();
     tab.view.close();
     tab.ann.reset({});
     tab.canvas?.dispose();
@@ -2184,7 +2191,15 @@ export class App {
 
   async toggleSplit() {
     const tab = this.tab;
-    if (!this.doc || this.canvas) return;
+    // Never a silent no-op (in 1.0.9 the item was greyed out here and clicking did nothing).
+    if (!this.doc) {
+      toast('Open a PDF first, then split view shows it twice, side by side', 4000, { label: 'Open PDF', run: () => void this.openDialog() });
+      return;
+    }
+    if (this.canvas) {
+      toast('Split view works with PDF pages. This file is an infinite canvas, which has no pages to show twice.', 4500);
+      return;
+    }
     const cur = this.splits.get(tab);
     if (cur) {
       cur.close();
@@ -2196,6 +2211,14 @@ export class App {
     }
     // The left side changed width: fit its pages again.
     tab.view.setScale(tab.view.scaleValue as any);
+    this.syncSplitBtn();
+  }
+
+  /** The title-bar split button shows whether the active tab is split. */
+  private syncSplitBtn() {
+    const on = this.splits.has(this.tab);
+    this.el.splitBtn.classList.toggle('on', on);
+    this.el.splitBtn.setAttribute('aria-pressed', String(on));
   }
 
   private moreMenu() {
@@ -2260,7 +2283,7 @@ export class App {
   private viewMenu(): MenuItem[] {
     const has = !!this.doc, pdf = has && !this.canvas;
     return [
-      { label: 'Split view', icon: 'twoPage', hint: 'Ctrl+\\', checked: this.splits.has(this.tab) ? true : undefined, disabled: !pdf, action: () => void this.toggleSplit() },
+      { label: 'Split view', icon: 'split', hint: 'Ctrl+\\', checked: this.splits.has(this.tab) ? true : undefined, action: () => void this.toggleSplit() },
       { label: 'Zoom box', icon: 'zoombox', hint: 'Z', disabled: !pdf, action: () => void this.toggleZoomBox() },
       { label: 'Ruler', icon: 'ruler', hint: 'R', checked: this.ruler.visible ? true : undefined, disabled: !has, action: () => this.toggleRuler() },
       { label: 'Reading focus', icon: 'focus', hint: 'F', disabled: !has, action: () => this.focusMenu() },
@@ -2641,7 +2664,8 @@ export class App {
     if (ctrl && e.shiftKey && k === 's') return run(() => void this.saveAs());
     if (ctrl && k === 's') return run(() => void this.save());
     if (ctrl && k === 'p') return run(() => void this.print());
-    if (ctrl && e.key === '\\' && !this.canvas) return run(() => void this.toggleSplit());
+    // e.code too: on some keyboard layouts Ctrl changes the key's character.
+    if (ctrl && (e.key === '\\' || e.code === 'Backslash' || e.code === 'IntlBackslash')) return run(() => void this.toggleSplit());
     if (ctrl && k === 'f' && !this.canvas) return run(() => this.openFind());
     if (e.key === 'F3' && !this.canvas) return run(() => (this.el.findbar.hidden ? this.openFind() : this.runFind(true, e.shiftKey)));
     if (ctrl && (k === '=' || k === '+')) return run(() => this.zoomBy(1));
