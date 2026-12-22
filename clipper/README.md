@@ -2,6 +2,10 @@
 
 A Chrome button that saves the page you are reading as a Markdown note in Ink PDF, in the `clippings` folder of your notes.
 
+| | |
+|:---:|:---:|
+| <img src="../docs/images/web-clip-popup.png" alt="The button's popup over a web page: the note's name, a preview, and Save to Ink PDF" width="420"><br>**Click the button, then Save** | <img src="../docs/images/web-clip-note.png" alt="The saved page as a note in the clippings folder in Ink PDF" width="420"><br>**The page is a note in Ink PDF** |
+
 ## Put it in Chrome (once)
 
 1. Install an Ink PDF that has web clips, start it once, and open or create a notes folder.
