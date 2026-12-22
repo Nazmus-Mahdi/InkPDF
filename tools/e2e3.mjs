@@ -91,8 +91,14 @@ await w.keyboard.type('- [ ] read chapter 2');
 await w.keyboard.press('Enter');
 await w.keyboard.press('Enter');
 await w.keyboard.type('Next: [[Homework]]');
+// No autosave (the owner's wish): the file stays as it was until Ctrl+S.
+await w.waitForTimeout(1500);
+const before = read(lecture);
+const unsavedUi = await w.evaluate(() => ({ status: document.querySelector('.nv-status').textContent, dot: !!document.querySelector('.nv-row.active.dirty') }));
+await w.keyboard.press('Control+s');
 const saved = await waitFor(() => (read(lecture) ?? '').includes('Next: [[Homework]]'), 5000);
-check('typing [[ suggests notes, and the note saves itself to disk', suggested?.startsWith('Welcome') && saved && read(lecture).includes('Hello world, see [[Welcome]] and #exam'), JSON.stringify(read(lecture)));
+check('typing [[ suggests notes; nothing is written until Ctrl+S, which saves', suggested?.startsWith('Welcome') && before === '' && unsavedUi.status === 'Not saved' && unsavedUi.dot && saved && read(lecture).includes('Hello world, see [[Welcome]] and #exam'), JSON.stringify({ before, unsavedUi, after: read(lecture) }));
+check('after saving, the note shows as saved', await w.evaluate(() => document.querySelector('.nv-status').textContent === 'Saved' && !document.querySelector('.nv-row.dirty')));
 check('Enter on an empty list item ends the list, like Obsidian', /read chapter 2\nNext: \[\[Homework\]\]/.test(read(lecture)), JSON.stringify(read(lecture)));
 // Away from the editor, every line shows as it will look (the marks show again on the line being edited).
 await w.evaluate(() => document.activeElement?.blur());
@@ -131,6 +137,7 @@ await w.waitForTimeout(500);
 await w.keyboard.type('Reading list');
 await w.keyboard.press('Enter');
 await w.keyboard.type('Chapter 3 about #exam');
+await w.locator('.nv-save').click();
 const inFolder = path.join(vault, 'Week 1', 'Reading list.md');
 check('new folders, and notes made inside them', await waitFor(() => (read(inFolder) ?? '').includes('Chapter 3')), String(read(inFolder)));
 
@@ -158,6 +165,7 @@ check('Ctrl+O finds a note by a few letters', await w.locator('.nv-row.active', 
 await w.keyboard.press('Control+e');
 await w.waitForTimeout(300);
 await w.locator('.nv-reading input.md-check').first().click();
+await w.keyboard.press('Control+s');
 const ticked = await waitFor(() => (read(lecture) ?? '').includes('- [x] read chapter 2'));
 check('reading view shows the note; ticking a box saves it', ticked && await w.locator('.nv-reading a.md-wikilink', { hasText: 'Start here' }).count() === 1, JSON.stringify(read(lecture)));
 await w.keyboard.press('Control+e');
@@ -185,7 +193,8 @@ await w.locator('.nv-editor .cm-content').click();
 await w.keyboard.press('Control+End');
 await w.keyboard.press('Enter');
 await w.keyboard.press('Control+Shift+l');
-check('Link PDF page puts a link to the page you were reading', await waitFor(() => (read(lecture) ?? '').includes('[[paper.pdf#page=2]]')), JSON.stringify(read(lecture)));
+await w.keyboard.press('Control+s');
+check('Link PDF page puts a link to the page you were reading; the unsaved text waited while the PDF was open', await waitFor(() => (read(lecture) ?? '').includes('[[paper.pdf#page=2]]') && read(lecture).includes('Figure on [[paper.pdf#page=3]]')), JSON.stringify(read(lecture)));
 // Notes keys don't reach the PDF behind them: Ctrl+W must not close its tab.
 await w.keyboard.press('Control+w');
 await w.waitForTimeout(300);
@@ -200,7 +209,52 @@ await w.waitForTimeout(400);
 await w.locator('.nv-editor .cm-content').click();
 await w.keyboard.press('Control+End');
 await w.keyboard.type('line two');
+await w.keyboard.press('Control+s');
 check('a note with Windows line ends keeps them when saved', await waitFor(() => read(crlfNote) === '# Windows note\r\nline one\r\nline two'), JSON.stringify(read(crlfNote)));
+
+// ---------------------------------------------------------------- leaving a note with unsaved changes asks first
+const dialogTitle = () => w.evaluate(() => document.querySelector('dialog[open] h2')?.textContent ?? '');
+await w.locator('.nv-row', { hasText: 'Start here' }).click();
+await w.waitForTimeout(300);
+await w.locator('.nv-editor .cm-content').click();
+await w.keyboard.press('Control+End');
+await w.keyboard.type(' DRAFT');
+const startFile = path.join(vault, 'Start here.md');
+const startBefore = read(startFile);
+await w.locator('.nv-row', { hasText: 'Lecture 1' }).click();
+await w.waitForSelector('dialog[open]');
+const q1 = await dialogTitle();
+await w.locator('dialog[open] .btn', { hasText: 'Cancel' }).click();
+await w.waitForTimeout(300);
+const kept = await w.evaluate(() => ({ active: document.querySelector('.nv-row.active')?.textContent, text: document.querySelector('.nv-editor .cm-content').textContent }));
+check('opening another note with unsaved changes asks; Cancel stays on the note', q1 === 'Save changes to Start here?' && kept.active.includes('Start here') && kept.text.includes('DRAFT') && read(startFile) === startBefore, JSON.stringify({ q1, kept }));
+await w.locator('.nv-row', { hasText: 'Lecture 1' }).click();
+await w.waitForSelector('dialog[open]');
+await w.locator('dialog[open] .btn', { hasText: 'Don’t save' }).click();
+await w.waitForTimeout(400);
+check('Don’t save leaves the file as it was and opens the other note', read(startFile) === startBefore && await w.locator('.nv-row.active', { hasText: 'Lecture 1' }).count() === 1);
+await w.locator('.nv-row', { hasText: 'Start here' }).click();
+await w.waitForTimeout(300);
+check('the discarded change is gone when the note opens again', !(await w.locator('.nv-editor .cm-content').textContent()).includes('DRAFT'));
+await w.locator('.nv-editor .cm-content').click();
+await w.keyboard.press('Control+End');
+await w.keyboard.type(' KEEP');
+await w.locator('.nv-row', { hasText: 'Lecture 1' }).click();
+await w.waitForSelector('dialog[open]');
+await w.locator('dialog[open] .btn.primary', { hasText: 'Save' }).click();
+check('Save in the question writes the note, then opens the other one', await waitFor(() => (read(startFile) ?? '').includes('KEEP')) && await w.locator('.nv-row.active', { hasText: 'Lecture 1' }).count() === 1);
+// Closing the window with an unsaved note asks too (Cancel keeps the window).
+await w.locator('.nv-editor .cm-content').click();
+await w.keyboard.press('Control+End');
+await w.keyboard.type(' unsaved');
+await r.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+await w.waitForSelector('dialog[open]', { timeout: 5000 });
+const q2 = await dialogTitle();
+await w.locator('dialog[open] .btn', { hasText: 'Cancel' }).click();
+await w.waitForTimeout(300);
+check('closing the window with an unsaved note asks to save it', q2 === 'Save changes to Lecture 1?' && !(read(lecture) ?? '').includes(' unsaved'), q2);
+await w.keyboard.press('Control+s');
+await waitFor(() => (read(lecture) ?? '').includes(' unsaved'));
 
 // ---------------------------------------------------------------- delete, and files outside the vault stay out of reach
 // The test machine may have no Recycle Bin: deleting stands in for it.
@@ -225,7 +279,7 @@ const recentRows = await w.locator('.recent-row .rr-name').allTextContents();
 check('the start screen lists the notes folder under Recent notes', recentRows.includes('Course notes'), JSON.stringify(recentRows));
 await w.locator('.recent-row[title$="Course notes"]').click();
 await w.waitForSelector('.nv-row.active', { timeout: 8000 });
-check('opening it again shows the last note', await w.locator('.nv-row.active', { hasText: 'Windows note' }).count() === 1);
+check('opening it again shows the last note', await w.locator('.nv-row.active', { hasText: 'Lecture 1' }).count() === 1);
 check('no errors reopening notes', r.errors.length === 0, r.errors.slice(0, 3).join(' | '));
 await quit(r);
 
