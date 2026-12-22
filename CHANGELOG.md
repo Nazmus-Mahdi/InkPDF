@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+Fixed:
+- **Split view** is never greyed out any more. It has its own button in the title bar, and with no PDF open (or on an infinite canvas) it says why instead of doing nothing. Ctrl+\ also works on keyboards where Ctrl changes the key. Closing a tab closes its split view.
+
 ## 1.1.0
 
 New:
