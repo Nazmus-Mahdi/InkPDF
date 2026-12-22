@@ -12,6 +12,18 @@
 
 <p align="center"><img src="docs/images/hero.png" alt="A paper open in Ink PDF with highlights and handwritten notes" width="860"></p>
 
+## New in 1.2: notes, like Obsidian
+
+Start Ink PDF and pick **Open notes** or **Create notes**. Your notes are plain Markdown files in a folder, so Obsidian opens the same folder too.
+
+<p align="center"><img src="docs/images/notes.png" alt="Notes mode: a file tree of notes, a note with links and checkboxes, and the notes that link to it" width="860"></p>
+
+| | |
+|:---:|:---:|
+| <img src="docs/images/start-screen.png" alt="Start screen with Open PDF, Create PDF, Open notes and Create notes" width="420"><br>**PDF or notes, from the start** | <img src="docs/images/notes-search.png" alt="Search results for a tag across all notes" width="420"><br>**Search all notes, and tags** |
+
+[[Links]] between notes, linked mentions, tags, checklists, pictures, an outline, Ctrl+O to jump to any note, and links that open a PDF at a page (`[[paper.pdf#page=3]]`). Notes save themselves as you type.
+
 ## New in 1.1
 
 | | |
@@ -32,7 +44,7 @@ Plus: shapes, text boxes, comments, ruler, zoom box for small writing, laser poi
 
 ## Install
 
-1. Download `Ink-PDF-Setup-1.1.0.exe` from [Releases](../../releases/latest) and run it.
+1. Download `Ink-PDF-Setup-1.2.0.exe` from [Releases](../../releases/latest) and run it.
 2. If Windows SmartScreen warns, click **More info → Run anyway** (the installer isn't signed).
 
 ## Build from source

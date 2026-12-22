@@ -1972,7 +1972,7 @@ const stubSave = (a, target) => a.evaluate(({ dialog }, t) => { dialog.showSaveD
 
 const newPages = path.join(work, 'new-pages.pdf');
 ({ app, win, errors } = await launchBlank());
-await win.locator('.start button:has-text("New PDF")').click();
+await win.locator('.start button:has-text("Create PDF")').click();
 await win.locator('dialog .card-opt[data-id="pages"]').click();
 await win.locator('dialog .card-opt[data-id="dotted"]').click();
 await win.locator('dialog input[aria-label="Number of pages"]').fill('3');
@@ -2267,7 +2267,7 @@ await app.close();
 
 const canvasFile = path.join(work, 'canvas.pdf');
 ({ app, win, errors } = await launchBlank());
-await win.locator('.start button:has-text("New PDF")').click();
+await win.locator('.start button:has-text("Create PDF")').click();
 await win.locator('dialog .card-opt[data-id="canvas"]').click();
 await win.locator('dialog .card-opt[data-id="grid"]').click();
 await win.locator('dialog button:has-text("Create")').click();

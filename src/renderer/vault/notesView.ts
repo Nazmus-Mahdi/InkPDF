@@ -1,0 +1,1061 @@
+// Notes mode, like Obsidian: a vault (a folder of Markdown files) with a file tree on the left,
+// the note in the middle (live preview or reading view) and its links on the right. Notes are
+// plain .md files, so the same folder opens in Obsidian. Notes save themselves a moment after
+// you stop typing (Ctrl+S saves at once), like Obsidian.
+import { EditorView } from '@codemirror/view';
+import { EditorSelection } from '@codemirror/state';
+import { clear, h, icon } from '../ui/dom';
+import { confirmDialog, promptDialog, showDialog, showMenu, toast, type MenuItem } from '../ui/overlay';
+import { createEditor } from './editor';
+import { renderNote, toggleTask } from './reading';
+import { backlinks, fuzzyScore, makeNote, noteName, relink, resolveLink, search, tagCounts, unlinkedMentions, type NoteInfo } from './model';
+
+type VaultEntry = Awaited<ReturnType<typeof window.ink.vault.list>>[number];
+const vapi = () => window.ink.vault;
+
+export interface NotesHost {
+  /** Opens a PDF in the PDF side of the app, at a page. */
+  openPdf(path: string, page?: number): void;
+  /** The PDF tab being read, for "Link to the PDF page". */
+  activePdf(): { path: string; name: string; page: number } | null;
+  /** Back to the PDFs. */
+  leave(): void;
+  setTitle(title: string): void;
+}
+
+interface Current {
+  path: string;
+  rel: string;
+  saved: string;
+  text: string;
+  timer: number;
+  /** The file used Windows line ends (\r\n): they are kept when saving. */
+  crlf: boolean;
+}
+
+/** The editor works with \n line ends. */
+const lf = (t: string) => t.replace(/\r\n?/g, '\n');
+
+const SAVE_DELAY = 800;
+
+export class NotesView {
+  readonly el: HTMLElement;
+  vault: { path: string; name: string } | null = null;
+  private entries: VaultEntry[] = [];
+  private index = new Map<string, NoteInfo>();
+  private cur: Current | null = null;
+  private editor: EditorView;
+  private mode: 'edit' | 'read' = 'edit';
+  private back: string[] = [];
+  private fwd: string[] = [];
+  private expanded = new Set<string>();
+  private selectedDir = '';
+  private leftTab: 'files' | 'search' | 'tags' = 'files';
+  private rightOpen = localStorage.getItem('ink.notes.right') !== '0';
+  private urls = new Map<string, string>();
+  private loading = false;
+
+  private ui = {} as {
+    left: HTMLElement; tree: HTMLElement; searchBox: HTMLInputElement; results: HTMLElement; tags: HTMLElement;
+    vaultName: HTMLElement; tabs: Record<string, HTMLButtonElement>; panels: Record<string, HTMLElement>;
+    main: HTMLElement; crumbs: HTMLElement; title: HTMLInputElement; editorHost: HTMLElement; reading: HTMLElement;
+    empty: HTMLElement; doc: HTMLElement; modeBtn: HTMLButtonElement; backBtn: HTMLButtonElement; fwdBtn: HTMLButtonElement;
+    right: HTMLElement; rightBtn: HTMLButtonElement; status: HTMLElement; picture: HTMLElement;
+  };
+
+  constructor(private host: NotesHost) {
+    const ui = this.ui;
+    const tb = (name: string, title: string, fn: (e: MouseEvent) => void, cls = '') =>
+      h('button', { type: 'button', class: 'nb ' + cls, title, 'aria-label': title, onclick: fn }, icon(name, 17));
+
+    // ---------------------------------------------------------------- left: files, search, tags
+    ui.tabs = {
+      files: tb('files', 'Files', () => this.showLeft('files'), 'on'),
+      search: tb('search', 'Search (Ctrl+Shift+F)', () => this.showLeft('search')),
+      tags: tb('tags', 'Tags', () => this.showLeft('tags')),
+    };
+    ui.tree = h('div', { class: 'nv-tree', role: 'tree', 'aria-label': 'Notes' });
+    ui.searchBox = h('input', { type: 'search', class: 'nv-search-in', placeholder: 'Search notes, #tag, path:folder', spellcheck: false, 'aria-label': 'Search notes' });
+    ui.searchBox.addEventListener('input', () => this.runSearch());
+    ui.searchBox.addEventListener('keydown', e => { if (e.key === 'Enter') (ui.results.querySelector('.nv-hit') as HTMLElement | null)?.click(); });
+    ui.results = h('div', { class: 'nv-results' });
+    ui.tags = h('div', { class: 'nv-tags' });
+    ui.panels = {
+      files: h('div', { class: 'nv-panel' },
+        h('div', { class: 'nv-actions' },
+          tb('newNote', 'New note (Ctrl+N)', () => void this.newNote()),
+          tb('folderPlus', 'New folder', () => void this.newFolder()),
+          tb('calendar', 'Today’s note', () => void this.dailyNote()),
+          tb('collapse', 'Collapse all', () => { this.expanded.clear(); this.saveExpanded(); this.renderTree(); }),
+        ),
+        ui.tree),
+      search: h('div', { class: 'nv-panel', hidden: true }, h('div', { class: 'nv-searchbar' }, icon('search', 15), ui.searchBox), ui.results),
+      tags: h('div', { class: 'nv-panel', hidden: true }, ui.tags),
+    };
+    ui.vaultName = h('button', { type: 'button', class: 'nv-vault', title: 'Notes folder', onclick: (e: MouseEvent) => this.vaultMenu(e.currentTarget as HTMLElement) });
+    ui.left = h('aside', { class: 'nv-left' },
+      h('div', { class: 'nv-tabs', role: 'tablist' }, ui.tabs.files, ui.tabs.search, ui.tabs.tags),
+      ui.panels.files, ui.panels.search, ui.panels.tags,
+      ui.vaultName,
+    );
+    // Drop on the empty part of the tree: move to the vault's top folder.
+    ui.tree.addEventListener('dragover', e => { e.preventDefault(); });
+    ui.tree.addEventListener('drop', e => {
+      if ((e.target as HTMLElement).closest('.nv-row')) return;
+      e.preventDefault();
+      const from = e.dataTransfer?.getData('text/x-ink-note');
+      if (from) void this.moveInto(from, '');
+    });
+
+    // ---------------------------------------------------------------- middle: the note
+    ui.backBtn = tb('backArrow', 'Back (Alt+←)', () => void this.go(-1));
+    ui.fwdBtn = tb('arrow', 'Forward (Alt+→)', () => void this.go(1));
+    ui.crumbs = h('div', { class: 'nv-crumbs' });
+    ui.modeBtn = tb('reading', 'Reading view (Ctrl+E)', () => this.toggleMode());
+    ui.rightBtn = tb('panelRight', 'Links and outline', () => this.toggleRight(), this.rightOpen ? 'on' : '');
+    const linkPdf = tb('link', 'Link to the PDF page you are reading', () => this.linkPdfPage(), 'nv-linkpdf');
+    const more = tb('more', 'More', e => this.noteMenu(e.currentTarget as HTMLElement));
+    ui.title = h('input', { class: 'nv-title', type: 'text', spellcheck: false, 'aria-label': 'Note name' });
+    ui.title.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); this.editor.focus(); }
+      if (e.key === 'Escape') { ui.title.value = this.cur ? noteName(this.cur.rel) : ''; this.editor.focus(); }
+    });
+    ui.title.addEventListener('change', () => void this.renameCurrent(ui.title.value));
+    ui.editorHost = h('div', { class: 'nv-editor' });
+    ui.reading = h('div', { class: 'nv-reading markdown', hidden: true });
+    ui.reading.addEventListener('click', e => this.readingClick(e));
+    ui.picture = h('div', { class: 'nv-picture', hidden: true });
+    ui.doc = h('div', { class: 'nv-doc' }, ui.title, ui.editorHost, ui.reading, ui.picture);
+    ui.empty = h('div', { class: 'nv-empty' },
+      h('div', { class: 'nv-empty-ico' }, icon('notebook', 34)),
+      h('p', {}, 'No note open'),
+      h('div', { class: 'nv-empty-actions' },
+        h('button', { type: 'button', class: 'btn primary', onclick: () => void this.newNote() }, icon('newNote', 16), 'New note'),
+        h('button', { type: 'button', class: 'btn', onclick: () => void this.dailyNote() }, icon('calendar', 16), 'Today’s note'),
+        h('button', { type: 'button', class: 'btn', onclick: () => this.quickSwitcher() }, icon('search', 16), 'Find a note'),
+      ),
+      h('p', { class: 'nv-empty-hint' }, 'Ctrl+N new note · Ctrl+O find a note · Ctrl+Shift+F search all notes'),
+    );
+    ui.status = h('span', { class: 'nv-status', 'aria-live': 'polite' });
+    ui.main = h('section', { class: 'nv-main' },
+      h('div', { class: 'nv-head' }, ui.backBtn, ui.fwdBtn, ui.crumbs, ui.status, linkPdf, ui.modeBtn, more, ui.rightBtn),
+      h('div', { class: 'nv-scroll' }, ui.doc, ui.empty),
+    );
+
+    // ---------------------------------------------------------------- right: links and outline
+    ui.right = h('aside', { class: 'nv-right' });
+
+    this.el = h('div', { class: 'notes-ws', hidden: true }, ui.left, ui.main, ui.right);
+    this.el.classList.toggle('right-closed', !this.rightOpen);
+    this.editor = createEditor(ui.editorHost, {
+      openLink: (t, sub, newPane) => void this.openLink(t, sub, newPane),
+      linkTargets: () => this.linkTargets(),
+      imageUrl: t => this.imageUrl(t),
+      changed: text => this.changed(text),
+      pasteImage: f => this.pasteImage(f),
+    }, () => (t: string) => this.resolve(t) !== null);
+    this.editor.dom.addEventListener('ink-tag', e => this.searchFor('tag:' + (e as CustomEvent).detail));
+    this.showDoc(false);
+  }
+
+  get active() { return !this.el.hidden; }
+
+  show(on: boolean) {
+    this.el.hidden = !on;
+    if (on) this.updateTitle();
+  }
+
+  // ================================================================== vault
+
+  async open(v: { path: string; name: string }) {
+    await this.flush();
+    this.vault = v;
+    this.cur = null;
+    this.back = [];
+    this.fwd = [];
+    this.selectedDir = '';
+    try {
+      this.expanded = new Set(JSON.parse(localStorage.getItem('ink.notes.expanded.' + v.path) ?? '[]'));
+    } catch {
+      this.expanded = new Set();
+    }
+    this.ui.vaultName.replaceChildren(icon('folder', 15), h('span', {}, v.name), icon('chevronDown', 13));
+    this.ui.vaultName.title = v.path;
+    await this.refresh();
+    this.showDoc(false);
+    // Open the last note of this vault, or Welcome.
+    const last = localStorage.getItem('ink.notes.last.' + v.path);
+    const first = (last && this.entries.find(e => e.path === last)) || this.entries.find(e => e.kind === 'note' && /^welcome\.md$/i.test(e.rel));
+    if (first) await this.openNote(first.path);
+    this.updateTitle();
+  }
+
+  /** Reads the folder again: file tree and every note (for links, tags and search). */
+  async refresh() {
+    if (!this.vault) return;
+    const [entries, notes] = await Promise.all([vapi().list(this.vault.path), vapi().readNotes(this.vault.path)]);
+    this.entries = entries.sort((a, b) => a.rel.localeCompare(b.rel, undefined, { numeric: true, sensitivity: 'base' }));
+    const relOf = new Map(entries.map(e => [e.path, e.rel]));
+    this.index = new Map();
+    for (const n of notes) {
+      const rel = relOf.get(n.path);
+      if (rel) this.index.set(rel, makeNote(n.path, rel, n.text, n.mtime));
+    }
+    // The open note's own unsaved text wins over what's on disk.
+    if (this.cur) this.index.set(this.cur.rel, makeNote(this.cur.path, this.cur.rel, this.cur.text));
+    this.renderTree();
+    this.renderTags();
+    if (this.leftTab === 'search') this.runSearch();
+    this.renderRight();
+  }
+
+  /** Back from another app: pick up notes changed outside (Obsidian, Explorer). */
+  async onFocus() {
+    if (!this.vault || !this.active || this.loading) return;
+    const c = this.cur;
+    await this.refresh();
+    if (c && c === this.cur && c.text === c.saved) {
+      try {
+        const now = lf((await vapi().read(c.path)).text);
+        if (now !== c.saved) {
+          c.saved = c.text = now;
+          this.setEditorText(now);
+          this.renderReading();
+        }
+      } catch {
+        // Deleted or moved outside the app.
+        if (!this.entries.some(e => e.path === c.path)) {
+          this.cur = null;
+          this.showDoc(false);
+          this.updateTitle();
+        }
+      }
+    }
+  }
+
+  private files() {
+    return this.entries.filter(e => e.kind !== 'folder').map(e => e.rel);
+  }
+
+  private resolve(target: string, from = this.cur?.rel ?? '') {
+    return resolveLink(target, from, this.files());
+  }
+
+  private entry(rel: string) {
+    return this.entries.find(e => e.rel === rel) ?? null;
+  }
+
+  // ================================================================== opening and saving
+
+  async openNote(path: string, opts: { line?: number; heading?: string; record?: boolean } = {}) {
+    const e = this.entries.find(x => x.path === path);
+    if (!e || !this.vault) return;
+    if (e.kind === 'pdf') return this.host.openPdf(path);
+    await this.flush();
+    if (opts.record !== false && this.cur && this.cur.path !== path) {
+      this.back.push(this.cur.path);
+      this.fwd = [];
+    }
+    if (e.kind === 'image' || e.kind === 'file') {
+      this.cur = null;
+      this.showPicture(e);
+      return;
+    }
+    this.loading = true;
+    try {
+      const raw = (await vapi().read(path)).text;
+      const text = lf(raw);
+      this.cur = { path, rel: e.rel, saved: text, text, timer: 0, crlf: raw.includes('\r\n') };
+      this.index.set(e.rel, makeNote(path, e.rel, text, e.mtime));
+      localStorage.setItem('ink.notes.last.' + this.vault.path, path);
+      this.selectedDir = e.rel.includes('/') ? e.rel.slice(0, e.rel.lastIndexOf('/')) : '';
+      // Show the note's folder in the tree.
+      const parts = e.rel.split('/');
+      for (let i = 1; i < parts.length; i++) this.expanded.add(parts.slice(0, i).join('/'));
+      this.ui.picture.hidden = true;
+      this.setEditorText(text);
+      this.showDoc(true);
+      this.ui.title.value = e.name.replace(/\.(md|markdown)$/i, '');
+      this.renderReading();
+      this.renderTree();
+      this.renderRight();
+      this.updateCrumbs();
+      this.updateTitle();
+      this.updateNav();
+      let line = opts.line;
+      if (opts.heading) {
+        const hd = this.index.get(e.rel)?.headings.find(x => x.text.toLowerCase() === opts.heading!.toLowerCase());
+        if (hd) line = hd.line;
+      }
+      if (line !== undefined) this.goToLine(line);
+    } catch (err: any) {
+      toast('Can’t open this note: ' + (err?.message ?? err), 4000);
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  private setEditorText(text: string) {
+    const v = this.editor;
+    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text }, selection: EditorSelection.cursor(0), scrollIntoView: true });
+    // A new note's history starts here: Undo can't bring back the previous note.
+    v.setState(v.state);
+  }
+
+  private goToLine(line: number) {
+    const doc = this.editor.state.doc;
+    const l = doc.line(Math.min(Math.max(1, line + 1), doc.lines));
+    this.editor.dispatch({ selection: EditorSelection.cursor(l.from), effects: EditorView.scrollIntoView(l.from, { y: 'start', yMargin: 40 }) });
+    if (this.mode === 'edit') this.editor.focus();
+  }
+
+  private changed(text: string) {
+    const c = this.cur;
+    if (!c || this.loading) return;
+    c.text = text;
+    clearTimeout(c.timer);
+    this.status('');
+    c.timer = setTimeout(() => void this.save(c), SAVE_DELAY) as unknown as number;
+  }
+
+  private async save(c: Current) {
+    clearTimeout(c.timer);
+    if (c.text === c.saved) return;
+    const text = c.text;
+    const r = await vapi().write(c.path, c.crlf ? text.replace(/\n/g, '\r\n') : text);
+    if (!r.ok) {
+      this.status('Not saved');
+      toast('Couldn’t save the note: ' + r.error, 5000);
+      return;
+    }
+    c.saved = text;
+    if (c === this.cur) this.status('Saved');
+    this.index.set(c.rel, makeNote(c.path, c.rel, text));
+    this.renderTags();
+    this.renderRight();
+  }
+
+  /** Saves the open note now (before switching notes, leaving, closing the window). */
+  async flush() {
+    if (this.cur) await this.save(this.cur);
+  }
+
+  /** True while the open note has changes that aren't on disk yet. */
+  get unsaved() {
+    return !!this.cur && this.cur.text !== this.cur.saved;
+  }
+
+  private status(t: string) {
+    this.ui.status.textContent = t;
+  }
+
+  private showDoc(on: boolean) {
+    this.ui.doc.hidden = !on;
+    this.ui.empty.hidden = on;
+    this.ui.title.hidden = !on;
+    this.ui.editorHost.hidden = !on || this.mode === 'read';
+    this.ui.reading.hidden = !on || this.mode === 'edit';
+    if (!on) {
+      this.ui.crumbs.replaceChildren();
+      this.status('');
+      this.renderRight();
+    }
+    this.updateNav();
+  }
+
+  private showPicture(e: VaultEntry) {
+    this.ui.doc.hidden = false;
+    this.ui.empty.hidden = true;
+    this.ui.title.hidden = true;
+    this.ui.editorHost.hidden = true;
+    this.ui.reading.hidden = true;
+    this.ui.picture.hidden = false;
+    clear(this.ui.picture);
+    if (e.kind === 'image') {
+      const img = h('img', { alt: e.name });
+      void this.imageUrl(e.rel).then(u => { if (u) img.src = u; });
+      this.ui.picture.append(img);
+    } else {
+      this.ui.picture.append(h('p', {}, `${e.name} isn’t a note.`), h('button', { type: 'button', class: 'btn', onclick: () => void vapi().show(e.path) }, 'Show in folder'));
+    }
+    this.ui.crumbs.replaceChildren(h('span', {}, e.rel));
+    this.renderRight();
+  }
+
+  private updateTitle() {
+    if (!this.active) return;
+    const n = this.cur ? noteName(this.cur.rel) : this.vault?.name ?? 'Notes';
+    this.host.setTitle(n);
+  }
+
+  private updateCrumbs() {
+    const c = this.cur;
+    if (!c) return;
+    const parts = c.rel.split('/');
+    this.ui.crumbs.replaceChildren(...parts.slice(0, -1).flatMap(p => [h('span', { class: 'dim' }, p), h('span', { class: 'sep' }, '/')]), h('span', {}, noteName(c.rel)));
+  }
+
+  private updateNav() {
+    this.ui.backBtn.disabled = !this.back.length;
+    this.ui.fwdBtn.disabled = !this.fwd.length;
+  }
+
+  async go(dir: -1 | 1) {
+    const from = dir < 0 ? this.back : this.fwd, to = dir < 0 ? this.fwd : this.back;
+    while (from.length) {
+      const p = from.pop()!;
+      if (!this.entries.some(e => e.path === p)) continue;
+      if (this.cur) to.push(this.cur.path);
+      await this.openNote(p, { record: false });
+      break;
+    }
+    this.updateNav();
+  }
+
+  // ================================================================== reading view
+
+  toggleMode() {
+    this.mode = this.mode === 'edit' ? 'read' : 'edit';
+    this.ui.modeBtn.classList.toggle('on', this.mode === 'read');
+    this.ui.modeBtn.replaceChildren(icon(this.mode === 'read' ? 'edit' : 'reading', 17));
+    this.ui.modeBtn.title = this.mode === 'read' ? 'Edit (Ctrl+E)' : 'Reading view (Ctrl+E)';
+    if (this.cur) {
+      this.renderReading();
+      this.showDoc(true);
+      if (this.mode === 'edit') this.editor.focus();
+    }
+  }
+
+  private renderReading() {
+    if (this.mode !== 'read' || !this.cur) return;
+    this.ui.reading.innerHTML = renderNote(this.cur.text, { exists: t => this.resolve(t) !== null });
+    for (const img of this.ui.reading.querySelectorAll<HTMLImageElement>('img[data-embed]')) {
+      void this.imageUrl(img.dataset.embed!).then(u => { if (u) img.src = u; else img.replaceWith(h('span', { class: 'md-missing' }, `Can’t find ${img.dataset.embed}`)); });
+    }
+  }
+
+  private readingClick(e: MouseEvent) {
+    const el = e.target as HTMLElement;
+    const check = el.closest('input.md-check') as HTMLInputElement | null;
+    if (check && this.cur) {
+      const text = toggleTask(this.cur.text, Number(check.dataset.task));
+      this.setEditorText(text);
+      this.changed(text);
+      this.renderReading();
+      return;
+    }
+    const wl = el.closest('.md-wikilink') as HTMLElement | null;
+    if (wl) {
+      e.preventDefault();
+      void this.openLink(wl.dataset.target ?? '', wl.dataset.sub ?? '', e.ctrlKey);
+      return;
+    }
+    const ml = el.closest('.md-mdlink') as HTMLElement | null;
+    if (ml?.dataset.href) {
+      e.preventDefault();
+      const href = ml.dataset.href;
+      const hash = href.indexOf('#');
+      let target = hash >= 0 ? href.slice(0, hash) : href;
+      try { target = decodeURIComponent(target); } catch {}
+      void this.openLink(target, hash >= 0 ? href.slice(hash + 1) : '', e.ctrlKey);
+      return;
+    }
+    const tag = el.closest('.md-tag') as HTMLElement | null;
+    if (tag) this.searchFor('tag:' + tag.dataset.tag);
+  }
+
+  // ================================================================== links
+
+  /** Opens what a link points at: a note (creating it when it doesn't exist yet), a PDF page, a picture. */
+  async openLink(target: string, sub: string, _newPane = false) {
+    if (!this.vault) return;
+    // A link to a PDF outside the vault: file:///C:/…/paper.pdf#page=3
+    if (/^file:/i.test(target)) {
+      try {
+        const u = new URL(target + (sub ? '#' + sub : ''));
+        let p = decodeURIComponent(u.pathname);
+        if (/^\/[a-z]:\//i.test(p)) p = p.slice(1).replace(/\//g, '\\');
+        if (/\.pdf$/i.test(p)) this.host.openPdf(p, pageOf(sub));
+      } catch {}
+      return;
+    }
+    // [[#Heading]] inside the same note.
+    if (!target && sub && this.cur) return this.openNote(this.cur.path, { heading: sub, record: false });
+    const rel = this.resolve(target);
+    if (rel) {
+      const e = this.entry(rel)!;
+      if (e.kind === 'pdf') return this.host.openPdf(e.path, pageOf(sub));
+      return this.openNote(e.path, { heading: sub && !sub.startsWith('^') ? sub : undefined });
+    }
+    if (/\.[a-z0-9]{2,5}$/i.test(target) && !/\.md$/i.test(target)) {
+      toast(`Can’t find ${target} in this notes folder`);
+      return;
+    }
+    // Like Obsidian: clicking a link to a note that doesn't exist yet creates it.
+    const clean = target.replace(/\.md$/i, '');
+    const dir = clean.includes('/') ? clean.slice(0, clean.lastIndexOf('/')) : '';
+    const r = await vapi().createNote(this.join(dir), clean.split('/').pop()!, '');
+    if (!r.ok) return void toast('Couldn’t create the note: ' + r.error, 4000);
+    await this.refresh();
+    await this.openNote(r.value);
+  }
+
+  private linkTargets() {
+    const out: { insert: string; label: string; detail: string }[] = [];
+    const files = this.files();
+    for (const e of this.entries) {
+      if (e.kind === 'folder' || e.kind === 'file') continue;
+      const name = e.kind === 'note' ? noteName(e.rel) : e.rel.split('/').pop()!;
+      // The shortest text that still finds this file.
+      const insert = resolveLink(name, this.cur?.rel ?? '', files) === e.rel ? name : e.kind === 'note' ? e.rel.replace(/\.(md|markdown)$/i, '') : e.rel;
+      out.push({ insert, label: name, detail: e.rel.includes('/') ? e.rel.slice(0, e.rel.lastIndexOf('/')) : '' });
+    }
+    return out;
+  }
+
+  private async imageUrl(target: string): Promise<string | null> {
+    const rel = this.resolve(target);
+    const e = rel ? this.entry(rel) : null;
+    if (!e || e.kind !== 'image') return null;
+    const key = e.path + '|' + e.mtime;
+    const have = this.urls.get(key);
+    if (have) return have;
+    const bytes = await vapi().readBytes(e.path);
+    if (!bytes) return null;
+    const ext = e.name.split('.').pop()!.toLowerCase();
+    const type = ext === 'svg' ? 'image/svg+xml' : ext === 'jpg' ? 'image/jpeg' : 'image/' + ext;
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
+    this.urls.set(key, url);
+    return url;
+  }
+
+  private async pasteImage(file: File): Promise<string | null> {
+    if (!this.cur || !this.vault) return null;
+    const ext = (file.type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace('svg+xml', 'svg');
+    const d = new Date();
+    const stem = `Pasted image ${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+    const r = await vapi().saveAttachment(this.join(this.dirOf(this.cur.rel)), stem, ext, new Uint8Array(await file.arrayBuffer()));
+    if (!r.ok) {
+      toast('Couldn’t save the picture: ' + r.error, 4000);
+      return null;
+    }
+    await this.refresh();
+    const name = r.value.split(/[\\/]/).pop()!;
+    return `![[${name}]]`;
+  }
+
+  /** Inserts a link to the page of the PDF being read (Ctrl+Shift+L). */
+  linkPdfPage() {
+    const p = this.host.activePdf();
+    if (!this.cur) return void toast('Open a note first');
+    if (!p) return void toast('Open a PDF first: the link goes to the page you are reading');
+    const root = this.vault!.path;
+    const inVault = p.path.toLowerCase().startsWith(root.toLowerCase() + (root.includes('\\') ? '\\' : '/'));
+    let text: string;
+    if (inVault) {
+      const rel = p.path.slice(root.length + 1).replace(/\\/g, '/');
+      const name = rel.split('/').pop()!;
+      const target = this.resolve(name) === rel ? name : rel;
+      text = `[[${target}#page=${p.page}]]`;
+    } else {
+      const url = 'file:///' + p.path.replace(/\\/g, '/').replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/').replace(/^([a-z])%3A/i, '$1:');
+      text = `[${p.name.replace(/\.pdf$/i, '')}, page ${p.page}](${url}#page=${p.page})`;
+    }
+    if (this.mode === 'read') this.toggleMode();
+    this.editor.dispatch(this.editor.state.replaceSelection(text));
+    this.editor.focus();
+  }
+
+  // ================================================================== create, rename, move, delete
+
+  private join(dir: string) {
+    return dir ? this.vault!.path + sep(this.vault!.path) + dir.replace(/\//g, sep(this.vault!.path)) : this.vault!.path;
+  }
+  private dirOf(rel: string) {
+    return rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+  }
+
+  async newNote(dir = this.selectedDir) {
+    if (!this.vault) return;
+    const r = await vapi().createNote(this.join(dir), 'Untitled', '');
+    if (!r.ok) return void toast('Couldn’t create the note: ' + r.error, 4000);
+    await this.refresh();
+    await this.openNote(r.value);
+    if (this.mode === 'read') this.toggleMode();
+    // Like Obsidian: the name is selected, so typing names the note.
+    this.ui.title.focus();
+    this.ui.title.select();
+  }
+
+  async newFolder(dir = this.selectedDir) {
+    if (!this.vault) return;
+    const name = await promptDialog('New folder', 'Folder name', 'New folder', 'Create');
+    if (name === null) return;
+    const r = await vapi().createFolder(this.join(dir), name);
+    if (!r.ok) return void toast('Couldn’t create the folder: ' + r.error, 4000);
+    const rel = (dir ? dir + '/' : '') + r.value.split(/[\\/]/).pop();
+    this.expanded.add(rel);
+    if (dir) this.expanded.add(dir);
+    this.selectedDir = rel;
+    this.saveExpanded();
+    await this.refresh();
+  }
+
+  /** Today's note, named like Obsidian's daily notes (2026-12-22). */
+  async dailyNote() {
+    if (!this.vault) return;
+    const d = new Date();
+    const name = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const have = this.resolve(name);
+    if (have) return this.openNote(this.entry(have)!.path);
+    const r = await vapi().createNote(this.vault.path, name, '');
+    if (!r.ok) return void toast('Couldn’t create today’s note: ' + r.error, 4000);
+    await this.refresh();
+    await this.openNote(r.value);
+  }
+
+  private async renameCurrent(name: string) {
+    const c = this.cur;
+    if (!c) return;
+    const clean = name.replace(/[\\/:*?"<>|#^[\]]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!clean || clean === noteName(c.rel)) {
+      this.ui.title.value = noteName(c.rel);
+      return;
+    }
+    const dir = this.dirOf(c.rel);
+    await this.move(c.rel, (dir ? dir + '/' : '') + clean + '.md');
+  }
+
+  /** Renames or moves a note, file or folder, and updates links to it in every note. */
+  private async move(oldRel: string, newRel: string) {
+    if (!this.vault || oldRel === newRel) return;
+    await this.flush();
+    const e = this.entry(oldRel);
+    if (!e) return;
+    const filesBefore = this.files();
+    // Every file that moves (a folder takes its contents along).
+    const moved = e.kind === 'folder'
+      ? this.entries.filter(x => x.kind !== 'folder' && x.rel.startsWith(oldRel + '/')).map(x => [x.rel, newRel + x.rel.slice(oldRel.length)] as const)
+      : [[oldRel, newRel] as const];
+    const r = await vapi().move(e.path, this.join(newRel));
+    if (!r.ok) {
+      toast(r.error, 4000);
+      if (this.cur && this.cur.rel === oldRel) this.ui.title.value = noteName(oldRel);
+      return;
+    }
+    // Keep links working, like Obsidian's "Automatically update internal links".
+    let changed = 0;
+    const movedMap = new Map(moved);
+    for (const n of this.index.values()) {
+      const fromNow = movedMap.get(n.rel) ?? n.rel;
+      let text = n.text;
+      for (const [a, b] of moved) {
+        // Links are resolved from the note's old place, against the files before the move.
+        const next = relink(text, n.rel, a, b, filesBefore);
+        if (next !== null) text = next;
+      }
+      if (text !== n.text) {
+        const path = this.join(fromNow);
+        const w = await vapi().write(path, text);
+        if (w.ok) changed++;
+        if (this.cur && this.cur.rel === n.rel) this.cur.saved = this.cur.text = text;
+      }
+    }
+    if (this.cur) {
+      const now = movedMap.get(this.cur.rel);
+      if (now) {
+        this.cur.rel = now;
+        this.cur.path = this.join(now);
+        localStorage.setItem('ink.notes.last.' + this.vault.path, this.cur.path);
+      }
+    }
+    this.back = this.back.map(p => this.repath(p, moved));
+    this.fwd = this.fwd.map(p => this.repath(p, moved));
+    if (e.kind === 'folder') {
+      this.expanded = new Set([...this.expanded].map(x => (x === oldRel || x.startsWith(oldRel + '/') ? newRel + x.slice(oldRel.length) : x)));
+      this.saveExpanded();
+    }
+    await this.refresh();
+    if (this.cur) {
+      this.setEditorTextKeep(this.cur.text);
+      this.ui.title.value = noteName(this.cur.rel);
+      this.updateCrumbs();
+      this.updateTitle();
+      this.renderReading();
+    }
+    if (changed) toast(`Updated links in ${changed === 1 ? '1 note' : changed + ' notes'}`);
+  }
+
+  private repath(p: string, moved: readonly (readonly [string, string])[]) {
+    for (const [a, b] of moved) if (p === this.join(a)) return this.join(b);
+    return p;
+  }
+
+  /** Replaces the editor's text only if it differs (keeps the cursor otherwise). */
+  private setEditorTextKeep(text: string) {
+    if (this.editor.state.doc.toString() === text) return;
+    const head = Math.min(this.editor.state.selection.main.head, text.length);
+    this.loading = true;
+    this.editor.dispatch({ changes: { from: 0, to: this.editor.state.doc.length, insert: text }, selection: EditorSelection.cursor(head) });
+    this.loading = false;
+  }
+
+  private async moveInto(fromRel: string, dir: string) {
+    const e = this.entry(fromRel);
+    if (!e) return;
+    const name = fromRel.split('/').pop()!;
+    const to = (dir ? dir + '/' : '') + name;
+    if (to === fromRel || (e.kind === 'folder' && (dir === fromRel || dir.startsWith(fromRel + '/')))) return;
+    if (dir) this.expanded.add(dir);
+    await this.move(fromRel, to);
+  }
+
+  private async renameEntry(e: VaultEntry) {
+    const isNote = e.kind === 'note';
+    const cur = isNote ? noteName(e.rel) : e.name;
+    const name = await promptDialog(e.kind === 'folder' ? 'Rename folder' : isNote ? 'Rename note' : 'Rename file', 'Name', cur, 'Rename');
+    if (name === null || !name.trim() || name.trim() === cur) return;
+    const dir = this.dirOf(e.rel);
+    await this.move(e.rel, (dir ? dir + '/' : '') + name.trim().replace(/[\\/:*?"<>|]/g, ' ') + (isNote ? '.md' : ''));
+  }
+
+  private async trashEntry(e: VaultEntry) {
+    const what = e.kind === 'folder' ? `the folder “${e.name}” and everything in it` : `“${e.kind === 'note' ? noteName(e.rel) : e.name}”`;
+    if (!(await confirmDialog('Delete?', `Move ${what} to the Recycle Bin? You can restore it from there.`, 'Delete'))) return;
+    await this.flush();
+    const r = await vapi().trash(e.path);
+    if (!r.ok) return void toast('Couldn’t delete: ' + r.error, 4000);
+    if (this.cur && (this.cur.rel === e.rel || this.cur.rel.startsWith(e.rel + '/'))) {
+      this.cur = null;
+      this.showDoc(false);
+      this.updateTitle();
+    }
+    await this.refresh();
+  }
+
+  // ================================================================== file tree
+
+  private saveExpanded() {
+    if (this.vault) localStorage.setItem('ink.notes.expanded.' + this.vault.path, JSON.stringify([...this.expanded]));
+  }
+
+  renderTree() {
+    const tree = this.ui.tree;
+    const scroll = tree.scrollTop;
+    clear(tree);
+    if (!this.vault) return;
+    // Folders first, then notes and files, each by name.
+    const kids = new Map<string, VaultEntry[]>();
+    for (const e of this.entries) {
+      const d = this.dirOf(e.rel);
+      if (!kids.has(d)) kids.set(d, []);
+      kids.get(d)!.push(e);
+    }
+    const order = (a: VaultEntry, b: VaultEntry) =>
+      Number(b.kind === 'folder') - Number(a.kind === 'folder') || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+    const add = (dir: string, depth: number) => {
+      for (const e of (kids.get(dir) ?? []).sort(order)) {
+        const open = this.expanded.has(e.rel);
+        const label = e.kind === 'note' ? noteName(e.rel) : e.name;
+        const row = h('div', {
+          class: 'nv-row ' + e.kind + (this.cur?.rel === e.rel ? ' active' : '') + (e.kind === 'folder' && this.selectedDir === e.rel ? ' selected' : ''),
+          role: 'treeitem', tabindex: '0', draggable: 'true', title: e.rel,
+          style: { '--depth': depth },
+          'aria-expanded': e.kind === 'folder' ? String(open) : undefined,
+          'data-rel': e.rel,
+        },
+          e.kind === 'folder' ? h('span', { class: 'nv-caret' + (open ? ' open' : '') }, icon('next', 13)) : h('span', { class: 'nv-caret' }),
+          e.kind === 'pdf' ? h('span', { class: 'nv-ext' }, 'PDF') : null,
+          e.kind === 'image' ? icon('image', 14) : null,
+          h('span', { class: 'nv-label' }, label),
+        );
+        row.addEventListener('click', () => {
+          if (e.kind === 'folder') {
+            if (open) this.expanded.delete(e.rel);
+            else this.expanded.add(e.rel);
+            this.selectedDir = e.rel;
+            this.saveExpanded();
+            this.renderTree();
+          } else void this.openNote(e.path);
+        });
+        row.addEventListener('keydown', ev => { if (ev.key === 'Enter') row.click(); if (ev.key === 'F2') void this.renameEntry(e); if (ev.key === 'Delete') void this.trashEntry(e); });
+        row.addEventListener('contextmenu', ev => {
+          ev.preventDefault();
+          this.entryMenu(e, { x: ev.clientX, y: ev.clientY });
+        });
+        row.addEventListener('dragstart', ev => { ev.dataTransfer?.setData('text/x-ink-note', e.rel); ev.dataTransfer!.effectAllowed = 'move'; });
+        if (e.kind === 'folder') {
+          row.addEventListener('dragover', ev => { ev.preventDefault(); row.classList.add('drop'); });
+          row.addEventListener('dragleave', () => row.classList.remove('drop'));
+          row.addEventListener('drop', ev => {
+            ev.preventDefault();
+            row.classList.remove('drop');
+            const from = ev.dataTransfer?.getData('text/x-ink-note');
+            if (from) void this.moveInto(from, e.rel);
+          });
+        }
+        tree.append(row);
+        if (e.kind === 'folder' && open) add(e.rel, depth + 1);
+      }
+    };
+    add('', 0);
+    if (!this.entries.length) tree.append(h('p', { class: 'nv-none' }, 'No notes yet. Make one with New note.'));
+    tree.scrollTop = scroll;
+  }
+
+  private entryMenu(e: VaultEntry, at: { x: number; y: number }) {
+    const items: MenuItem[] = [];
+    if (e.kind === 'folder') {
+      items.push(
+        { label: 'New note here', icon: 'newNote', action: () => void this.newNote(e.rel) },
+        { label: 'New folder here', icon: 'folderPlus', action: () => void this.newFolder(e.rel) },
+        { separator: true },
+      );
+    } else if (e.kind === 'pdf') {
+      items.push({ label: 'Open in Ink PDF', icon: 'file', action: () => this.host.openPdf(e.path) }, { separator: true });
+    }
+    items.push(
+      { label: 'Rename…', icon: 'text', hint: 'F2', action: () => void this.renameEntry(e) },
+      { label: 'Show in folder', icon: 'folderOpen', action: () => void vapi().show(e.path) },
+      { separator: true },
+      { label: 'Delete', icon: 'trash', danger: true, hint: 'Del', action: () => void this.trashEntry(e) },
+    );
+    showMenu(at, items);
+  }
+
+  private vaultMenu(anchor: HTMLElement) {
+    showMenu(anchor, [
+      { label: 'Open another notes folder…', icon: 'folderOpen', action: () => void this.pickVault() },
+      { label: 'Show in folder', icon: 'folder', disabled: !this.vault, action: () => this.vault && void vapi().show(this.vault.path) },
+      { label: 'Reload notes', icon: 'redo', action: () => void this.refresh() },
+      { separator: true },
+      { label: 'Back to PDFs', icon: 'file', action: () => this.host.leave() },
+    ]);
+  }
+
+  async pickVault() {
+    const v = await vapi().pick();
+    if (v) await this.open(v);
+  }
+
+  private noteMenu(anchor: HTMLElement) {
+    const c = this.cur;
+    const e = c ? this.entry(c.rel) : null;
+    showMenu(anchor, [
+      { label: 'New note', icon: 'newNote', hint: 'Ctrl+N', action: () => void this.newNote() },
+      { label: 'Find a note…', icon: 'search', hint: 'Ctrl+O', action: () => this.quickSwitcher() },
+      { label: 'Link to the PDF page you are reading', icon: 'link', hint: 'Ctrl+Shift+L', disabled: !c, action: () => this.linkPdfPage() },
+      { separator: true },
+      { label: this.mode === 'read' ? 'Edit' : 'Reading view', icon: this.mode === 'read' ? 'edit' : 'reading', hint: 'Ctrl+E', disabled: !c, action: () => this.toggleMode() },
+      { label: 'Rename…', icon: 'text', disabled: !e, action: () => e && void this.renameEntry(e) },
+      { label: 'Show in folder', icon: 'folderOpen', disabled: !c, action: () => c && void vapi().show(c.path) },
+      { separator: true },
+      { label: 'Delete note', icon: 'trash', danger: true, disabled: !e, action: () => e && void this.trashEntry(e) },
+    ]);
+  }
+
+  // ================================================================== search and tags
+
+  private showLeft(tab: 'files' | 'search' | 'tags') {
+    this.leftTab = tab;
+    for (const [k, b] of Object.entries(this.ui.tabs)) b.classList.toggle('on', k === tab);
+    for (const [k, p] of Object.entries(this.ui.panels)) p.hidden = k !== tab;
+    if (tab === 'search') {
+      this.ui.searchBox.focus();
+      this.ui.searchBox.select();
+      this.runSearch();
+    }
+  }
+
+  searchFor(q: string) {
+    this.ui.searchBox.value = q;
+    this.showLeft('search');
+  }
+
+  private runSearch() {
+    const res = this.ui.results;
+    clear(res);
+    const q = this.ui.searchBox.value.trim();
+    if (!q) return;
+    const hits = search(q, [...this.index.values()]);
+    res.append(h('div', { class: 'nv-count' }, hits.length === 1 ? '1 note' : `${hits.length} notes`));
+    for (const hit of hits.slice(0, 200)) {
+      const box = h('div', { class: 'nv-hit', tabindex: '0', role: 'button' }, h('div', { class: 'nv-hit-name' }, hit.note.name));
+      box.addEventListener('click', () => void this.openNote(hit.note.path, { line: hit.lines[0]?.line }));
+      for (const l of hit.lines.slice(0, 3)) {
+        const line = h('div', { class: 'nv-hit-line' });
+        let at = 0;
+        // Show the part around the first match.
+        let start = Math.max(0, (l.at[0]?.[0] ?? 0) - 40);
+        // Start at a word, not in the middle of one.
+        if (start > 0) start = Math.min(l.at[0][0], l.text.indexOf(' ', start) + 1 || start);
+        if (start > 0) line.append('…');
+        at = start;
+        for (const [a, b] of l.at) {
+          if (a < at) continue;
+          line.append(l.text.slice(at, a), h('mark', {}, l.text.slice(a, b)));
+          at = b;
+        }
+        line.append(l.text.slice(at, at + 120));
+        line.addEventListener('click', ev => { ev.stopPropagation(); void this.openNote(hit.note.path, { line: l.line }); });
+        box.append(line);
+      }
+      res.append(box);
+    }
+  }
+
+  private renderTags() {
+    const el = this.ui.tags;
+    clear(el);
+    const tags = tagCounts([...this.index.values()]);
+    if (!tags.length) {
+      el.append(h('p', { class: 'nv-none' }, 'No tags yet. Write #tag in a note.'));
+      return;
+    }
+    for (const [t, n] of tags) {
+      el.append(h('button', { type: 'button', class: 'nv-tagrow', onclick: () => this.searchFor('tag:#' + t) }, h('span', {}, '#' + t), h('span', { class: 'n' }, String(n))));
+    }
+  }
+
+  // ================================================================== right panel
+
+  private toggleRight() {
+    this.rightOpen = !this.rightOpen;
+    localStorage.setItem('ink.notes.right', this.rightOpen ? '1' : '0');
+    this.ui.rightBtn.classList.toggle('on', this.rightOpen);
+    this.el.classList.toggle('right-closed', !this.rightOpen);
+    this.renderRight();
+  }
+
+  private renderRight() {
+    const el = this.ui.right;
+    clear(el);
+    if (!this.rightOpen) return;
+    const c = this.cur;
+    const note = c ? this.index.get(c.rel) : null;
+    if (!c || !note) {
+      el.append(h('p', { class: 'nv-none' }, 'Open a note to see what links to it.'));
+      return;
+    }
+    const files = this.files();
+    const section = (title: string, count: number, body: Node[], open = true) => {
+      const d = h('details', { class: 'nv-sec', open }, h('summary', {}, title, h('span', { class: 'n' }, String(count))), ...body);
+      el.append(d);
+    };
+    const back = backlinks(c.rel, [...this.index.values()], files);
+    section('Linked mentions', back.length, back.length ? back.map(b => this.mention(b.note, b.lines)) : [h('p', { class: 'nv-none' }, 'No notes link here yet.')]);
+    const out = note.links.filter(l => l.target);
+    const seen = new Set<string>();
+    const outRows: Node[] = [];
+    for (const l of out) {
+      const rel = resolveLink(l.target, c.rel, files);
+      const key = (rel ?? l.target) + '#' + (/^page=/.test(l.sub) ? l.sub : '');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      outRows.push(h('button', { type: 'button', class: 'nv-link' + (rel ? '' : ' missing'), onclick: () => void this.openLink(l.target, l.sub) },
+        rel && /\.pdf$/i.test(rel) ? h('span', { class: 'nv-ext' }, 'PDF') : null,
+        (rel ? (rel.endsWith('.md') ? noteName(rel) : rel.split('/').pop()) : l.target) + (/^page=/.test(l.sub) ? ', ' + l.sub.replace('=', ' ') : '')));
+    }
+    section('Outgoing links', outRows.length, outRows.length ? outRows : [h('p', { class: 'nv-none' }, 'This note links nowhere yet.')]);
+    const unl = unlinkedMentions(note, [...this.index.values()]);
+    section('Unlinked mentions', unl.length, unl.map(b => this.mention(b.note, b.lines)), false);
+    if (note.headings.length) {
+      section('Outline', note.headings.length, note.headings.map(hd => h('button', {
+        type: 'button', class: 'nv-outline', style: { '--lvl': hd.level - 1 }, onclick: () => this.goToLine(hd.line),
+      }, hd.text)));
+    }
+    if (note.tags.length) section('Tags', note.tags.length, [h('div', { class: 'nv-chips' }, ...note.tags.map(t => h('button', { type: 'button', class: 'md-tag', onclick: () => this.searchFor('tag:#' + t) }, '#' + t)))]);
+  }
+
+  private mention(n: NoteInfo, lines: string[]) {
+    const box = h('div', { class: 'nv-hit', role: 'button', tabindex: '0' }, h('div', { class: 'nv-hit-name' }, n.name), ...lines.slice(0, 3).map(l => h('div', { class: 'nv-hit-line' }, l.replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, '$2'))));
+    box.addEventListener('click', () => void this.openNote(n.path));
+    return box;
+  }
+
+  // ================================================================== quick switcher
+
+  quickSwitcher() {
+    if (!this.vault) return;
+    const input = h('input', { type: 'text', class: 'field qs-in', placeholder: 'Find or create a note…', spellcheck: false, autofocus: true });
+    const list = h('div', { class: 'qs-list', role: 'listbox' });
+    let sel = 0;
+    let rows: { label: string; detail: string; run: () => void }[] = [];
+    const render = () => {
+      const q = input.value.trim();
+      const notes = this.entries.filter(e => e.kind === 'note' || e.kind === 'pdf');
+      const scored = notes
+        .map(e => {
+          if (!q) return { e, s: 0 };
+          // The name counts most; a match only in the folder path ranks lower.
+          const byName = fuzzyScore(q, e.kind === 'note' ? noteName(e.rel) : e.name), byPath = fuzzyScore(q, e.rel);
+          return { e, s: byName >= 0 ? byName : byPath >= 0 ? byPath + 5 : Infinity };
+        })
+        .filter(x => Number.isFinite(x.s) && x.s >= 0)
+        .sort((a, b) => a.s - b.s || b.e.mtime - a.e.mtime)
+        .slice(0, 50);
+      rows = scored.map(({ e }) => ({ label: e.kind === 'note' ? noteName(e.rel) : e.name, detail: this.dirOf(e.rel), run: () => void this.openNote(e.path) }));
+      if (q && !notes.some(e => noteName(e.rel).toLowerCase() === q.toLowerCase())) {
+        rows.push({ label: `Create “${q}”`, detail: 'new note', run: () => void this.openLink(q, '') });
+      }
+      sel = Math.min(sel, Math.max(0, rows.length - 1));
+      clear(list);
+      rows.forEach((r, i) => {
+        const b = h('div', { class: 'qs-row' + (i === sel ? ' on' : ''), role: 'option' }, h('span', {}, r.label), h('span', { class: 'dim' }, r.detail));
+        b.addEventListener('mousedown', ev => { ev.preventDefault(); done(i); });
+        list.append(b);
+      });
+      (list.children[sel] as HTMLElement | undefined)?.scrollIntoView({ block: 'nearest' });
+    };
+    let close: () => void = () => {};
+    const done = (i: number) => {
+      const r = rows[i];
+      close();
+      r?.run();
+    };
+    input.addEventListener('input', () => { sel = 0; render(); });
+    input.addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown') { sel = Math.min(rows.length - 1, sel + 1); render(); e.preventDefault(); }
+      else if (e.key === 'ArrowUp') { sel = Math.max(0, sel - 1); render(); e.preventDefault(); }
+      else if (e.key === 'Enter') { e.preventDefault(); done(sel); }
+    });
+    void showDialog({ title: 'Find a note', body: h('div', { class: 'qs' }, input, list), actions: [] });
+    const dlg = input.closest('dialog') as HTMLDialogElement;
+    dlg.classList.add('qs-dialog');
+    close = () => (dlg.querySelector('header button.icon') as HTMLButtonElement | null)?.click();
+    render();
+    requestAnimationFrame(() => input.focus());
+  }
+
+  // ================================================================== keys
+
+  /** Keys while notes are shown. Returns true when handled. */
+  onKey(e: KeyboardEvent): boolean {
+    const ctrl = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    if (document.querySelector('dialog[open]')) return false;
+    const run = (fn: () => void) => { e.preventDefault(); e.stopPropagation(); fn(); return true; };
+    if (ctrl && e.shiftKey && k === 'f') return run(() => this.showLeft('search'));
+    if (ctrl && e.shiftKey && k === 'l') return run(() => this.linkPdfPage());
+    if (ctrl && !e.shiftKey && k === 'n') return run(() => void this.newNote());
+    if (ctrl && !e.shiftKey && k === 'o') return run(() => this.quickSwitcher());
+    if (ctrl && !e.shiftKey && k === 'e') return run(() => this.toggleMode());
+    if (ctrl && !e.shiftKey && k === 's') return run(() => void this.flush().then(() => this.cur && this.status('Saved')));
+    if (e.altKey && e.key === 'ArrowLeft') return run(() => void this.go(-1));
+    if (e.altKey && e.key === 'ArrowRight') return run(() => void this.go(1));
+    return false;
+  }
+}
+
+function pad(n: number) {
+  return String(n).padStart(2, '0');
+}
+
+function sep(root: string) {
+  return root.includes('\\') ? '\\' : '/';
+}
+
+function pageOf(sub: string): number | undefined {
+  const m = /page=(\d+)/i.exec(sub);
+  return m ? Number(m[1]) : undefined;
+}

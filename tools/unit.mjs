@@ -54,6 +54,30 @@ check('clean copy keeps real hyphens before a capital or a number', cleanText('t
 check('clean copy keeps a paragraph break at an empty line', cleanText('First para ends.\n\nSecond   para\nstarts.') === 'First para ends.\n\nSecond para starts.');
 check('a quote gets its page numbers', quoteText('as shown in\nthe figure', [12]) === '“as shown in the figure” (p. 12)' && quoteText('x', [13, 12, 13]) === '“x” (pp. 12–13)');
 
+// Notes mode: links, tags, search and renaming (src/renderer/vault/model.ts has no DOM needs).
+const mm = path.join(work, 'model.mjs');
+await esbuild.build({ entryPoints: [path.join(root, 'src', 'renderer', 'vault', 'model.ts')], outfile: mm, bundle: true, platform: 'node', format: 'esm', logLevel: 'error' });
+const M = await import(pathToFileURL(mm).href);
+{
+  const files = ['Welcome.md', 'Research/Flood maps.md', 'Archive/Flood maps.md', 'Research/paper.pdf', 'img/fig 1.png'];
+  check('a bare [[name]] finds the note, nearest folder first', M.resolveLink('Flood maps', 'Research/HEC.md', files) === 'Research/Flood maps.md' && M.resolveLink('Flood maps', 'Archive/x.md', files) === 'Archive/Flood maps.md');
+  check('links find PDFs and pictures by name, and paths by their end', M.resolveLink('paper.pdf', 'Welcome.md', files) === 'Research/paper.pdf' && M.resolveLink('Archive/Flood maps', 'Welcome.md', files) === 'Archive/Flood maps.md' && M.resolveLink('fig 1.png', 'Welcome.md', files) === 'img/fig 1.png');
+  check('a link to nothing resolves to null', M.resolveLink('Nope', 'Welcome.md', files) === null);
+  const links = M.parseLinks('See [[A]], [[B#Part|bee]], ![[fig 1.png]], [md](Research/Flood%20maps.md#Method), [web](https://x.org) and `[[not]]`.');
+  check('wiki links, embeds and markdown links are found; web links and code are not', JSON.stringify(links.map(l => [l.target, l.sub, l.alias, l.embed])) === JSON.stringify([['A', '', '', false], ['B', 'Part', 'bee', false], ['fig 1.png', '', '', true], ['Research/Flood maps.md', 'Method', 'md', false]]), JSON.stringify(links.map(l => l.target)));
+  const tags = M.parseTags('---\ntags: [flood, gis]\n---\n# Heading\nText #reading and #flood/depth, not#this, `#code` [[a#b]] 2024 #2024 #x1');
+  check('tags come from text and front matter, not headings, code or numbers', JSON.stringify(tags.sort()) === JSON.stringify(['flood', 'flood/depth', 'gis', 'reading', 'x1']), JSON.stringify(tags));
+  const notes = [M.makeNote('/v/a.md', 'a.md', 'Links to [[b]] and talks about Flood.\n#gis'), M.makeNote('/v/b.md', 'b.md', '# B\nNothing here'), M.makeNote('/v/c.md', 'c.md', 'Also [[b|see b]]')];
+  const bl = M.backlinks('b.md', notes, ['a.md', 'b.md', 'c.md']);
+  check('backlinks list each note that links here, with its line', bl.length === 2 && bl[0].lines[0].includes('[[b]]'), JSON.stringify(bl.map(x => x.note.rel)));
+  const hits = M.search('flood tag:#gis', notes);
+  check('search needs every word and the tag', hits.length === 1 && hits[0].note.rel === 'a.md' && M.search('"talks about"', notes).length === 1 && M.search('nothing flood', notes).length === 0);
+  check('fuzzy match for the quick switcher', M.fuzzyScore('flm', 'Flood maps') > 0 && M.fuzzyScore('flood', 'Flood maps') === 0 && M.fuzzyScore('zz', 'Flood maps') === -1);
+  const re = M.relink('See [[Flood maps#Method|fm]] and ![[Flood maps]] and [x](Research/Flood%20maps.md).', 'Welcome.md', 'Research/Flood maps.md', 'Research/Flood depth.md', files.filter(f => !f.startsWith('Archive')));
+  check('renaming a note updates links to it, keeping heading, alias and embed', re === 'See [[Flood depth#Method|fm]] and ![[Flood depth]] and [x](Research/Flood%20depth.md).', re);
+  check('notes that don\'t link the renamed note are left alone', M.relink('Only [[Welcome]]', 'a.md', 'Research/Flood maps.md', 'x.md', files) === null);
+}
+
 fs.rmSync(work, { recursive: true, force: true });
 const failed = results.filter(r => !r).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);

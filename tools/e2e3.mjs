@@ -1,0 +1,236 @@
+// End-to-end tests of notes mode (an Obsidian-style vault of Markdown notes) and the start screen,
+// in the real app with real mouse and keyboard. Works in a temporary folder.
+// Run with `npm test` (after e2e2.mjs) or on its own: `node tools/e2e3.mjs`.
+import { _electron as electron } from 'playwright-core';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const out = path.join(root, 'test-output');
+fs.mkdirSync(out, { recursive: true });
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'inkpdf-e2e3-'));
+const userData = path.join(work, 'userdata');
+const shots = process.env.INK_SHOTS || out;
+
+const results = [];
+const check = (name, ok, detail = '') => {
+  results.push({ name, ok: !!ok, detail });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`);
+};
+const read = p => (fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null);
+const waitFor = async (fn, ms = 6000) => {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    if (await fn()) return true;
+    await new Promise(r => setTimeout(r, 100));
+  }
+  return false;
+};
+
+async function launch() {
+  const app = await electron.launch({
+    executablePath: createRequire(import.meta.url)('electron'),
+    args: [path.join(root, 'dist', 'main.js')],
+    env: { ...process.env, INK_PDF_USER_DATA: userData },
+  });
+  const win = await app.firstWindow();
+  const errors = [];
+  win.on('pageerror', e => errors.push(e.message));
+  win.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await app.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows()[0];
+    if (w.isMaximized()) w.unmaximize();
+    w.setContentSize(1280, 820);
+  });
+  await win.setViewportSize({ width: 1280, height: 820 });
+  await win.waitForFunction(() => window.__app, null, { timeout: 20000 });
+  await win.waitForTimeout(600);
+  return { app, win, errors };
+}
+const quit = r => r.app.evaluate(({ app }) => app.exit(0)).catch(() => {});
+/** The next folder dialog answers with this folder. */
+const pickFolder = (app, dir) => app.evaluate(({ dialog }, d) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [d] }); }, dir);
+
+// ---------------------------------------------------------------- start screen and Create notes
+const parent = path.join(work, 'Documents');
+fs.mkdirSync(parent, { recursive: true });
+let r = await launch();
+let w = r.win;
+const opts = await w.locator('.start .start-opt b').allTextContents();
+check('the start screen offers Open PDF, Create PDF, Open notes and Create notes', JSON.stringify(opts) === JSON.stringify(['Open PDF', 'Create PDF', 'Open notes', 'Create notes']), JSON.stringify(opts));
+await w.screenshot({ path: path.join(shots, 'notes-start.png') });
+
+await pickFolder(r.app, parent);
+await w.locator('.start-opt', { hasText: 'Create notes' }).click();
+await w.locator('dialog input').fill('Course notes');
+await w.locator('dialog .btn.primary').click();
+await w.waitForSelector('.nv-row', { timeout: 10000 });
+const vault = path.join(parent, 'Course notes');
+const welcome = path.join(vault, 'Welcome.md');
+check('Create notes makes a folder with a Welcome note and opens it', fs.existsSync(welcome) && await w.locator('.nv-row.active', { hasText: 'Welcome' }).count() === 1 && await w.evaluate(() => document.querySelector('#app').classList.contains('notes-mode')));
+
+// ---------------------------------------------------------------- a new note: name, text, autosave
+await w.keyboard.press('Control+n');
+await w.waitForTimeout(500);
+const focusedTitle = await w.evaluate(() => document.activeElement?.classList.contains('nv-title') && document.activeElement.value);
+await w.keyboard.type('Lecture 1');
+await w.keyboard.press('Enter');
+await w.waitForTimeout(600);
+const lecture = path.join(vault, 'Lecture 1.md');
+check('Ctrl+N makes a note and selects its name; typing a name renames the file', focusedTitle === 'Untitled' && fs.existsSync(lecture) && !fs.existsSync(path.join(vault, 'Untitled.md')), String(focusedTitle));
+await w.keyboard.type('Hello world, see [[Welc');
+await w.waitForSelector('.cm-tooltip-autocomplete li', { timeout: 4000 });
+const suggested = await w.locator('.cm-tooltip-autocomplete li').first().textContent();
+await w.keyboard.press('Enter');
+await w.keyboard.type(' and #exam');
+await w.keyboard.press('Enter');
+await w.keyboard.type('- [ ] read chapter 2');
+await w.keyboard.press('Enter');
+await w.keyboard.press('Enter');
+await w.keyboard.type('Next: [[Homework]]');
+const saved = await waitFor(() => (read(lecture) ?? '').includes('Next: [[Homework]]'), 5000);
+check('typing [[ suggests notes, and the note saves itself to disk', suggested?.startsWith('Welcome') && saved && read(lecture).includes('Hello world, see [[Welcome]] and #exam'), JSON.stringify(read(lecture)));
+check('Enter on an empty list item ends the list, like Obsidian', /read chapter 2\nNext: \[\[Homework\]\]/.test(read(lecture)), JSON.stringify(read(lecture)));
+// Away from the editor, every line shows as it will look (the marks show again on the line being edited).
+await w.evaluate(() => document.activeElement?.blur());
+await w.waitForTimeout(300);
+const preview = await w.evaluate(() => ({ chips: [...document.querySelectorAll('.nv-editor .md-wikilink')].map(x => x.textContent), tag: !!document.querySelector('.nv-editor .md-tag'), checks: document.querySelectorAll('.nv-editor .md-check').length }));
+check('live preview: links become clickable, tags and checkboxes show', preview.chips.includes('Welcome') && preview.chips.includes('Homework') && preview.tag && preview.checks === 1, JSON.stringify(preview));
+await w.screenshot({ path: path.join(shots, 'notes-editor.png') });
+
+// ---------------------------------------------------------------- links, backlinks, rename
+await w.locator('.nv-editor .md-wikilink', { hasText: 'Welcome' }).click();
+await w.waitForTimeout(200);
+await w.waitForTimeout(600);
+const back = await w.evaluate(() => [...document.querySelectorAll('.nv-right .nv-sec')].find(s => s.textContent.startsWith('Linked mentions'))?.textContent ?? '');
+check('clicking a link opens the note; Linked mentions shows who links here', await w.locator('.nv-row.active', { hasText: 'Welcome' }).count() === 1 && back.includes('Lecture 1'), back.slice(0, 80));
+await w.locator('.nv-title').fill('Start here');
+await w.locator('.nv-title').press('Enter');
+const relinked = await waitFor(() => fs.existsSync(path.join(vault, 'Start here.md')) && (read(lecture) ?? '').includes('[[Start here]]'));
+check('renaming a note updates links to it in other notes', relinked && !fs.existsSync(welcome), JSON.stringify(read(lecture)));
+await w.keyboard.press('Alt+ArrowLeft');
+await w.waitForTimeout(500);
+check('Alt+← goes back to the previous note', await w.locator('.nv-row.active', { hasText: 'Lecture 1' }).count() === 1);
+
+// A link to a note that doesn't exist yet creates it.
+await w.locator('.nv-editor .md-wikilink.missing', { hasText: 'Homework' }).click();
+await w.waitForTimeout(700);
+check('clicking a link to a missing note creates it', fs.existsSync(path.join(vault, 'Homework.md')) && await w.locator('.nv-row.active', { hasText: 'Homework' }).count() === 1);
+
+// ---------------------------------------------------------------- folders
+await w.locator('.nv-actions button[title="New folder"]').click();
+await w.locator('dialog input').fill('Week 1');
+await w.locator('dialog .btn.primary').click();
+await w.waitForTimeout(500);
+await w.locator('.nv-row.folder', { hasText: 'Week 1' }).click({ button: 'right' });
+await w.locator('.menu .item', { hasText: 'New note here' }).click();
+await w.waitForTimeout(500);
+await w.keyboard.type('Reading list');
+await w.keyboard.press('Enter');
+await w.keyboard.type('Chapter 3 about #exam');
+const inFolder = path.join(vault, 'Week 1', 'Reading list.md');
+check('new folders, and notes made inside them', await waitFor(() => (read(inFolder) ?? '').includes('Chapter 3')), String(read(inFolder)));
+
+// ---------------------------------------------------------------- search, tags, quick switcher
+await w.keyboard.press('Control+Shift+f');
+await w.keyboard.type('chapter');
+await w.waitForTimeout(400);
+const hits = await w.locator('.nv-results .nv-hit-name').allTextContents();
+check('search finds words in every note', hits.length === 2 && hits.includes('Lecture 1') && hits.includes('Reading list'), JSON.stringify(hits));
+await w.locator('.nv-tabs button[title="Tags"]').click();
+const tagRows = await w.locator('.nv-tagrow').allTextContents();
+await w.locator('.nv-tagrow', { hasText: '#exam' }).click();
+await w.waitForTimeout(300);
+const tagHits = await w.locator('.nv-results .nv-hit-name').allTextContents();
+check('the Tags list counts tags; clicking one finds its notes', tagRows.some(t => t.startsWith('#exam') && t.endsWith('2')) && tagHits.length === 2, JSON.stringify({ tagRows, tagHits }));
+await w.screenshot({ path: path.join(shots, 'notes-search.png') });
+await w.locator('.nv-tabs button[title="Files"]').click();
+await w.keyboard.press('Control+o');
+await w.keyboard.type('lect');
+await w.keyboard.press('Enter');
+await w.waitForTimeout(500);
+check('Ctrl+O finds a note by a few letters', await w.locator('.nv-row.active', { hasText: 'Lecture 1' }).count() === 1);
+
+// ---------------------------------------------------------------- reading view
+await w.keyboard.press('Control+e');
+await w.waitForTimeout(300);
+await w.locator('.nv-reading input.md-check').first().click();
+const ticked = await waitFor(() => (read(lecture) ?? '').includes('- [x] read chapter 2'));
+check('reading view shows the note; ticking a box saves it', ticked && await w.locator('.nv-reading a.md-wikilink', { hasText: 'Start here' }).count() === 1, JSON.stringify(read(lecture)));
+await w.keyboard.press('Control+e');
+
+// ---------------------------------------------------------------- PDFs: open a page from a link, link to a page
+fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), path.join(vault, 'paper.pdf'));
+await w.evaluate(() => window.dispatchEvent(new Event('focus')));
+await w.waitForSelector('.nv-row.pdf', { timeout: 5000 });
+const cm = w.locator('.nv-editor .cm-content');
+await cm.click();
+await w.keyboard.press('Control+End');
+await w.keyboard.press('Enter');
+await w.keyboard.type('Figure on [[paper.pdf#page=3]]');
+await w.keyboard.press('Enter');
+await w.waitForTimeout(300);
+await w.locator('.nv-editor .md-wikilink', { hasText: 'page 3' }).click();
+await w.waitForFunction(() => window.__app.view?.pageCount === 5 && !document.querySelector('#app').classList.contains('notes-mode'), null, { timeout: 15000 });
+await w.waitForTimeout(800);
+check('a [[paper.pdf#page=3]] link opens the PDF at page 3', await w.evaluate(() => window.__app.view.page) === 3);
+await w.evaluate(() => { window.__app.view.page = 2; });
+await w.waitForTimeout(300);
+await w.locator('.notes-btn').click();
+await w.waitForTimeout(400);
+await w.locator('.nv-editor .cm-content').click();
+await w.keyboard.press('Control+End');
+await w.keyboard.press('Enter');
+await w.keyboard.press('Control+Shift+l');
+check('Link PDF page puts a link to the page you were reading', await waitFor(() => (read(lecture) ?? '').includes('[[paper.pdf#page=2]]')), JSON.stringify(read(lecture)));
+// Notes keys don't reach the PDF behind them: Ctrl+W must not close its tab.
+await w.keyboard.press('Control+w');
+await w.waitForTimeout(300);
+check('PDF shortcuts don\'t act on the hidden PDF while notes are shown', await w.evaluate(() => !!window.__app.doc));
+
+// ---------------------------------------------------------------- a note with Windows line ends keeps them
+const crlfNote = path.join(vault, 'Windows note.md');
+fs.writeFileSync(crlfNote, '# Windows note\r\nline one\r\n');
+await w.evaluate(() => window.dispatchEvent(new Event('focus')));
+await w.locator('.nv-row', { hasText: 'Windows note' }).click();
+await w.waitForTimeout(400);
+await w.locator('.nv-editor .cm-content').click();
+await w.keyboard.press('Control+End');
+await w.keyboard.type('line two');
+check('a note with Windows line ends keeps them when saved', await waitFor(() => read(crlfNote) === '# Windows note\r\nline one\r\nline two'), JSON.stringify(read(crlfNote)));
+
+// ---------------------------------------------------------------- delete, and files outside the vault stay out of reach
+// The test machine may have no Recycle Bin: deleting stands in for it.
+await r.app.evaluate(({ shell }) => { const fs = process.mainModule.require('node:fs'); shell.trashItem = async p => fs.rmSync(p, { recursive: true, force: true }); });
+await w.locator('.nv-row', { hasText: 'Homework' }).click({ button: 'right' });
+await w.locator('.menu .item', { hasText: 'Delete' }).click();
+await w.locator('dialog .btn.danger').click();
+check('Delete moves a note to the Recycle Bin', await waitFor(() => !fs.existsSync(path.join(vault, 'Homework.md'))) && await w.locator('.nv-row', { hasText: 'Homework' }).count() === 0);
+const outside = await w.evaluate(async p => {
+  try { await window.ink.vault.read(p); return 'read'; } catch { return 'refused'; }
+}, path.join(work, 'userdata', 'vaults.json'));
+const outsideWrite = await w.evaluate(p => window.ink.vault.write(p, 'x'), path.join(work, 'evil.md'));
+check('notes mode can\'t read or write files outside the notes folder', outside === 'refused' && !outsideWrite.ok && !fs.existsSync(path.join(work, 'evil.md')));
+await w.screenshot({ path: path.join(shots, 'notes-final.png') });
+check('no errors in notes mode', r.errors.length === 0, r.errors.slice(0, 3).join(' | '));
+await quit(r);
+
+// ---------------------------------------------------------------- next start: recent notes folder
+r = await launch();
+w = r.win;
+const recentRows = await w.locator('.recent-row .rr-name').allTextContents();
+check('the start screen lists the notes folder under Recent notes', recentRows.includes('Course notes'), JSON.stringify(recentRows));
+await w.locator('.recent-row[title$="Course notes"]').click();
+await w.waitForSelector('.nv-row.active', { timeout: 8000 });
+check('opening it again shows the last note', await w.locator('.nv-row.active', { hasText: 'Windows note' }).count() === 1);
+check('no errors reopening notes', r.errors.length === 0, r.errors.slice(0, 3).join(' | '));
+await quit(r);
+
+fs.writeFileSync(path.join(out, 'e2e3-results.json'), JSON.stringify(results, null, 1));
+const failed = results.filter(x => !x.ok).length;
+console.log(`\n${results.length - failed}/${results.length} passed`);
+fs.rmSync(work, { recursive: true, force: true });
+process.exit(failed ? 1 : 0);

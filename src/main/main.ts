@@ -5,6 +5,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { saveErrorMessage, writeAtomic } from './fileio';
+import { wireVault } from './vault';
 
 declare const __DEV__: boolean;
 
@@ -208,6 +209,7 @@ function pdfArg(argv: string[]): string | null {
 // ---------------------------------------------------------------- IPC
 
 function wireIpc() {
+  wireVault(e => winOf(e) ?? undefined);
   ipcMain.handle('app:initial', e => {
     const i = infoOf(e);
     const p = i?.pendingOpen ?? null;

@@ -10,7 +10,7 @@ Everything Ink PDF does, and how. The short version with pictures is in the [REA
 
 ## 1. Install
 
-1. Download `Ink-PDF-Setup-1.1.0.exe` from the repository's **Releases** page, or build it (section 5).
+1. Download `Ink-PDF-Setup-1.2.0.exe` from the repository's **Releases** page, or build it (section 5).
 2. Run it.
 3. Windows SmartScreen may warn, because the installer is not signed. Click **More info**, then **Run anyway**.
 4. Choose the install folder (the default is your user folder, so no admin rights are needed).
@@ -107,6 +107,29 @@ Touch: one finger scrolls, pen and mouse draw. Space or the middle mouse button 
 - More → Background switches between blank, dotted and grid.
 - Saving writes **one PDF page that fits the drawing plus a 24 pt margin**, with the same background. Other readers see that page. Ink PDF reopens the file as an editable canvas, at the same view.
 - A new document has no file yet: the first Ctrl+S asks where to save (it starts in Documents).
+
+## 2b. Notes (like Obsidian)
+
+Notes live in a **notes folder** (Obsidian calls it a vault): a normal folder of Markdown (`.md`) files. Obsidian, VS Code or Notepad can open the same files.
+
+| Task | How |
+|---|---|
+| Start | On the start screen, **Open notes** picks a folder (an Obsidian vault works), **Create notes** makes a new one with a Welcome note. Recent notes folders are listed there too. The **Notes** button in the title bar switches between your PDFs and your notes (Ctrl+Shift+O) |
+| New note | Ctrl+N, or the first button above the file list. Type its name, press Enter, write |
+| Saving | Notes save themselves a moment after you stop typing (Ctrl+S saves at once). PDFs still save only when you press Ctrl+S |
+| Folders | New folder button; right-click a folder for **New note here**; drag notes and folders onto a folder to move them |
+| Rename | Click the note's name at the top, or right-click → Rename (F2). Links to it in other notes are updated |
+| Delete | Right-click → Delete (Del). It goes to the Recycle Bin |
+| Links | Type `[[` and pick a note. `[[Note|other text]]` shows other text, `[[Note#Heading]]` goes to a heading. Click a link to open it; a link to a note that doesn't exist yet creates it |
+| PDF pages | `[[paper.pdf#page=3]]` opens that PDF at page 3. While a PDF is open, Ctrl+Shift+L (or the link button) in a note adds a link to the page you are reading |
+| Live preview | Headings, bold, lists, checkboxes, links and pictures look finished; the Markdown marks show on the line you are editing. Ctrl+E switches to reading view and back |
+| Pictures | Paste or drop a picture into a note: it is saved next to the note and shown with `![[name.png]]` |
+| Tags | Write `#tag` (or `#topic/sub`) or put `tags:` in the note's front matter. The Tags list counts them; click one to find its notes |
+| Search | Ctrl+Shift+F searches every note. All words must match; `"exact phrase"`, `tag:#exam` and `path:folder` narrow it down. Ctrl+F searches inside the open note |
+| Find a note | Ctrl+O: type a few letters, Enter. If nothing matches, Enter creates it |
+| Links panel | On the right: **Linked mentions** (notes that link here), outgoing links, unlinked mentions, the outline of headings and the note's tags |
+| Back and forward | Alt+← and Alt+→, or the arrows above the note |
+| Today's note | The calendar button opens (or makes) a note named after today, like `2026-12-22` |
 
 ## 3. How saving works
 
