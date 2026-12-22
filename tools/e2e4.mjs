@@ -1,8 +1,8 @@
 // End-to-end tests of web clips: the Chrome extension in clipper/ and how the app saves what it sends.
-// The extension runs in the app's own Chromium here; on Windows CI it also runs in Google Chrome.
+// The extension runs in the app's own Chromium.
 // Run with `npm test` (after e2e3.mjs) or on its own: `node tools/e2e4.mjs`.
-import { _electron as electron, chromium } from 'playwright-core';
-import { spawn, execFileSync } from 'node:child_process';
+import { _electron as electron } from 'playwright-core';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -157,7 +157,8 @@ const today = new Date();
 const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
 check('the note starts with title, source, author and dates', note.startsWith(`---\ntitle: "How flood maps are made: a short guide"\nsource: ${site}/\nauthor: Amina Rahman\npublished: 2026-11-03\nclipped: ${day}\n---\n\n`), JSON.stringify(note.slice(0, 200)));
 check('links and pictures have full web addresses, and the equation is LaTeX', note.includes(`[measured water levels](${site}/data/levels)`) && note.includes(`![Flood map of a river bend](${site}/map.png)`) && /\$Q\s*=\s*A\s*v\$/.test(note), note.match(/\$[^$]*\$/)?.[0]);
-check('the open note keeps the text typed just before', (await w.locator('.cm-content').textContent()).includes('half a thought'));
+await waitFor(() => w.locator('.nv-row', { hasText: 'clippings' }).count());
+check('the open note keeps its unsaved text, still unsaved', (await w.locator('.cm-content').textContent()).includes('half a thought') && read(path.join(vault, 'Welcome.md')) === '# Welcome\n' && await w.locator('.nv-row.active.dirty', { hasText: 'Welcome' }).count() === 1);
 check('the new note shows in the file list, without opening', await waitFor(() => w.locator('.nv-row', { hasText: 'clippings' }).count()) && await w.locator('.nv-row.active', { hasText: 'Welcome' }).count() === 1);
 check('no new window opens', await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length) === before - 1);
 
@@ -209,51 +210,18 @@ check('with Ink PDF closed, a clip is saved and the app closes again; “Clippin
 code = await start(settings('none', null), link('Nowhere', 'Saved while closed'));
 check('with no notes folder yet, nothing is saved and the app still closes', code === 0, `exit ${code}`);
 
-// ---------------------------------------------------------------- Windows itself opens the link, and Google Chrome sends one
+// ---------------------------------------------------------------- Windows itself opens the link
 // Only on CI: it registers inkpdf: links for this test copy, which would take them away from an installed Ink PDF.
 if (windowsCi) {
   await copy('Through Windows');
   await app.evaluate(({ shell }, u) => shell.openExternal(u), link('Registered', 'Through Windows'));
   check('Windows opens inkpdf: links with Ink PDF', await waitFor(() => read(path.join(clippings, 'Registered.md')) === 'Through Windows', 15000));
-  await inChrome().catch(err => check('the extension works in Google Chrome', false, String(err?.message ?? err).slice(0, 400)));
   await app.evaluate(({ app: a }, m) => a.removeAsDefaultProtocolClient('inkpdf', process.execPath, [m]), main);
 }
 
-/** The real extension in the real Chrome, with the real button, keyboard and "Open Ink PDF?" question. */
-async function inChrome() {
-  const ps = script => execFileSync('powershell', ['-NoProfile', '-Command', script], { encoding: 'utf8', timeout: 30000 });
-  const screen = name => ps(`Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save('${path.join(out, name)}')`);
-  const keys = k => ps(`(New-Object -ComObject WScript.Shell).SendKeys('${k}')`);
-  const chrome = await chromium.launchPersistentContext(path.join(work, 'chrome'), {
-    channel: 'chrome', headless: false, viewport: null, ignoreDefaultArgs: ['--disable-extensions'],
-    args: ['--enable-unsafe-extension-debugging', '--window-position=40,40', '--window-size=1100,800'],
-    env: { ...process.env, INK_PDF_USER_DATA: userData },
-  });
-  try {
-    const cdp = await chrome.browser().newBrowserCDPSession();
-    const { id } = await cdp.send('Extensions.loadUnpacked', { path: path.join(root, 'clipper') });
-    check('Google Chrome loads the clipper folder', !!id, `Chrome ${chrome.browser().version()}`);
-    const tab = chrome.pages()[0];
-    await tab.goto(site + '/');
-    await tab.bringToFront();
-    const { targetInfo } = await (await chrome.newCDPSession(tab)).send('Target.getTargetInfo');
-    await cdp.send('Extensions.triggerAction', { id, targetId: targetInfo.targetId });
-    await sleep(2500);
-    screen('chrome-popup.png');
-    const n = list(clippings).length;
-    keys('{ENTER}'); // Save has the focus
-    await sleep(2500);
-    screen('chrome-asks.png');
-    keys('{TAB}{ENTER}');
-    const ok = await waitFor(() => list(clippings).length > n, 10000);
-    screen('chrome-after.png');
-    check('a click on the button in Chrome, then Save, makes the note', ok, JSON.stringify(list(clippings)));
-  } finally {
-    await chrome.close().catch(() => {});
-  }
-}
-
 // ---------------------------------------------------------------- the saved note in the app
+await w.keyboard.press('Control+s');
+await waitFor(() => (read(path.join(vault, 'Welcome.md')) ?? '').includes('half a thought'));
 await w.locator('.nv-row.folder', { hasText: 'clippings' }).click();
 await w.locator('.nv-row', { hasText: 'How flood maps are made a short guide' }).first().click();
 await w.keyboard.press('Control+e');

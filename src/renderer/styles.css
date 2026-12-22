@@ -893,6 +893,9 @@ kbd { display: inline-block; font: 11.5px var(--font); padding: 1px 6px; border:
 .nv-crumbs { flex: 1; min-width: 0; display: flex; gap: 6px; padding: 0 8px; font-size: 12.5px; white-space: nowrap; overflow: hidden; }
 .nv-crumbs .dim, .nv-crumbs .sep { color: var(--text-3); }
 .nv-status { font-size: 11.5px; color: var(--text-3); margin-right: 6px; }
+.nv-status.warn { color: var(--accent); font-weight: 600; }
+.nb.attention { color: var(--accent); background: var(--accent-soft); }
+.nv-row.dirty .nv-label::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--accent); vertical-align: 1px; }
 .nv-scroll { flex: 1; min-height: 0; overflow: auto; position: relative; }
 .nv-doc { max-width: 760px; margin: 0 auto; padding: 28px 40px 120px; }
 .nv-doc[hidden] { display: none; }

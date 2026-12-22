@@ -116,7 +116,7 @@ Notes live in a **notes folder** (Obsidian calls it a vault): a normal folder of
 |---|---|
 | Start | On the start screen, **Open notes** picks a folder (an Obsidian vault works), **Create notes** makes a new one with a Welcome note. Recent notes folders are listed there too. The **Notes** button in the title bar switches between your PDFs and your notes (Ctrl+Shift+O) |
 | New note | Ctrl+N, or the first button above the file list. Type its name, press Enter, write |
-| Saving | Notes save themselves a moment after you stop typing (Ctrl+S saves at once). PDFs still save only when you press Ctrl+S |
+| Saving | Like PDFs, a note is saved only when you press **Ctrl+S** or the Save button above the note. A note with changes shows **Not saved** and a dot in the file list. Opening another note, another notes folder or closing the window asks whether to save it first |
 | Folders | New folder button; right-click a folder for **New note here**; drag notes and folders onto a folder to move them |
 | Rename | Click the note's name at the top, or right-click → Rename (F2). Links to it in other notes are updated |
 | Delete | Right-click → Delete (Del). It goes to the Recycle Bin |
@@ -163,10 +163,10 @@ npm start
 | Command | Does |
 |---|---|
 | `npm run typecheck` | TypeScript check |
-| `npm test` | End-to-end tests of the real app (`tools/e2e.mjs`, 315 checks, then `tools/e2e2.mjs`, 39 checks for the 1.1 features; it borrows the clipboard and restores your text) |
+| `npm test` | End-to-end tests of the real app (`tools/e2e.mjs`, 315 checks, then `tools/e2e2.mjs`, 47 checks for the 1.1 features and split view, then `tools/e2e3.mjs`, 31 checks for notes; it borrows the clipboard and restores your text) |
 | `node tools/screenshots.mjs` | Makes the README pictures in `docs\images` from the real app |
 | `npm run test:unit` | Quick checks of safe saving (no app window) |
-| `npm run dist` | Builds `release\Ink-PDF-Setup-<version>.exe` |
+| `npm run dist` | Builds `release\Ink-PDF-Setup-<version>.exe`. To publish a release, see [RELEASING.md](RELEASING.md) |
 | `python tools/make-icons.py` | Rebuilds `build\icon.png`, `build\icon.ico` and the title-bar logos `build\logo-20..40.png` from `build\logo-4096.png` (needs Pillow) |
 | `node tools/check-dpi.mjs <file.pdf>` | Shows the resolution of saved image stamps |
 

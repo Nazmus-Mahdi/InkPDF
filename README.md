@@ -22,7 +22,7 @@ Start Ink PDF and pick **Open notes** or **Create notes**. Your notes are plain 
 |:---:|:---:|
 | <img src="docs/images/start-screen.png" alt="Start screen with Open PDF, Create PDF, Open notes and Create notes" width="420"><br>**PDF or notes, from the start** | <img src="docs/images/notes-search.png" alt="Search results for a tag across all notes" width="420"><br>**Search all notes, and tags** |
 
-[[Links]] between notes, linked mentions, tags, checklists, pictures, an outline, Ctrl+O to jump to any note, and links that open a PDF at a page (`[[paper.pdf#page=3]]`). Notes save themselves as you type.
+[[Links]] between notes, linked mentions, tags, checklists, pictures, an outline, Ctrl+O to jump to any note, and links that open a PDF at a page (`[[paper.pdf#page=3]]`). Notes are saved when you press Ctrl+S, like PDFs.
 
 A **Chrome button** saves web pages into your notes: [how to add it](clipper/README.md).
 

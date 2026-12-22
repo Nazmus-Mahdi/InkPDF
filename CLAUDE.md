@@ -2,6 +2,10 @@
 
 Windows PDF reader (Electron) with annotation tools in a hover rail. See README.md for user-facing features.
 
+## Releasing
+
+When the owner asks to release, make the exe, or publish a version: follow `docs/RELEASING.md` exactly (pull `main`, `npm ci`, typecheck and unit tests, `npm run dist`, then `gh release create v<version>` with `release\Ink-PDF-Setup-<version>.exe` and `docs/release-notes/<version>.md`). The version comes from `package.json` (now 1.2.0). Releases are tagged `vX.Y.Z` on `main`, named `Ink PDF X.Y.Z`, with only the installer attached.
+
 ## Commands
 
 | Command | Use |
@@ -9,9 +13,9 @@ Windows PDF reader (Electron) with annotation tools in a hover rail. See README.
 | `npm install` then `node node_modules/electron/install.js` | Setup (npm may block Electron's postinstall) |
 | `npm run typecheck` | Must be clean before finishing |
 | `npm run build` | esbuild bundle to `dist/` |
-| `npm test` | Real-app end-to-end tests: `tools/e2e.mjs` (314 checks), then `tools/e2e2.mjs` (features added in 1.1, and split view reached by menu/button), then `tools/e2e3.mjs` (notes mode and the start screen; `node tools/e2e2.mjs refs` runs one section), then `tools/e2e4.mjs` (web clips; on Windows CI also in Google Chrome). Run after every change |
+| `npm test` | Real-app end-to-end tests: `tools/e2e.mjs` (314 checks), then `tools/e2e2.mjs` (features added in 1.1, and split view reached by menu/button), then `tools/e2e3.mjs` (notes mode and the start screen; `node tools/e2e2.mjs refs` runs one section), then `tools/e2e4.mjs` (web clips). Run after every change |
 | `npm run test:unit` | Fast checks without the app: atomic save, clean copy, notes model, web clips |
-| `npm run dist` | NSIS installer to `release/` |
+| `npm run dist` | NSIS installer `release/Ink-PDF-Setup-<version>.exe` (never publishes by itself; see Releasing) |
 | `node tools/check-dpi.mjs <file.pdf>` | Prints resolution of saved image stamps |
 
 On Linux, run the e2e test as `xvfb-run -a npm test` (Edge screenshots are skipped). CI: `.github/workflows/test.yml` on windows-latest.
@@ -49,7 +53,7 @@ On Linux, run the e2e test as `xvfb-run -a npm test` (Edge screenshots are skipp
 - A vault is a plain folder of `.md` files, so Obsidian opens the same folder. Main side: `src/main/vault.ts` (IPC `vault:*`, `note:*`, `entry:*`). Every path from the renderer must be inside a vault root picked or created in this run, or on the recent-vaults list (`userData/vaults.json`); `inside()` refuses anything else. Delete is `shell.trashItem` (Recycle Bin). Hidden folders (`.obsidian`, `.git`) are never listed.
 - Renderer: `src/renderer/vault/`. `model.ts` is pure (links, tags, headings, Obsidian-style link resolution by name with nearest folder first, backlinks, search, `relink` for renames), unit-tested in `tools/unit.mjs`. `editor.ts` is CodeMirror 6 with a live-preview `ViewPlugin` (marks hidden except on the line being edited; `[[links]]`, `![[pictures]]`, tags, checkboxes, front matter as one block). `reading.ts` is markdown-it with `html:false`. `notesView.ts` is the whole workspace (file tree / search / tags on the left, note in the middle, links and outline on the right, quick switcher).
 - `#app.notes-mode` hides tabs, stage and PDF sidebar; `App.nv` is the `NotesView`. In notes mode `App.onKey` passes keys to `NotesView.onKey` and drops the PDF shortcuts, so Ctrl+S/W/P never touch the hidden PDF. The editor itself swallows Ctrl+Shift+F/L so CodeMirror's own search doesn't take them.
-- Notes save themselves 0.8 s after typing (Obsidian's behaviour; PDFs still save only on Ctrl+S, per the owner). `closeWindow` flushes the open note first.
+- No autosave for notes either (owner's wish): a note is written only by `NotesView.save()` (Ctrl+S, the Save button above the note, or Save in the question). `confirmLeave()` asks Save / Don't save / Cancel before the open note goes away (another note, a new or missing-link note, another vault, closing the window); `App.syncWindow` reports an unsaved note as dirty so main asks before closing. Leaving notes for the PDFs keeps the unsaved text as it is. A rename rewrites links in the file and in the unsaved text, which stays unsaved.
 - Renaming or moving a note rewrites links to it in every note (`relink`, like Obsidian's "Automatically update internal links").
 - PDF links: `[[paper.pdf#page=3]]` (inside the vault) or `[name](file:///…/paper.pdf#page=3)` (outside) open the PDF side at that page (`App.openPdfAt`). Ctrl+Shift+L in a note inserts a link to the page of the PDF being read (`App.activePdf`).
 - Web clips: `clipper/` is a Chrome extension (plain JS, no build; the owner loads it unpacked, no Web Store). `page.js` runs in the tab with `vendor/defuddle.js` (unchanged npm `defuddle` `dist/index.full.js`; new version → update `vendor/LICENSES.md`), `note.js` writes the note, `popup.js` puts it on the clipboard and opens `inkpdf://clip?name=…&hash=<sha256 of the note>`. Main (`src/main/clip.ts`, `takeClip` in `main.ts`, `saveClip` in `vault.ts`) saves only when the clipboard matches the hash (any web page can open an `inkpdf:` link), always as a new file in `clippings` of the most recent notes folder, never raises a window (owner's wish: save quietly), sends `vault:changed` so open windows list it, and quits when it was started only for the clip. Problems show as a Windows notification. The packaged app registers the link at start (`registerClipLinks`), so Ink PDF must have run once; a source copy registers only with `INK_PDF_CLIP_LINKS` (CI).

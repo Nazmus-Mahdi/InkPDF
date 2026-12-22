@@ -1,7 +1,8 @@
 // Notes mode, like Obsidian: a vault (a folder of Markdown files) with a file tree on the left,
 // the note in the middle (live preview or reading view) and its links on the right. Notes are
-// plain .md files, so the same folder opens in Obsidian. Notes save themselves a moment after
-// you stop typing (Ctrl+S saves at once), like Obsidian.
+// plain .md files, so the same folder opens in Obsidian. Like PDFs in this app, a note is written
+// to disk only by Save (Ctrl+S or the Save button): the owner doesn't want autosave. Leaving a note
+// with changes asks first.
 import { EditorView } from '@codemirror/view';
 import { EditorSelection } from '@codemirror/state';
 import { clear, h, icon } from '../ui/dom';
@@ -21,6 +22,8 @@ export interface NotesHost {
   /** Back to the PDFs. */
   leave(): void;
   setTitle(title: string): void;
+  /** The open note gained or lost unsaved changes (the window asks before closing). */
+  dirtyChanged(): void;
 }
 
 interface Current {
@@ -28,7 +31,6 @@ interface Current {
   rel: string;
   saved: string;
   text: string;
-  timer: number;
   /** The file used Windows line ends (\r\n): they are kept when saving. */
   crlf: boolean;
 }
@@ -36,7 +38,6 @@ interface Current {
 /** The editor works with \n line ends. */
 const lf = (t: string) => t.replace(/\r\n?/g, '\n');
 
-const SAVE_DELAY = 800;
 
 export class NotesView {
   readonly el: HTMLElement;
@@ -60,7 +61,7 @@ export class NotesView {
     vaultName: HTMLElement; tabs: Record<string, HTMLButtonElement>; panels: Record<string, HTMLElement>;
     main: HTMLElement; crumbs: HTMLElement; title: HTMLInputElement; editorHost: HTMLElement; reading: HTMLElement;
     empty: HTMLElement; doc: HTMLElement; modeBtn: HTMLButtonElement; backBtn: HTMLButtonElement; fwdBtn: HTMLButtonElement;
-    right: HTMLElement; rightBtn: HTMLButtonElement; status: HTMLElement; picture: HTMLElement;
+    right: HTMLElement; rightBtn: HTMLButtonElement; status: HTMLElement; picture: HTMLElement; saveBtn: HTMLButtonElement;
   };
 
   constructor(private host: NotesHost) {
@@ -137,8 +138,10 @@ export class NotesView {
       h('p', { class: 'nv-empty-hint' }, 'Ctrl+N new note · Ctrl+O find a note · Ctrl+Shift+F search all notes'),
     );
     ui.status = h('span', { class: 'nv-status', 'aria-live': 'polite' });
+    ui.saveBtn = tb('save', 'Save note (Ctrl+S)', () => void this.save(), 'nv-save');
+    ui.saveBtn.disabled = true;
     ui.main = h('section', { class: 'nv-main' },
-      h('div', { class: 'nv-head' }, ui.backBtn, ui.fwdBtn, ui.crumbs, ui.status, linkPdf, ui.modeBtn, more, ui.rightBtn),
+      h('div', { class: 'nv-head' }, ui.backBtn, ui.fwdBtn, ui.crumbs, ui.status, ui.saveBtn, linkPdf, ui.modeBtn, more, ui.rightBtn),
       h('div', { class: 'nv-scroll' }, ui.doc, ui.empty),
     );
 
@@ -167,8 +170,9 @@ export class NotesView {
 
   // ================================================================== vault
 
-  async open(v: { path: string; name: string }) {
-    await this.flush();
+  /** Opens a notes folder. False when the user kept an unsaved note instead. */
+  async open(v: { path: string; name: string }): Promise<boolean> {
+    if (!(await this.confirmLeave())) return false;
     this.vault = v;
     this.cur = null;
     this.back = [];
@@ -188,6 +192,8 @@ export class NotesView {
     const first = (last && this.entries.find(e => e.path === last)) || this.entries.find(e => e.kind === 'note' && /^welcome\.md$/i.test(e.rel));
     if (first) await this.openNote(first.path);
     this.updateTitle();
+    this.updateDirty();
+    return true;
   }
 
   /** Reads the folder again: file tree and every note (for links, tags and search). */
@@ -252,11 +258,22 @@ export class NotesView {
 
   // ================================================================== opening and saving
 
-  async openNote(path: string, opts: { line?: number; heading?: string; record?: boolean } = {}) {
+  /** Opens a note (or shows a picture). False when it didn't, e.g. the user kept an unsaved note. */
+  async openNote(path: string, opts: { line?: number; heading?: string; record?: boolean } = {}): Promise<boolean> {
     const e = this.entries.find(x => x.path === path);
-    if (!e || !this.vault) return;
-    if (e.kind === 'pdf') return this.host.openPdf(path);
-    await this.flush();
+    if (!e || !this.vault) return false;
+    if (e.kind === 'pdf') {
+      this.host.openPdf(path);
+      return true;
+    }
+    // The same note (a heading link): just scroll there.
+    if (this.cur && this.cur.path === path) {
+      const hd = opts.heading ? this.index.get(e.rel)?.headings.find(x => x.text.toLowerCase() === opts.heading!.toLowerCase()) : null;
+      const line = hd ? hd.line : opts.line;
+      if (line !== undefined) this.goToLine(line);
+      return true;
+    }
+    if (!(await this.confirmLeave())) return false;
     if (opts.record !== false && this.cur && this.cur.path !== path) {
       this.back.push(this.cur.path);
       this.fwd = [];
@@ -264,13 +281,14 @@ export class NotesView {
     if (e.kind === 'image' || e.kind === 'file') {
       this.cur = null;
       this.showPicture(e);
-      return;
+      this.updateDirty();
+      return true;
     }
     this.loading = true;
     try {
       const raw = (await vapi().read(path)).text;
       const text = lf(raw);
-      this.cur = { path, rel: e.rel, saved: text, text, timer: 0, crlf: raw.includes('\r\n') };
+      this.cur = { path, rel: e.rel, saved: text, text, crlf: raw.includes('\r\n') };
       this.index.set(e.rel, makeNote(path, e.rel, text, e.mtime));
       localStorage.setItem('ink.notes.last.' + this.vault.path, path);
       this.selectedDir = e.rel.includes('/') ? e.rel.slice(0, e.rel.lastIndexOf('/')) : '';
@@ -293,8 +311,12 @@ export class NotesView {
         if (hd) line = hd.line;
       }
       if (line !== undefined) this.goToLine(line);
+      this.status('');
+      this.updateDirty();
+      return true;
     } catch (err: any) {
       toast('Can’t open this note: ' + (err?.message ?? err), 4000);
+      return false;
     } finally {
       this.loading = false;
     }
@@ -318,31 +340,52 @@ export class NotesView {
     const c = this.cur;
     if (!c || this.loading) return;
     c.text = text;
-    clearTimeout(c.timer);
-    this.status('');
-    c.timer = setTimeout(() => void this.save(c), SAVE_DELAY) as unknown as number;
+    this.updateDirty();
   }
 
-  private async save(c: Current) {
-    clearTimeout(c.timer);
-    if (c.text === c.saved) return;
+  /** Writes the open note to disk (Ctrl+S, the Save button, or Save in the "Save changes?" question). */
+  async save(): Promise<boolean> {
+    const c = this.cur;
+    if (!c) return true;
+    if (c.text === c.saved) {
+      this.status('Saved');
+      return true;
+    }
     const text = c.text;
     const r = await vapi().write(c.path, c.crlf ? text.replace(/\n/g, '\r\n') : text);
     if (!r.ok) {
-      this.status('Not saved');
       toast('Couldn’t save the note: ' + r.error, 5000);
-      return;
+      this.updateDirty();
+      return false;
     }
     c.saved = text;
-    if (c === this.cur) this.status('Saved');
     this.index.set(c.rel, makeNote(c.path, c.rel, text));
     this.renderTags();
     this.renderRight();
+    this.updateDirty();
+    if (c === this.cur) this.status('Saved');
+    return true;
   }
 
-  /** Saves the open note now (before switching notes, leaving, closing the window). */
-  async flush() {
-    if (this.cur) await this.save(this.cur);
+  /**
+   * Before the open note goes away (another note, another folder, closing the window): asks to
+   * save it if it has changes. False when the user chose Cancel.
+   */
+  async confirmLeave(): Promise<boolean> {
+    const c = this.cur;
+    if (!c || c.text === c.saved) return true;
+    const choice = await showDialog({
+      title: `Save changes to ${noteName(c.rel)}?`,
+      body: h('p', { class: 'msg' }, 'Your changes to this note will be lost if you don’t save them.'),
+      actions: [{ id: 'cancel', label: 'Cancel' }, { id: 'discard', label: 'Don’t save' }, { id: 'save', label: 'Save', primary: true }],
+    });
+    if (choice === 'save') return this.save();
+    if (choice !== 'discard') return false;
+    // Don't save: the note goes back to what's on disk.
+    c.text = c.saved;
+    this.index.set(c.rel, makeNote(c.path, c.rel, c.saved));
+    this.updateDirty();
+    return true;
   }
 
   /** True while the open note has changes that aren't on disk yet. */
@@ -350,8 +393,22 @@ export class NotesView {
     return !!this.cur && this.cur.text !== this.cur.saved;
   }
 
+  /** Shows whether the open note is saved: status text, Save button, a dot in the file list. */
+  private updateDirty() {
+    const on = this.unsaved;
+    this.ui.saveBtn.disabled = !this.cur;
+    this.ui.saveBtn.classList.toggle('attention', on);
+    if (on) this.status('Not saved');
+    else if (this.ui.status.textContent === 'Not saved') this.status('');
+    for (const r of this.ui.tree.querySelectorAll('.nv-row.dirty')) r.classList.remove('dirty');
+    if (on) this.ui.tree.querySelector(`.nv-row[data-rel="${CSS.escape(this.cur!.rel)}"]`)?.classList.add('dirty');
+    this.updateTitle();
+    this.host.dirtyChanged();
+  }
+
   private status(t: string) {
     this.ui.status.textContent = t;
+    this.ui.status.classList.toggle('warn', t === 'Not saved');
   }
 
   private showDoc(on: boolean) {
@@ -390,7 +447,7 @@ export class NotesView {
   private updateTitle() {
     if (!this.active) return;
     const n = this.cur ? noteName(this.cur.rel) : this.vault?.name ?? 'Notes';
-    this.host.setTitle(n);
+    this.host.setTitle(this.unsaved ? '● ' + n : n);
   }
 
   private updateCrumbs() {
@@ -410,8 +467,10 @@ export class NotesView {
     while (from.length) {
       const p = from.pop()!;
       if (!this.entries.some(e => e.path === p)) continue;
-      if (this.cur) to.push(this.cur.path);
-      await this.openNote(p, { record: false });
+      const was = this.cur?.path;
+      if (await this.openNote(p, { record: false })) {
+        if (was) to.push(was);
+      } else from.push(p);
       break;
     }
     this.updateNav();
@@ -485,18 +544,19 @@ export class NotesView {
       return;
     }
     // [[#Heading]] inside the same note.
-    if (!target && sub && this.cur) return this.openNote(this.cur.path, { heading: sub, record: false });
+    if (!target && sub && this.cur) return void (await this.openNote(this.cur.path, { heading: sub, record: false }));
     const rel = this.resolve(target);
     if (rel) {
       const e = this.entry(rel)!;
       if (e.kind === 'pdf') return this.host.openPdf(e.path, pageOf(sub));
-      return this.openNote(e.path, { heading: sub && !sub.startsWith('^') ? sub : undefined });
+      return void (await this.openNote(e.path, { heading: sub && !sub.startsWith('^') ? sub : undefined }));
     }
     if (/\.[a-z0-9]{2,5}$/i.test(target) && !/\.md$/i.test(target)) {
       toast(`Can’t find ${target} in this notes folder`);
       return;
     }
     // Like Obsidian: clicking a link to a note that doesn't exist yet creates it.
+    if (!(await this.confirmLeave())) return;
     const clean = target.replace(/\.md$/i, '');
     const dir = clean.includes('/') ? clean.slice(0, clean.lastIndexOf('/')) : '';
     const r = await vapi().createNote(this.join(dir), clean.split('/').pop()!, '');
@@ -581,7 +641,7 @@ export class NotesView {
   }
 
   async newNote(dir = this.selectedDir) {
-    if (!this.vault) return;
+    if (!this.vault || !(await this.confirmLeave())) return;
     const r = await vapi().createNote(this.join(dir), 'Untitled', '');
     if (!r.ok) return void toast('Couldn’t create the note: ' + r.error, 4000);
     await this.refresh();
@@ -612,7 +672,8 @@ export class NotesView {
     const d = new Date();
     const name = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
     const have = this.resolve(name);
-    if (have) return this.openNote(this.entry(have)!.path);
+    if (have) return void (await this.openNote(this.entry(have)!.path));
+    if (!(await this.confirmLeave())) return;
     const r = await vapi().createNote(this.vault.path, name, '');
     if (!r.ok) return void toast('Couldn’t create today’s note: ' + r.error, 4000);
     await this.refresh();
@@ -634,7 +695,6 @@ export class NotesView {
   /** Renames or moves a note, file or folder, and updates links to it in every note. */
   private async move(oldRel: string, newRel: string) {
     if (!this.vault || oldRel === newRel) return;
-    await this.flush();
     const e = this.entry(oldRel);
     if (!e) return;
     const filesBefore = this.files();
@@ -651,19 +711,25 @@ export class NotesView {
     // Keep links working, like Obsidian's "Automatically update internal links".
     let changed = 0;
     const movedMap = new Map(moved);
-    for (const n of this.index.values()) {
-      const fromNow = movedMap.get(n.rel) ?? n.rel;
-      let text = n.text;
+    const fix = (text: string, rel: string) => {
       for (const [a, b] of moved) {
         // Links are resolved from the note's old place, against the files before the move.
-        const next = relink(text, n.rel, a, b, filesBefore);
+        const next = relink(text, rel, a, b, filesBefore);
         if (next !== null) text = next;
       }
-      if (text !== n.text) {
-        const path = this.join(fromNow);
-        const w = await vapi().write(path, text);
+      return text;
+    };
+    for (const n of this.index.values()) {
+      const fromNow = movedMap.get(n.rel) ?? n.rel;
+      const open = this.cur && this.cur.rel === n.rel ? this.cur : null;
+      // The open note: its file gets the new links, and so does its unsaved text, which stays unsaved.
+      const disk = open ? open.saved : n.text;
+      const text = fix(disk, n.rel);
+      if (open) open.text = fix(open.text, n.rel);
+      if (text !== disk) {
+        const w = await vapi().write(this.join(fromNow), open?.crlf ? text.replace(/\n/g, '\r\n') : text);
         if (w.ok) changed++;
-        if (this.cur && this.cur.rel === n.rel) this.cur.saved = this.cur.text = text;
+        if (open) open.saved = text;
       }
     }
     if (this.cur) {
@@ -685,9 +751,9 @@ export class NotesView {
       this.setEditorTextKeep(this.cur.text);
       this.ui.title.value = noteName(this.cur.rel);
       this.updateCrumbs();
-      this.updateTitle();
       this.renderReading();
     }
+    this.updateDirty();
     if (changed) toast(`Updated links in ${changed === 1 ? '1 note' : changed + ' notes'}`);
   }
 
@@ -726,16 +792,17 @@ export class NotesView {
 
   private async trashEntry(e: VaultEntry) {
     const what = e.kind === 'folder' ? `the folder “${e.name}” and everything in it` : `“${e.kind === 'note' ? noteName(e.rel) : e.name}”`;
-    if (!(await confirmDialog('Delete?', `Move ${what} to the Recycle Bin? You can restore it from there.`, 'Delete'))) return;
-    await this.flush();
+    const losesEdits = this.unsaved && (this.cur!.rel === e.rel || this.cur!.rel.startsWith(e.rel + '/'));
+    const extra = losesEdits ? ` Your unsaved changes to “${noteName(this.cur!.rel)}” will be lost.` : '';
+    if (!(await confirmDialog('Delete?', `Move ${what} to the Recycle Bin? You can restore it from there.${extra}`, 'Delete'))) return;
     const r = await vapi().trash(e.path);
     if (!r.ok) return void toast('Couldn’t delete: ' + r.error, 4000);
     if (this.cur && (this.cur.rel === e.rel || this.cur.rel.startsWith(e.rel + '/'))) {
       this.cur = null;
       this.showDoc(false);
-      this.updateTitle();
     }
     await this.refresh();
+    this.updateDirty();
   }
 
   // ================================================================== file tree
@@ -763,7 +830,7 @@ export class NotesView {
         const open = this.expanded.has(e.rel);
         const label = e.kind === 'note' ? noteName(e.rel) : e.name;
         const row = h('div', {
-          class: 'nv-row ' + e.kind + (this.cur?.rel === e.rel ? ' active' : '') + (e.kind === 'folder' && this.selectedDir === e.rel ? ' selected' : ''),
+          class: 'nv-row ' + e.kind + (this.cur?.rel === e.rel ? ' active' + (this.unsaved ? ' dirty' : '') : '') + (e.kind === 'folder' && this.selectedDir === e.rel ? ' selected' : ''),
           role: 'treeitem', tabindex: '0', draggable: 'true', title: e.rel,
           style: { '--depth': depth },
           'aria-expanded': e.kind === 'folder' ? String(open) : undefined,
@@ -839,6 +906,7 @@ export class NotesView {
   }
 
   async pickVault() {
+    if (!(await this.confirmLeave())) return;
     const v = await vapi().pick();
     if (v) await this.open(v);
   }
@@ -847,6 +915,8 @@ export class NotesView {
     const c = this.cur;
     const e = c ? this.entry(c.rel) : null;
     showMenu(anchor, [
+      { label: 'Save', icon: 'save', hint: 'Ctrl+S', disabled: !c, action: () => void this.save() },
+      { separator: true },
       { label: 'New note', icon: 'newNote', hint: 'Ctrl+N', action: () => void this.newNote() },
       { label: 'Find a note…', icon: 'search', hint: 'Ctrl+O', action: () => this.quickSwitcher() },
       { label: 'Link to the PDF page you are reading', icon: 'link', hint: 'Ctrl+Shift+L', disabled: !c, action: () => this.linkPdfPage() },
@@ -1045,7 +1115,7 @@ export class NotesView {
     if (ctrl && !e.shiftKey && k === 'n') return run(() => void this.newNote());
     if (ctrl && !e.shiftKey && k === 'o') return run(() => this.quickSwitcher());
     if (ctrl && !e.shiftKey && k === 'e') return run(() => this.toggleMode());
-    if (ctrl && !e.shiftKey && k === 's') return run(() => void this.flush().then(() => this.cur && this.status('Saved')));
+    if (ctrl && !e.shiftKey && k === 's') return run(() => void this.save());
     if (e.altKey && e.key === 'ArrowLeft') return run(() => void this.go(-1));
     if (e.altKey && e.key === 'ArrowRight') return run(() => void this.go(1));
     return false;
