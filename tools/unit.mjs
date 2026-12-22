@@ -88,6 +88,7 @@ const N = await import(pathToFileURL(path.join(root, 'clipper', 'note.js')).href
   const page = { title: 'Rivers\n & rain', url: 'https://x.org/a?b=1#c', author: '', published: 'Nov 3, 2026', markdown: 'Text \ud83c\r\nmore' };
   const note = N.buildNote(page, now);
   check('a clip starts with its details and has clean line ends', note === '---\ntitle: Rivers & rain\nsource: https://x.org/a?b=1#c\npublished: 2026-11-03\nclipped: 2026-12-23\n---\n\nText \ufffd\nmore\n', JSON.stringify(note));
+  check('a website’s link to a file on a computer does nothing', N.buildNote({ ...page, markdown: '[x](file://srv/a.pdf) [y](<file:///c/a b.pdf>)' }, now).endsWith('[x](about:blank#//srv/a.pdf) [y](<about:blank#///c/a b.pdf>)\n'));
   const vals = ['a: b', '- x', '"q"', '12:30', 'true', 'C #1', '[1] x', 'Plain title', 'জল'].map(N.value);
   check('details are in quotes only where YAML needs them', vals.join('|') === '"a: b"|"- x"|"\\"q\\""|"12:30"|"true"|"C #1"|"[1] x"|Plain title|জল', vals.join('|'));
   const clip = C.parseClipLink(await N.clipLink('50% of জল & “rain” ' + '😀'.repeat(200), note));

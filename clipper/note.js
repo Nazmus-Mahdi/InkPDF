@@ -33,8 +33,10 @@ export function buildNote(page, now = new Date()) {
   const out = published(page.published);
   if (out) top.push(`published: ${out}`);
   top.push(`clipped: ${day(now)}`);
+  // A website's link to a file on a computer: Chrome wouldn't follow it, so it does nothing in the note either.
+  const text = page.markdown.replace(/\]\((<?)file:/gi, ']($1about:blank#');
   // toWellFormed: half an emoji would change on the clipboard, and the app would not know the note.
-  return `---\n${top.join('\n')}\n---\n\n${page.markdown.replace(/\r\n?/g, '\n').trim()}\n`.toWellFormed();
+  return `---\n${top.join('\n')}\n---\n\n${text.replace(/\r\n?/g, '\n').trim()}\n`.toWellFormed();
 }
 
 /**
