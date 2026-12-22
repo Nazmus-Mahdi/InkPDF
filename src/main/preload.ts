@@ -70,7 +70,7 @@ const api = {
     saveAttachment: (dir: string, stem: string, ext: string, bytes: Uint8Array): Promise<Res<string>> => ipcRenderer.invoke('vault:save-attachment', dir, stem, ext, bytes),
     show: (p: string) => ipcRenderer.invoke('vault:show', p),
   },
-  on: (channel: 'app:open-file' | 'app:close-request' | 'app:theme' | 'app:fullscreen', fn: (...args: any[]) => void) => {
+  on: (channel: 'app:open-file' | 'app:close-request' | 'app:theme' | 'app:fullscreen' | 'vault:changed', fn: (...args: any[]) => void) => {
     const h = (_e: unknown, ...args: any[]) => fn(...args);
     ipcRenderer.on(channel, h);
     return () => ipcRenderer.removeListener(channel, h);

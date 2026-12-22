@@ -1,11 +1,12 @@
 // Ink PDF main process: windows, file access, saving, recent files, printing.
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, net, Notification, protocol, screen, shell } from 'electron';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { saveErrorMessage, writeAtomic } from './fileio';
-import { wireVault } from './vault';
+import { CLIP_SCHEME, clipArg, clipText, isClip, parseClipLink } from './clip';
+import { saveClip, wireVault } from './vault';
 
 declare const __DEV__: boolean;
 
@@ -202,6 +203,59 @@ function openPath(p: string) {
 function pdfArg(argv: string[]): string | null {
   const a = argv.slice(app.isPackaged ? 1 : 2).find(x => !x.startsWith('-') && /\.pdf$/i.test(x));
   return a && fs.existsSync(a) ? path.resolve(a) : null;
+}
+
+// ---------------------------------------------------------------- web clips (clipper/, the Chrome extension)
+
+/** The installed app opens inkpdf: links. A copy run from the source folder doesn't take them over, unless a test asks. */
+function registerClipLinks() {
+  if (app.isPackaged) {
+    if (!app.isDefaultProtocolClient(CLIP_SCHEME)) app.setAsDefaultProtocolClient(CLIP_SCHEME);
+  } else if (process.env.INK_PDF_CLIP_LINKS) {
+    app.setAsDefaultProtocolClient(CLIP_SCHEME, process.execPath, [path.resolve(process.argv[1])]);
+  }
+}
+
+/** A Windows notification. Resolves when it is gone (or after 10 seconds), so the app can wait before it quits. */
+function notify(title: string, body: string): Promise<void> {
+  return new Promise(resolve => {
+    if (!Notification.isSupported()) return resolve();
+    const n = new Notification({ title, body });
+    const t = setTimeout(resolve, 10000);
+    const done = () => { clearTimeout(t); resolve(); };
+    n.on('close', done);
+    n.on('failed', done);
+    n.on('click', done);
+    n.show();
+  });
+}
+
+let clipsRunning = 0;
+
+/** Saves the clip a link speaks of, without opening or raising a window. Only a problem is announced. */
+async function takeClip(link: string) {
+  const clip = parseClipLink(link);
+  clipsRunning++;
+  try {
+    if (!clip) return;
+    // Another program can hold the clipboard for a moment, so look a few times.
+    let text: string | null = null;
+    for (let n = 0; n < 8 && text === null; n++) {
+      if (n) await new Promise(r => setTimeout(r, 150));
+      const t = await clipboard.readText().catch(() => '');
+      if (isClip(clip, t)) text = clipText(t);
+    }
+    if (text === null) return await notify('The page wasn’t saved', 'The clipboard changed before Ink PDF could read the note. Clip the page again.');
+    const saved = await saveClip(clip.name, text);
+    if (!saved) return await notify('The page wasn’t saved', 'Open or create a notes folder in Ink PDF first, then clip the page again.');
+    for (const w of BrowserWindow.getAllWindows()) w.webContents.send('vault:changed', saved.root);
+  } catch (err: any) {
+    await notify('The page wasn’t saved', err?.code ? saveErrorMessage(err) : String(err?.message ?? err));
+  } finally {
+    clipsRunning--;
+    // Started only for this clip: close again, unless a window was opened meanwhile.
+    if (!clipsRunning && !BrowserWindow.getAllWindows().length) app.quit();
+  }
 }
 
 // ---------------------------------------------------------------- file helpers
@@ -481,6 +535,8 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', (_e, argv) => {
+    const link = clipArg(argv);
+    if (link) return void takeClip(link);
     const p = pdfArg(argv);
     if (p) openPath(p);
     else createWindow(null);
@@ -503,7 +559,10 @@ if (!app.requestSingleInstanceLock()) {
     nativeTheme.on('updated', () => {
       for (const w of BrowserWindow.getAllWindows()) w.setTitleBarOverlay(themeColors());
     });
-    createWindow(pdfArg(process.argv));
+    registerClipLinks();
+    const link = clipArg(process.argv);
+    if (link) void takeClip(link);
+    else createWindow(pdfArg(process.argv));
   });
 
   app.on('window-all-closed', () => app.quit());

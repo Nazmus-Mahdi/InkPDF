@@ -122,6 +122,40 @@ export function cleanName(name: string): string {
   return name.replace(/[\\/:*?"<>|#^[\]]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '').slice(0, 180);
 }
 
+const CLIP_FOLDER = 'clippings';
+
+/**
+ * Saves a web clip as a new note in the "clippings" folder of the notes folder opened last. Never
+ * replaces a note: a second clip of the same page becomes "Title 1.md". Null when there is no notes folder.
+ */
+export async function saveClip(name: string, text: string): Promise<{ root: string; path: string } | null> {
+  if (Buffer.byteLength(text) > MAX_NOTE_BYTES) throw new Error('This page is too big for a note (over 8 MB).');
+  let root: string | null = null;
+  for (const r of readRecent()) {
+    try {
+      if ((await fsp.stat(r.path)).isDirectory()) { root = r.path; break; }
+    } catch {}
+  }
+  if (!root) return null;
+  // A folder already there is used whatever its letter case ("Clippings", as Obsidian's clipper makes it).
+  const have = (await fsp.readdir(root, { withFileTypes: true })).find(d => d.isDirectory() && d.name.toLowerCase() === CLIP_FOLDER);
+  const dir = path.join(root, have?.name ?? CLIP_FOLDER);
+  await fsp.mkdir(dir, { recursive: true });
+  // Shorter than other notes' names (a page title can be long, and Windows paths end at 260), cut between
+  // whole characters. Windows keeps names like "con" for devices, and drops dots at the end of a name.
+  let stem = [...cleanName(name)].slice(0, 100).join('').replace(/^[. ]+|[. ]+$/g, '');
+  if (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(stem)) stem = '_' + stem;
+  for (;;) {
+    const p = await uniquePath(dir, stem || 'Untitled', '.md');
+    try {
+      await fsp.writeFile(p, text, { flag: 'wx' });
+      return { root, path: p };
+    } catch (err: any) {
+      if (err?.code !== 'EEXIST') throw err; // another clip took the name just now: try the next one
+    }
+  }
+}
+
 const WELCOME = `# Welcome
 
 This folder is your notes vault. Every note is a plain Markdown file, so Obsidian and any text editor can open it too.

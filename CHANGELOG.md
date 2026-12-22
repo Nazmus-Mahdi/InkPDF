@@ -5,6 +5,8 @@
 New:
 - **Notes, like Obsidian.** Open or create a notes folder from the start screen (or the Notes button). Notes are plain Markdown files, so Obsidian can open the same folder. File tree with folders, live preview editing, [[links]] with suggestions, linked mentions, tags, search across notes, quick switcher (Ctrl+O), reading view, checklists, pasted pictures, today's note, and links that open a PDF at a page. Renaming a note updates links to it. Notes save only when you press Ctrl+S or the Save button; leaving a note with changes asks first.
 - **Start screen** offers Open PDF, Create PDF, Open notes and Create notes, and lists recent notes folders.
+- **Save web pages as notes.** A Chrome button (the `clipper` folder) saves the page you are reading, or the part you selected, as a Markdown note in the `clippings` folder of your notes. Ink PDF saves it quietly, even when it is closed. How to add it: `clipper/README.md`.
+- Pictures that a note links from the web (https) show in Reading view.
 
 Fixed:
 - **Split view** is never greyed out any more. It has its own button in the title bar, and with no PDF open (or on an infinite canvas) it says why instead of doing nothing. Ctrl+\ also works on keyboards where Ctrl changes the key. Closing a tab closes its split view.
