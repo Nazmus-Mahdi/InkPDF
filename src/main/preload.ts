@@ -1,6 +1,10 @@
 // Bridge between the renderer and the main process. Only these calls are exposed.
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
+type Res<T> = { ok: true; value: T } | { ok: false; error: string };
+type VaultInfo = { path: string; name: string };
+type VaultEntry = import('./vault').VaultEntry;
+
 const api = {
   initial: () => ipcRenderer.invoke('app:initial'),
   /** Every picked file, or null when cancelled. */
@@ -47,6 +51,25 @@ const api = {
   printJob: () => ipcRenderer.invoke('print:job'),
   printReady: (err?: string) => ipcRenderer.send('print:ready', err),
   pathForFile: (f: File) => webUtils.getPathForFile(f),
+  /** Notes mode: vaults are plain folders of Markdown files (main checks every path is inside one). */
+  vault: {
+    pick: (): Promise<VaultInfo | null> => ipcRenderer.invoke('vault:pick'),
+    create: (name: string): Promise<Res<VaultInfo | null>> => ipcRenderer.invoke('vault:create', name),
+    openRecent: (p: string): Promise<VaultInfo | null> => ipcRenderer.invoke('vault:open-recent', p),
+    recent: (): Promise<{ path: string; name: string; dir: string; opened: number }[]> => ipcRenderer.invoke('vault:recent'),
+    removeRecent: (p: string) => ipcRenderer.invoke('vault:remove-recent', p),
+    list: (root: string): Promise<VaultEntry[]> => ipcRenderer.invoke('vault:list', root),
+    readNotes: (root: string): Promise<{ path: string; text: string; mtime: number }[]> => ipcRenderer.invoke('vault:read-notes', root),
+    read: (p: string): Promise<{ text: string; mtime: number }> => ipcRenderer.invoke('note:read', p),
+    write: (p: string, text: string): Promise<Res<number>> => ipcRenderer.invoke('note:write', p, text),
+    createNote: (dir: string, name: string, text?: string): Promise<Res<string>> => ipcRenderer.invoke('note:create', dir, name, text ?? ''),
+    createFolder: (dir: string, name: string): Promise<Res<string>> => ipcRenderer.invoke('folder:create', dir, name),
+    move: (from: string, to: string): Promise<Res<string>> => ipcRenderer.invoke('entry:move', from, to),
+    trash: (p: string): Promise<Res<boolean>> => ipcRenderer.invoke('entry:trash', p),
+    readBytes: (p: string): Promise<Uint8Array | null> => ipcRenderer.invoke('vault:read-bytes', p),
+    saveAttachment: (dir: string, stem: string, ext: string, bytes: Uint8Array): Promise<Res<string>> => ipcRenderer.invoke('vault:save-attachment', dir, stem, ext, bytes),
+    show: (p: string) => ipcRenderer.invoke('vault:show', p),
+  },
   on: (channel: 'app:open-file' | 'app:close-request' | 'app:theme' | 'app:fullscreen', fn: (...args: any[]) => void) => {
     const h = (_e: unknown, ...args: any[]) => fn(...args);
     ipcRenderer.on(channel, h);

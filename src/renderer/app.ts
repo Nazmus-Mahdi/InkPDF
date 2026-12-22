@@ -26,6 +26,7 @@ import { pdfjsLib } from './pdf/pdfjs';
 import { addInvisibleText, ocrFont, placeWords, recognize, type PlacedWord } from './pdf/ocr';
 import { describePages, extractPages, insertPdf, parsePageRange, unmarkInk } from './pdf/combine';
 import { SplitView } from './ui/splitView';
+import { NotesView } from './vault/notesView';
 import { DocViewer } from './pdf/viewer';
 import { cleanBookmarks, remapBookmarks, type Bookmark } from './pdf/bookmarks';
 import { movePage as movePageInDoc } from './pdf/templates';
@@ -33,7 +34,7 @@ import { TabBar } from './ui/tabbar';
 import { clear, h, icon } from './ui/dom';
 import { equationDialog, graphDialog } from './ui/mathDialogs';
 import { collectNotes, notesToMarkdown, type Note, type PageText } from './notes';
-import { closeMenu, showDialog, showMenu, toast, type MenuItem } from './ui/overlay';
+import { closeMenu, promptDialog, showDialog, showMenu, toast, type MenuItem } from './ui/overlay';
 import { placeFor, rememberPlace } from './ui/places';
 import { Rail } from './ui/rail';
 import { COMMENT_COLORS, makeComment } from './canvas/tools/comment';
@@ -117,6 +118,8 @@ export class App {
   /** The see-through straightedge for drawing straight lines (R). */
   private ruler!: Ruler;
   private tabs: DocTab[] = [];
+  /** Notes mode (Obsidian-style vault of Markdown notes). */
+  private nv!: NotesView;
   private tab!: DocTab;
   private nextTabId = 1;
   private tabbar!: TabBar;
@@ -143,6 +146,8 @@ export class App {
     pageCount: HTMLElement;
     zoomBtn: HTMLButtonElement;
     fitBtn: HTMLButtonElement;
+    /** Notes mode on/off (title bar). */
+    notesBtn: HTMLButtonElement;
     /** Split view on/off (title bar). */
     splitBtn: HTMLButtonElement;
     quick: HTMLDivElement;
@@ -233,11 +238,12 @@ export class App {
     this.el.annotBtn = h('button', { type: 'button', class: 'annot-btn', title: 'Annotate (A)', 'aria-pressed': 'false', onclick: () => this.toggleAnnotate() }, icon('annotate', 17), h('span', {}, 'Annotate'));
     this.el.saveBtn = tb('save', 'Save (Ctrl+S)', () => void this.save(), 'doc-only');
     this.el.more = tb('more', 'More options', () => this.moreMenu());
+    this.el.notesBtn = h('button', { type: 'button', class: 'notes-btn', title: 'Notes (Ctrl+Shift+O)', 'aria-pressed': 'false', onclick: () => this.notesButton() }, icon('notebook', 17), h('span', {}, 'Notes'));
 
     this.el.titlebar = h('header', { class: 'titlebar' },
       h('div', { class: 'tb-left' }, logo, this.el.sideBtn, h('div', { class: 'title' }, this.el.name, this.el.state)),
       this.el.center,
-      h('div', { class: 'tb-right' }, this.el.searchBtn, h('div', { class: 'annot-group doc-only' }, this.el.quick, this.el.annotBtn), this.el.saveBtn, this.el.more, h('div', { class: 'wco' })),
+      h('div', { class: 'tb-right' }, this.el.notesBtn, this.el.searchBtn, h('div', { class: 'annot-group doc-only' }, this.el.quick, this.el.annotBtn), this.el.saveBtn, this.el.more, h('div', { class: 'wco' })),
     );
 
     // Stage: one pane per tab (scrolling document and tools), find bar, start screen and overlays.
@@ -271,9 +277,17 @@ export class App {
           h('div', { class: 'start-logo' }, h('img', { src: 'icon.png', alt: '', draggable: 'false' })),
           h('h1', {}, 'Ink PDF'),
           h('p', {}, 'Read comfortably. Annotate when you need to.'),
-          h('div', { class: 'start-actions' },
-            h('button', { type: 'button', class: 'btn primary lg', onclick: () => void this.openDialog() }, icon('folderOpen', 18), 'Open PDF'),
-            h('button', { type: 'button', class: 'btn lg', onclick: () => void this.newDocDialog() }, icon('newPdf', 18), 'New PDF'),
+          h('div', { class: 'start-grid' },
+            h('div', { class: 'start-col' },
+              h('div', { class: 'start-col-head' }, icon('file', 16), 'PDF'),
+              h('button', { type: 'button', class: 'start-opt primary', onclick: () => void this.openDialog() }, icon('folderOpen', 20), h('span', {}, h('b', {}, 'Open PDF'), h('small', {}, 'Read and annotate a file'))),
+              h('button', { type: 'button', class: 'start-opt', onclick: () => void this.newDocDialog() }, icon('newPdf', 20), h('span', {}, h('b', {}, 'Create PDF'), h('small', {}, 'Blank pages or an infinite canvas'))),
+            ),
+            h('div', { class: 'start-col' },
+              h('div', { class: 'start-col-head' }, icon('notebook', 16), 'Notes'),
+              h('button', { type: 'button', class: 'start-opt primary', onclick: () => void this.openNotesDialog() }, icon('folder', 20), h('span', {}, h('b', {}, 'Open notes'), h('small', {}, 'A folder of notes, like an Obsidian vault'))),
+              h('button', { type: 'button', class: 'start-opt', onclick: () => void this.createNotes() }, icon('newNote', 20), h('span', {}, h('b', {}, 'Create notes'), h('small', {}, 'Start a new notes folder'))),
+            ),
           ),
           h('p', { class: 'start-hint' }, 'or drop a PDF anywhere in this window'),
         ),
@@ -296,7 +310,17 @@ export class App {
       },
       open: () => void this.openDialog(),
     });
-    const body = h('div', { class: 'body' }, this.el.stage);
+    this.nv = new NotesView({
+      openPdf: (p, page) => void this.openPdfAt(p, page),
+      activePdf: () => this.activePdf(),
+      leave: () => this.leaveNotes(),
+      setTitle: t => {
+        this.el.name.textContent = t;
+        this.el.name.title = this.nv.vault?.path ?? '';
+        api.setTitle(`${t} – Ink PDF`);
+      },
+    });
+    const body = h('div', { class: 'body' }, this.el.stage, this.nv.el);
     clear(this.root);
     this.root.append(this.el.titlebar, this.tabbar.el, body);
     this.root.classList.add('no-doc');
@@ -309,8 +333,30 @@ export class App {
     this.el.start.hidden = false;
     api.setTitle('Ink PDF');
     this.el.name.textContent = 'Ink PDF';
-    const list = await api.recent();
+    const [list, vaults] = await Promise.all([api.recent(), api.vault.recent()]);
     clear(this.el.recent);
+    if (vaults.length) {
+      const vl = h('div', { class: 'recent-list' });
+      for (const v of vaults.slice(0, 4)) {
+        const row = h('div', { class: 'recent-row', role: 'button', tabindex: '0', title: v.path },
+          h('div', { class: 'file-ico notes' }, icon('notebook', 18)),
+          h('div', { class: 'rr-text' }, h('span', { class: 'rr-name' }, v.name), h('span', { class: 'rr-dir' }, v.dir)),
+          h('span', { class: 'rr-when' }, ago(v.opened)),
+        );
+        const open = () => void this.openRecentVault(v.path);
+        row.addEventListener('click', open);
+        row.addEventListener('keydown', e => { if (e.key === 'Enter') open(); });
+        row.addEventListener('contextmenu', e => {
+          e.preventDefault();
+          showMenu({ x: e.clientX, y: e.clientY }, [
+            { label: 'Open', icon: 'folder', action: open },
+            { label: 'Remove from list', icon: 'close', action: async () => { await api.vault.removeRecent(v.path); void this.showStart(); } },
+          ]);
+        });
+        vl.append(row);
+      }
+      this.el.recent.append(h('div', { class: 'recent-head' }, 'Recent notes'), vl);
+    }
     if (!list.length) return;
     const ul = h('div', { class: 'recent-list' });
     for (const r of list) {
@@ -333,7 +379,82 @@ export class App {
       });
       ul.append(row);
     }
-    this.el.recent.append(h('div', { class: 'recent-head' }, 'Recent'), ul);
+    this.el.recent.append(h('div', { class: 'recent-head' }, vaults.length ? 'Recent PDFs' : 'Recent'), ul);
+  }
+
+  // ================================================================== notes mode
+
+  /** The title-bar Notes button: shows the notes, or asks for a notes folder the first time. */
+  private notesButton() {
+    if (this.nv.active) return this.leaveNotes();
+    if (this.nv.vault) return this.enterNotes();
+    showMenu(this.el.notesBtn, [
+      { label: 'Open notes…', icon: 'folderOpen', action: () => void this.openNotesDialog() },
+      { label: 'Create notes…', icon: 'newNote', action: () => void this.createNotes() },
+    ]);
+  }
+
+  async openNotesDialog() {
+    const v = await api.vault.pick();
+    if (!v) return;
+    this.enterNotes();
+    await this.nv.open(v);
+  }
+
+  async createNotes() {
+    const name = await promptDialog('Create notes', 'Name of the new notes folder', 'My notes', 'Choose where…');
+    if (name === null) return;
+    const r = await api.vault.create(name);
+    if (!r.ok) return void toast('Couldn’t create the notes folder: ' + r.error, 5000);
+    if (!r.value) return;
+    this.enterNotes();
+    await this.nv.open(r.value);
+  }
+
+  private async openRecentVault(p: string) {
+    const v = await api.vault.openRecent(p);
+    if (!v) {
+      toast('That notes folder isn’t there any more');
+      void this.showStart();
+      return;
+    }
+    this.enterNotes();
+    await this.nv.open(v);
+  }
+
+  private enterNotes() {
+    if (!this.el.findbar.hidden) this.closeFind();
+    closeMenu();
+    this.ann.setSpace(false);
+    this.root.classList.add('notes-mode');
+    this.el.notesBtn.classList.add('on');
+    this.el.notesBtn.setAttribute('aria-pressed', 'true');
+    this.nv.show(true);
+  }
+
+  private leaveNotes() {
+    if (!this.nv.active) return;
+    void this.nv.flush();
+    this.nv.show(false);
+    this.root.classList.remove('notes-mode');
+    this.el.notesBtn.classList.remove('on');
+    this.el.notesBtn.setAttribute('aria-pressed', 'false');
+    // The title bar goes back to the PDF (or the start screen).
+    this.showActive();
+  }
+
+  /** A note's link to a PDF: opens it (or its tab) at a page. */
+  private async openPdfAt(p: string, page?: number) {
+    this.leaveNotes();
+    await this.openPath(p);
+    if (page && this.doc && !this.canvas && this.doc.path.toLowerCase() === p.toLowerCase()) this.view.page = Math.min(Math.max(1, page), this.view.pageCount);
+  }
+
+  /** The PDF being read (active tab first), for a note's "Link to the PDF page". */
+  private activePdf() {
+    const tabs = [this.tab, ...this.tabs.filter(t => t !== this.tab)];
+    const t = tabs.find(x => x.doc?.path && !x.canvas);
+    return t ? { path: t.doc!.path, name: t.doc!.name, page: t.view.page } : null;
   }
 
   // ================================================================== tabs
@@ -539,6 +660,8 @@ export class App {
     try {
       // A save or page change may still be running: let it finish first.
       for (let n = 0; this.busy && n < 600; n++) await new Promise(r => setTimeout(r, 100));
+      // Notes save themselves; write the last few keystrokes now.
+      await this.nv.flush();
       for (const t of [...this.tabs]) if (!(await this.confirmClose(t))) return;
       api.closeNow();
     } finally {
@@ -2572,6 +2695,7 @@ export class App {
     window.addEventListener('keydown', e => this.onKey(e, true));
     window.addEventListener('keyup', e => this.onKey(e, false));
     window.addEventListener('blur', () => this.ann.setSpace(false));
+    window.addEventListener('focus', () => void this.nv.onFocus());
     window.addEventListener('paste', e => void this.onPaste(e));
     window.addEventListener('resize', () => this.rail.positionSelbar());
 
@@ -2579,7 +2703,7 @@ export class App {
     let depth = 0;
     const hasFiles = (e: DragEvent) => [...(e.dataTransfer?.types ?? [])].includes('Files');
     window.addEventListener('dragenter', e => {
-      if (!hasFiles(e)) return;
+      if (!hasFiles(e) || this.nv.active) return;
       e.preventDefault();
       depth++;
       this.el.drop.hidden = false;
@@ -2595,6 +2719,7 @@ export class App {
     });
     window.addEventListener('drop', async e => {
       e.preventDefault();
+      if (this.nv.active) return;
       depth = 0;
       this.el.drop.hidden = true;
       const files = [...(e.dataTransfer?.files ?? [])];
@@ -2649,6 +2774,16 @@ export class App {
       return;
     }
     if (!down) return;
+
+    // Notes mode has its own keys; the PDF behind it must not react (Ctrl+S, Ctrl+W, P…).
+    if (ctrl && e.shiftKey && k === 'o') return run(() => (this.nv.active ? this.leaveNotes() : this.notesButton()));
+    if (this.nv.active) {
+      if (this.nv.onKey(e)) return;
+      if (e.key === 'F1') return run(() => this.showShortcuts());
+      if (e.key === 'F11') return run(() => this.toggleFullScreen());
+      if (ctrl && e.shiftKey && k === 'n') return run(() => void this.newDocDialog());
+      return;
+    }
 
     // Global
     if (ctrl && k === 'o') return run(() => void this.openDialog());

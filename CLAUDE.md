@@ -9,7 +9,7 @@ Windows PDF reader (Electron) with annotation tools in a hover rail. See README.
 | `npm install` then `node node_modules/electron/install.js` | Setup (npm may block Electron's postinstall) |
 | `npm run typecheck` | Must be clean before finishing |
 | `npm run build` | esbuild bundle to `dist/` |
-| `npm test` | Real-app end-to-end tests: `tools/e2e.mjs` (314 checks), then `tools/e2e2.mjs` (features added in 1.1, and split view reached by menu/button; `node tools/e2e2.mjs refs` runs one section). Run after every change |
+| `npm test` | Real-app end-to-end tests: `tools/e2e.mjs` (314 checks), then `tools/e2e2.mjs` (features added in 1.1, and split view reached by menu/button), then `tools/e2e3.mjs` (notes mode and the start screen; `node tools/e2e2.mjs refs` runs one section). Run after every change |
 | `npm run test:unit` | Fast checks of `src/main/fileio.ts` (atomic save) |
 | `npm run dist` | NSIS installer to `release/` |
 | `node tools/check-dpi.mjs <file.pdf>` | Prints resolution of saved image stamps |
@@ -43,6 +43,16 @@ On Linux, run the e2e test as `xvfb-run -a npm test` (Edge screenshots are skipp
   - Voice notes (`tools/voice.ts`, tool O): a click opens the recorder dialog, then a mic-bubble `Path` of kind `voice` with `audio: { clip, t: 0 }` and the length in `note`. Saved as `/FileAttachment` (`/FS` with the recording as its embedded file, our icon as appearance), so other readers show a pin and can play the file. Click while reading, or double-click / Play in select mode, plays it.
 - Sticky-note comments (`tools/comment.ts`): a fixed-size speech-bubble `Path` with `kind: 'comment'` and the text in the custom property `note`; saved as `/Text` annotations (`/Name /Comment`, NoZoom/NoRotate) with our icon as appearance. The editor opens 60 ms after the click so the click can't land on the dialog backdrop.
 - Measure (`tools/measure.ts`): a locked-size `Group` (path + end ticks + label) with `kind: 'measure'` and `measure: { pts, closed, label }`; saved as a picture `/Stamp` named `Measurement` with the value as `/Contents`. Scene units are points, so paper mm = pt × 25.4/72; the scale (`{ ratio, unit }`, 1 mm on paper = ratio mm) is kept per file path in localStorage `ink.measureScales`. `measureHook.calibrate` makes the next distance set the scale instead of being kept.
+
+## Notes mode (Obsidian-style)
+
+- A vault is a plain folder of `.md` files, so Obsidian opens the same folder. Main side: `src/main/vault.ts` (IPC `vault:*`, `note:*`, `entry:*`). Every path from the renderer must be inside a vault root picked or created in this run, or on the recent-vaults list (`userData/vaults.json`); `inside()` refuses anything else. Delete is `shell.trashItem` (Recycle Bin). Hidden folders (`.obsidian`, `.git`) are never listed.
+- Renderer: `src/renderer/vault/`. `model.ts` is pure (links, tags, headings, Obsidian-style link resolution by name with nearest folder first, backlinks, search, `relink` for renames), unit-tested in `tools/unit.mjs`. `editor.ts` is CodeMirror 6 with a live-preview `ViewPlugin` (marks hidden except on the line being edited; `[[links]]`, `![[pictures]]`, tags, checkboxes, front matter as one block). `reading.ts` is markdown-it with `html:false`. `notesView.ts` is the whole workspace (file tree / search / tags on the left, note in the middle, links and outline on the right, quick switcher).
+- `#app.notes-mode` hides tabs, stage and PDF sidebar; `App.nv` is the `NotesView`. In notes mode `App.onKey` passes keys to `NotesView.onKey` and drops the PDF shortcuts, so Ctrl+S/W/P never touch the hidden PDF. The editor itself swallows Ctrl+Shift+F/L so CodeMirror's own search doesn't take them.
+- Notes save themselves 0.8 s after typing (Obsidian's behaviour; PDFs still save only on Ctrl+S, per the owner). `closeWindow` flushes the open note first.
+- Renaming or moving a note rewrites links to it in every note (`relink`, like Obsidian's "Automatically update internal links").
+- PDF links: `[[paper.pdf#page=3]]` (inside the vault) or `[name](file:///…/paper.pdf#page=3)` (outside) open the PDF side at that page (`App.openPdfAt`). Ctrl+Shift+L in a note inserts a link to the page of the PDF being read (`App.activePdf`).
+- The start screen offers Open PDF, Create PDF, Open notes, Create notes, and lists recent notes folders above recent PDFs.
 
 ## Invariants (break these and saved files go wrong)
 

@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
+
+New:
+- **Notes, like Obsidian.** Open or create a notes folder from the start screen (or the Notes button). Notes are plain Markdown files, so Obsidian can open the same folder. File tree with folders, live preview editing, [[links]] with suggestions, linked mentions, tags, search across notes, quick switcher (Ctrl+O), reading view, checklists, pasted pictures, today's note, and links that open a PDF at a page. Renaming a note updates links to it. Notes save themselves as you type.
+- **Start screen** offers Open PDF, Create PDF, Open notes and Create notes, and lists recent notes folders.
 
 Fixed:
 - **Split view** is never greyed out any more. It has its own button in the title bar, and with no PDF open (or on an infinite canvas) it says why instead of doing nothing. Ctrl+\ also works on keyboards where Ctrl changes the key. Closing a tab closes its split view.
