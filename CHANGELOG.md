@@ -3,7 +3,7 @@
 ## 1.3.0
 
 New:
-- **Edit the PDF's own text.** More → Edit the PDF's text (Ctrl+Shift+E): click a line, type, press Enter. The PDF's own letters are used again, the rest of the page stays exactly as it was, and nothing is written before you save. Scans, Bangla, Arabic and other joined scripts can't be edited; Ink PDF says so.
+- **Edit the PDF's own text.** More → Pages → Edit the PDF's text (Ctrl+Shift+E): click a line, type, press Enter. The PDF's own letters are used again, the rest of the page stays exactly as it was, and nothing is written before you save. Scans, Bangla, Arabic and other joined scripts can't be edited; Ink PDF says so.
 - **Handwriting inside a note.** A drawing box in the note for pen or mouse: colours, widths, highlighter, eraser, paper. Saved as an `.svg` picture next to the note, so Obsidian shows it.
 - **A note beside the PDF.** Split view can show a note in the other half, to write while you read.
 - **Easy tables.** Pick a size, Tab and Enter move between cells, columns line up while you type; add, delete and align rows and columns from the toolbar.

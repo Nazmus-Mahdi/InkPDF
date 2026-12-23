@@ -474,6 +474,7 @@ await section('edittext', async () => {
   const lineEl = t => w.locator(`.et-line[aria-label^="Edit: ${t}"]`);
   const toastText = () => w.locator('#toast').textContent();
   await w.locator('.titlebar button[title^="More options"]').click();
+  await w.locator('.menu .item', { hasText: 'Pages' }).click();
   await w.locator('.menu .item', { hasText: 'Edit the PDF’s text' }).click();
   await w.waitForSelector('.et-line', { timeout: 8000 });
   const frames = await w.evaluate(() => {
