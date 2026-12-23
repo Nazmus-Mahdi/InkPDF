@@ -373,4 +373,45 @@ await section('merge', async () => {
   await r.quit();
 });
 
+// ---------------------------------------------------------------- folder icons and colours
+await section('icons', async () => {
+  const vault = path.join(work, 'icons');
+  const r = await launch(path.join(work, 'i'));
+  const w = r.win;
+  await openVault(r, vault, { 'Hydrology/Rain.md': 'x\n', 'Thesis/Plan.md': 'y\n', 'Daily.md': 'z\n' });
+  const kept = () => JSON.parse(read(path.join(vault, '.ink-pdf.json')) ?? '{}').looks ?? {};
+  const row = n => w.locator('.nv-row', { hasText: n }).first();
+  const pick = async (n, ic, color) => {
+    await row(n).click({ button: 'right' });
+    await w.locator('.menu .item', { hasText: 'Icon and colour…' }).click();
+    if (ic) await w.locator(`.lk-icons button[title="${ic}"]`).click();
+    if (color) await w.locator(`.lk-colors button[title="${color}"]`).click();
+  };
+  await pick('Hydrology', 'Water', 'Blue');
+  await shot(w, 'note-icons-pick');
+  await w.keyboard.press('Escape');
+  await pick('Thesis', null, 'Purple');
+  await w.keyboard.press('Escape');
+  await pick('Daily', 'Star', 'Yellow');
+  await w.keyboard.press('Escape');
+  await waitFor(() => Object.keys(kept()).length === 3);
+  const seen = await w.evaluate(() => [...document.querySelectorAll('.nv-row')].map(x => [x.dataset.rel, getComputedStyle(x.querySelector('.nv-look svg') ?? x).color]));
+  check('folders and notes get an icon and a colour, kept in the notes folder', JSON.stringify(kept()) === JSON.stringify({ Hydrology: { icon: 'waves', color: '#1c7ed6' }, Thesis: { color: '#7048e8' }, 'Daily.md': { icon: 'star', color: '#e6a700' } }) && seen[0][1] === 'rgb(28, 126, 214)' && await w.locator('.lk-pop').count() === 0, JSON.stringify([kept(), seen]));
+  await row('Hydrology').click();
+  await shot(w, 'note-icons');
+  // The icon follows a rename; the hidden file never shows in the list; Reset takes it off.
+  await row('Hydrology').click({ button: 'right' });
+  await w.locator('.menu .item', { hasText: 'Rename…' }).click();
+  await w.locator('dialog[open] input').fill('Rivers');
+  await w.locator('dialog[open] .btn.primary').click();
+  await waitFor(() => kept().Rivers);
+  await w.waitForTimeout(200);
+  check('an icon follows its folder when it is renamed', kept().Rivers?.icon === 'waves' && !kept().Hydrology && await row('Rivers').locator('.nv-look').count() === 1 && await w.locator('.nv-row', { hasText: 'ink-pdf' }).count() === 0, JSON.stringify(kept()));
+  await pick('Daily');
+  await w.locator('.lk-pop .nf-none').click();
+  check('"No icon or colour" puts the plain look back', await waitFor(() => !kept()['Daily.md']) && await row('Daily').locator('.nv-look').count() === 0);
+  check('no errors with icons', r.errors.length === 0, r.errors.slice(0, 3).join(' | '));
+  await r.quit();
+});
+
 s.finish();
