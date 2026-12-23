@@ -119,6 +119,10 @@ import {
   Brush,
   AlignJustify,
   Grid3x3,
+  Table,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
 } from 'lucide';
 
 const ICONS: Record<string, IconNode> = {
@@ -241,6 +245,10 @@ const ICONS: Record<string, IconNode> = {
   brush: Brush,
   paperLines: AlignJustify,
   paperGrid: Grid3x3,
+  table: Table,
+  alignLeft: AlignLeft,
+  alignCenter: AlignCenter,
+  alignRight: AlignRight,
 };
 
 export function icon(name: string, size = 16): SVGElement {

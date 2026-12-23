@@ -209,4 +209,86 @@ await section('split', async () => {
   await r.quit();
 });
 
+// ---------------------------------------------------------------- easy tables
+await section('tables', async () => {
+  const vault = path.join(work, 'tables');
+  const r = await launch(path.join(work, 't'));
+  const w = r.win;
+  await openVault(r, vault, { 'Data.md': 'Readings\n', 'Old.md': '# Old\n\n|Site|Depth|\n|---|---|\n|A|1|\n\nEnd\n' });
+  await openNote(w, 'Data');
+  const f = path.join(vault, 'Data.md');
+  const save = async () => { await w.keyboard.press('Control+s'); await waitFor(async () => (await w.locator('.nv-status').textContent()) === 'Saved'); return read(f); };
+  await w.locator('.nv-editor .cm-content').click();
+  await w.keyboard.press('Control+End');
+  await w.locator('.nv-format button[title="Table"]').click();
+  await w.locator('.nt-grid button[title="2 columns, 2 rows"]').hover();
+  const size = await w.locator('.nt-label').textContent();
+  await w.locator('.nt-grid button[title="2 columns, 2 rows"]').click();
+  await w.keyboard.type('Station name');
+  await w.keyboard.press('Tab');
+  await w.keyboard.type('Depth');
+  await w.keyboard.press('Tab');
+  await w.keyboard.type('Bhairab Bazar bridge');
+  const typing = await w.evaluate(() => [...document.querySelectorAll('.cm-line.md-tableline')].map(l => l.textContent));
+  check('the columns line up while you type', size === '2 × 2' && new Set(typing.map(l => l.length)).size === 1 && typing.length === 3 && typing[2].startsWith('| Bhairab Bazar bridge |'), JSON.stringify(typing));
+  await w.keyboard.press('Tab');
+  await w.keyboard.type('4.2');
+  await w.keyboard.press('Tab');
+  await w.keyboard.type('Itna');
+  await w.keyboard.press('Shift+Tab');
+  await w.keyboard.type('5.1');
+  await shot(w, 'note-table-edit');
+  let t = await save();
+  check('Tab goes to the next cell and adds a row at the end; Shift+Tab goes back', t === ['Readings', '', '| Station name         | Depth |', '| -------------------- | ----- |', '| Bhairab Bazar bridge | 5.1   |', '| Itna                 |       |', ''].join('\n'), JSON.stringify(t));
+  await w.keyboard.press('Control+z');
+  await w.keyboard.press('Control+z');
+  await w.keyboard.press('Control+y');
+  await w.keyboard.press('Control+y');
+  check('undo and redo keep the table in order', (await save()) === t);
+  await w.evaluate(() => document.activeElement?.blur());
+  await w.locator('.md-tablewidget td', { hasText: '5.1' }).click();
+  // Right-align the depth column and add a column from the toolbar.
+  await w.locator('.nv-format button[title="Table"]').click();
+  await w.locator('.menu .item', { hasText: 'Align right' }).click();
+  await w.locator('.nv-format button[title="Table"]').click();
+  await w.locator('.menu .item', { hasText: 'Column right' }).click();
+  await w.keyboard.type('m');
+  await w.keyboard.press('Enter');
+  await w.keyboard.type('two words');
+  await w.keyboard.press('Enter');
+  await w.keyboard.press('Enter');
+  await w.keyboard.type('After the table');
+  t = await save();
+  check('the toolbar aligns and adds columns; Enter goes down and leaves the table from an empty row', t.includes('| -------------------- | ----: | --------- |\n| Bhairab Bazar bridge |   5.1 | m         |\n| Itna                 |       | two words |\n\nAfter the table'), JSON.stringify(t));
+  // Away from the table it shows finished; a click in a cell edits that cell.
+  await w.waitForTimeout(300);
+  const fin = await w.evaluate(() => ({ cells: document.querySelectorAll('.md-tablewidget td').length, raw: document.querySelectorAll('.md-tableline').length }));
+  await shot(w, 'note-table');
+  await w.locator('.md-tablewidget td', { hasText: 'Bhairab' }).click();
+  await w.keyboard.type('!');
+  t = await save();
+  check('a table you aren\'t editing shows finished; clicking a cell edits it', fin.cells >= 6 && fin.raw === 0 && t.includes('| Bhairab Bazar bridge! |'), JSON.stringify({ fin, t }));
+  // Typed by hand: a header line, then Tab makes the table; an untidy table is only touched when edited.
+  await w.keyboard.press('Control+End');
+  await w.keyboard.press('Enter');
+  await w.keyboard.press('Enter');
+  await w.keyboard.type('| X | Y');
+  await w.keyboard.press('Tab');
+  await w.keyboard.type('1');
+  await w.keyboard.press('Tab');
+  await w.keyboard.type('a|');
+  t = await save();
+  check('"| X | Y" and Tab starts a table; | goes on to the next cell too', t.endsWith('| X   | Y   |\n| --- | --- |\n| 1   | a   |'), JSON.stringify(t.slice(-60)));
+  await openNote(w, 'Old');
+  await w.waitForTimeout(200);
+  const old = read(path.join(vault, 'Old.md'));
+  await w.locator('.md-tablewidget td', { hasText: '1' }).click();
+  const st = await w.locator('.nv-status').textContent();
+  await w.keyboard.type('0');
+  await w.keyboard.press('Control+s');
+  check('opening or clicking an old table changes nothing; typing in it lines it up', st !== 'Not saved' && old.includes('|A|1|') && await waitFor(() => read(path.join(vault, 'Old.md')) === '# Old\n\n| Site | Depth |\n| ---- | ----- |\n| A    | 10    |\n\nEnd\n'), JSON.stringify([st, read(path.join(vault, 'Old.md'))]));
+  check('no errors with tables', r.errors.length === 0, r.errors.slice(0, 3).join(' | '));
+  await r.quit();
+});
+
 s.finish();
