@@ -68,6 +68,8 @@ const api = {
     trash: (p: string): Promise<Res<boolean>> => ipcRenderer.invoke('entry:trash', p),
     readBytes: (p: string): Promise<Uint8Array | null> => ipcRenderer.invoke('vault:read-bytes', p),
     saveAttachment: (dir: string, stem: string, ext: string, bytes: Uint8Array): Promise<Res<string>> => ipcRenderer.invoke('vault:save-attachment', dir, stem, ext, bytes),
+    /** Prints a finished note (a whole HTML page) into a PDF file. */
+    toPdf: (html: string, target: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('note:to-pdf', html, target),
     readLooks: (root: string): Promise<unknown> => ipcRenderer.invoke('vault:read-looks', root),
     writeLooks: (root: string, looks: unknown): Promise<Res<boolean>> => ipcRenderer.invoke('vault:write-looks', root, looks),
     show: (p: string) => ipcRenderer.invoke('vault:show', p),

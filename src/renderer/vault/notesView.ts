@@ -8,6 +8,7 @@ import { EditorSelection } from '@codemirror/state';
 import { clear, h, icon } from '../ui/dom';
 import { confirmDialog, promptDialog, showDialog, showMenu, toast, type MenuItem } from '../ui/overlay';
 import { createEditor } from './editor';
+import { exportPage } from './exportHtml';
 import { renderNote, toggleTask } from './reading';
 import { clearFormatting, HIGHLIGHTS, insert, setHeading, setLinePrefix, SIZES, TEXT_COLORS, wrap, wrapStyle } from './format';
 import { changeTable, insertTable, inTable } from './tableEditor';
@@ -28,6 +29,8 @@ export interface NotesHost {
   /** Back to the PDFs. */
   leave(): void;
   setTitle(title: string): void;
+  /** True when a tab has this PDF open (an export must not write over it). */
+  pdfOpen(path: string): boolean;
   /** Shows the open note beside the PDF being read (split view). */
   besidePdf(): void;
   /** The open note gained or lost unsaved changes (the window asks before closing). */
@@ -1090,6 +1093,32 @@ export class NotesView {
     await this.move(e.rel, (dir ? dir + '/' : '') + name.trim().replace(/[\\/:*?"<>|]/g, ' ') + (isNote ? '.md' : ''));
   }
 
+  // ================================================================== export as PDF
+
+  /** Saves the note, as it is on screen now, as a PDF. The note itself doesn't change. */
+  async exportPdf() {
+    const c = this.cur;
+    if (!c || !this.vault) return;
+    const name = noteName(c.rel);
+    const target = await window.ink.saveAsDialog(this.join((this.dirOf(c.rel) ? this.dirOf(c.rel) + '/' : '') + name + '.pdf'), 'Export note as PDF');
+    if (!target) return;
+    const file = /\.pdf$/i.test(target) ? target : target + '.pdf';
+    if (this.host.pdfOpen(file)) return void toast('That PDF is open in a tab. Close it first, or pick another name.', 5000);
+    this.status('Exporting…');
+    const picture = async (t: string): Promise<string | null> => {
+      const url = await this.imageUrl(t);
+      if (!url) return null;
+      const blob = await (await fetch(url)).blob();
+      return new Promise(res => { const f = new FileReader(); f.onload = () => res(f.result as string); f.onerror = () => res(null); f.readAsDataURL(blob); });
+    };
+    const r = await vapi().toPdf(await exportPage(c.text, name, picture), file);
+    this.status('');
+    this.updateDirty();
+    if (!r.ok) return void toast('Couldn’t export the note: ' + r.error, 5000);
+    toast(`Saved ${file.split(/[\\/]/).pop()}`, 6000, { label: 'Open', run: () => this.host.openPdf(file) });
+    await this.refresh();
+  }
+
   // ================================================================== merge and split
 
   /** Joins this note onto the end of another one; this one then goes to the Recycle Bin. */
@@ -1335,6 +1364,7 @@ export class NotesView {
       { separator: true },
       { label: this.mode === 'read' ? 'Edit' : 'Reading view', icon: this.mode === 'read' ? 'edit' : 'reading', hint: 'Ctrl+E', disabled: !c, action: () => this.toggleMode() },
       { label: 'Rename…', icon: 'text', disabled: !e, action: () => e && void this.renameEntry(e) },
+      { label: 'Export as PDF…', icon: 'toPdf', disabled: !c, action: () => void this.exportPdf() },
       { label: 'Merge into another note…', icon: 'merge', disabled: !c, action: () => void this.mergeFlow() },
       { label: this.movable()?.section ? 'Move this section to a new note…' : 'Move selection to a new note…', icon: 'moveOut', disabled: !this.movable(), action: () => void this.splitFlow() },
       { label: 'Show in folder', icon: 'folderOpen', disabled: !c, action: () => c && void vapi().show(c.path) },
