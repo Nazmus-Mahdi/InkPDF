@@ -3,7 +3,7 @@
 // ellipse edge points within SNAP_PX screen pixels; a ring marks the target.
 import { Ellipse, FabricImage, Path, Point, Rect, Textbox, Triangle, util, type FabricObject } from 'fabric';
 import type { Surface as Board } from '../surface';
-import { toolSettings, type ShapeKind } from '../settings';
+import { toolSettings, type DashStyle, type ShapeKind } from '../settings';
 import type { Tool } from '../tool';
 
 type P = { x: number; y: number };
@@ -121,16 +121,22 @@ export function snapTargets(objs: FabricObject[]): P[] {
       // Lines are "M a L b"; arrows start the same way, then draw the head.
       const cmds = o.path as any[];
       const off = o.pathOffset;
-      for (const c of cmds.slice(0, 2)) at(c[1] - off.x, c[2] - off.y);
+      for (const [x, y] of lineEnds(cmds)) at(x - off.x, y - off.y);
     }
   }
   return out;
 }
 
+/** Both ends of a line or arrow, from its path. An arrow ends with its head: M, L to the tip, L. */
+export function lineEnds(cmds: any[]): [number, number][] {
+  const head = cmds.length > 3 && cmds.at(-3)[0] === 'M' && cmds.at(-1)[0] === 'L';
+  return [cmds[0], head ? cmds.at(-2) : cmds[1]].filter(Boolean).map(c => [c[1], c[2]]);
+}
+
 function constrain(kind: ShapeKind, a: P, b: P, shift: boolean): P {
   if (!shift) return { x: b.x, y: b.y };
   const dx = b.x - a.x, dy = b.y - a.y;
-  if (kind === 'line' || kind === 'arrow') {
+  if (kind === 'line' || kind === 'arrow' || kind === 'arrow2') {
     const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12);
     const len = Math.hypot(dx, dy);
     return { x: a.x + Math.cos(ang) * len, y: a.y + Math.sin(ang) * len };
@@ -139,20 +145,35 @@ function constrain(kind: ShapeKind, a: P, b: P, shift: boolean): P {
   return { x: a.x + Math.sign(dx || 1) * s, y: a.y + Math.sign(dy || 1) * s };
 }
 
-function arrowPath(a: P, b: P, width: number): string {
-  const ang = Math.atan2(b.y - a.y, b.x - a.x);
-  const head = Math.max(9, width * 4.5);
-  const spread = Math.PI / 7;
-  const h1 = { x: b.x - head * Math.cos(ang - spread), y: b.y - head * Math.sin(ang - spread) };
-  const h2 = { x: b.x - head * Math.cos(ang + spread), y: b.y - head * Math.sin(ang + spread) };
-  return `M ${a.x} ${a.y} L ${b.x} ${b.y} M ${h1.x} ${h1.y} L ${b.x} ${b.y} L ${h2.x} ${h2.y}`;
+/** Dashes and gaps for a line of this width. Dots are dashes of no length with round ends. */
+export function dashArray(style: DashStyle, width: number): number[] | undefined {
+  return style === 'dash' ? [Math.max(4, width * 3), Math.max(4, width * 3)] : style === 'dot' ? [0.01, Math.max(3, width * 2.2)] : undefined;
+}
+
+/** The line of an arrow, with its head (or both). Dashes are part of the path, so the head stays whole. */
+function arrowPath(a: P, b: P, width: number, both: boolean, dash?: number[]): string {
+  const len = Math.hypot(b.x - a.x, b.y - a.y) || 1, ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
+  const on = (t: number) => `${a.x + ux * t} ${a.y + uy * t}`;
+  const size = Math.max(9, width * 4.5), spread = Math.PI / 7;
+  const head = (p: P, dir: number) => {
+    const ang = Math.atan2(uy * dir, ux * dir), w = (s: number) => `${p.x - size * Math.cos(ang + s)} ${p.y - size * Math.sin(ang + s)}`;
+    return ` M ${w(-spread)} L ${p.x} ${p.y} L ${w(spread)}`;
+  };
+  let line = `M ${on(0)} L ${on(len)}`;
+  if (dash) {
+    line = '';
+    for (let t = 0; t < len; t += dash[0] + dash[1]) line += `${line ? ' ' : ''}M ${on(t)} L ${on(Math.min(len, t + dash[0]))}`;
+  }
+  return line + (both ? head(a, -1) : '') + head(b, 1);
 }
 
 /** Stroke style for a shape: the Shapes tool's settings, or the pen's for a held stroke. */
-export type ShapeStyle = { color: string; size: number; fill: boolean };
+export type ShapeStyle = { color: string; size: number; fill: boolean; dash?: DashStyle };
 
 export function makeShape(kind: ShapeKind, a: P, b: P, s: ShapeStyle = toolSettings.shape): FabricObject {
+  const dash = dashArray(s.dash ?? 'solid', s.size);
   const common = {
+    ...(dash ? { strokeDashArray: dash } : {}),
     stroke: s.color,
     strokeWidth: s.size,
     fill: s.fill ? s.color + '33' : '',
@@ -174,7 +195,8 @@ export function makeShape(kind: ShapeKind, a: P, b: P, s: ShapeStyle = toolSetti
     case 'line':
       return new Path(`M ${a.x} ${a.y} L ${b.x} ${b.y}`, { ...common, fill: '' });
     case 'arrow':
-      return new Path(arrowPath(a, b, s.size), { ...common, fill: '' });
+    case 'arrow2':
+      return new Path(arrowPath(a, b, s.size, kind === 'arrow2', dash), { ...common, fill: '', strokeDashArray: null });
   }
 }
 
@@ -199,6 +221,8 @@ function drawPreview(ctx: CanvasRenderingContext2D, kind: ShapeKind, a: P, b: P,
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.fillStyle = s.color + '33';
+  const dash = dashArray(s.dash, s.size);
+  if (kind !== 'arrow' && kind !== 'arrow2') ctx.setLineDash(dash ?? []);
   const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y), w = Math.abs(b.x - a.x), h = Math.abs(b.y - a.y);
   ctx.beginPath();
   if (kind === 'rect') ctx.rect(x, y, w, h);
@@ -212,7 +236,7 @@ function drawPreview(ctx: CanvasRenderingContext2D, kind: ShapeKind, a: P, b: P,
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(b.x, b.y);
   } else {
-    const p = new Path2D(arrowPath(a, b, s.size));
+    const p = new Path2D(arrowPath(a, b, s.size, kind === 'arrow2', dash));
     ctx.stroke(p);
     return;
   }

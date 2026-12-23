@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { writeAtomic, saveErrorMessage } from './fileio';
+import { obsidianVaults, vaultSettings } from './obsidian';
 
 export interface VaultEntry {
   /** Absolute path. */
@@ -83,7 +84,8 @@ async function list(root: string): Promise<VaultEntry[]> {
   return out;
 }
 
-type Recent = { path: string; opened: number };
+/** `hidden`: taken off the list by the user (one of Obsidian's vaults would come back otherwise). */
+type Recent = { path: string; opened: number; hidden?: boolean };
 function readRecent(): Recent[] {
   try {
     const v = JSON.parse(fs.readFileSync(recentFile(), 'utf8'));
@@ -122,6 +124,8 @@ export function cleanName(name: string): string {
   return name.replace(/[\\/:*?"<>|#^[\]]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '').slice(0, 180);
 }
 
+/** Files that open in their own program: documents, sounds and videos. */
+const OPENS = new Set('.docx .doc .odt .rtf .xlsx .xls .ods .csv .tsv .pptx .ppt .odp .epub .txt .mp3 .m4a .wav .ogg .flac .mp4 .mkv .mov .webm .avi .tif .tiff .heic .dwg .kml .kmz'.split(' '));
 const CLIP_FOLDER = 'clippings';
 const LOOKS_FILE = '.ink-pdf.json';
 
@@ -133,6 +137,7 @@ export async function saveClip(name: string, text: string): Promise<{ root: stri
   if (Buffer.byteLength(text) > MAX_NOTE_BYTES) throw new Error('This page is too big for a note (over 8 MB).');
   let root: string | null = null;
   for (const r of readRecent()) {
+    if (r.hidden) continue;
     try {
       if ((await fsp.stat(r.path)).isDirectory()) { root = r.path; break; }
     } catch {}
@@ -205,9 +210,9 @@ export function wireVault(winOf: (e: Electron.IpcMainInvokeEvent) => BrowserWind
     return openVault(dir);
   }));
 
-  /** Opens a vault from the recent list (only those, so the renderer can't pick any folder). */
+  /** Opens a vault from the list (only those, so the renderer can't pick any folder). */
   ipcMain.handle('vault:open-recent', async (_e, p: string) => {
-    const known = readRecent().find(r => norm(r.path) === norm(p));
+    const known = [...readRecent(), ...(await obsidianVaults())].find(r => norm(r.path) === norm(p));
     if (!known) return null;
     try {
       if (!(await fsp.stat(known.path)).isDirectory()) return null;
@@ -218,16 +223,26 @@ export function wireVault(winOf: (e: Electron.IpcMainInvokeEvent) => BrowserWind
   });
 
   ipcMain.handle('vault:recent', async () => {
-    const out = [];
-    for (const r of readRecent()) {
+    const out = [], mine = readRecent();
+    const row = (r: Recent, obsidian: boolean) => ({ path: r.path, name: path.basename(r.path), dir: path.dirname(r.path), opened: r.opened, obsidian });
+    for (const r of mine) {
+      if (r.hidden) continue;
       try {
-        if ((await fsp.stat(r.path)).isDirectory()) out.push({ path: r.path, name: path.basename(r.path), dir: path.dirname(r.path), opened: r.opened });
+        if ((await fsp.stat(r.path)).isDirectory()) out.push(row(r, false));
       } catch {}
     }
+    // Obsidian's vaults that weren't opened here yet.
+    for (const v of await obsidianVaults()) if (!mine.some(r => norm(r.path) === norm(v.path))) out.push(row(v, true));
     return out;
   });
 
-  ipcMain.handle('vault:remove-recent', (_e, p: string) => writeRecent(readRecent().filter(r => norm(r.path) !== norm(p))));
+  ipcMain.handle('vault:remove-recent', async (_e, p: string) => {
+    const rest = readRecent().filter(r => norm(r.path) !== norm(p)), known = (await obsidianVaults()).find(v => norm(v.path) === norm(p));
+    writeRecent(known ? [...rest, { path: known.path, opened: 0, hidden: true }] : rest);
+  });
+
+  /** How Obsidian is set up in this vault. */
+  ipcMain.handle('vault:settings', async (_e, root: string) => vaultSettings(inside(root)));
 
   ipcMain.handle('vault:list', async (_e, root: string) => list(inside(root)));
 
@@ -309,6 +324,8 @@ export function wireVault(winOf: (e: Electron.IpcMainInvokeEvent) => BrowserWind
 
   /** Saves a pasted or dropped picture next to the note (Obsidian's default "same folder"). */
   ipcMain.handle('vault:save-attachment', (_e, dir: string, stem: string, ext: string, bytes: Uint8Array) => ok(async () => {
+    // The folder for pictures may not be there yet.
+    await fsp.mkdir(inside(dir), { recursive: true });
     const p = await uniquePath(inside(dir), cleanName(stem) || 'Pasted image', '.' + ext.replace(/[^a-z0-9]/gi, '').slice(0, 5));
     await fsp.writeFile(p, bytes, { flag: 'wx' });
     return p;
@@ -328,4 +345,13 @@ export function wireVault(winOf: (e: Electron.IpcMainInvokeEvent) => BrowserWind
   }));
 
   ipcMain.handle('vault:show', (_e, p: string) => shell.showItemInFolder(inside(p)));
+
+  /** Opens a Word, Excel, sound or video file in its own program. Never one that Windows would run. */
+  ipcMain.handle('vault:open-outside', async (_e, p: string) => ok(async () => {
+    const f = inside(p);
+    if (!OPENS.has(path.extname(f).toLowerCase())) throw new Error('This kind of file can only be shown in its folder.');
+    const err = await shell.openPath(f);
+    if (err) throw new Error(err);
+    return true;
+  }));
 }

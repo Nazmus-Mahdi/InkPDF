@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { browser, root, url } from './lib.mjs';
-import { CSS, ink, sheet } from './glass.mjs';
+import { CSS, hand, ink, leaf, sheet, voice } from './glass.mjs';
 
 const raw = path.join(root, 'test-output', 'readme');
 const only = process.argv.slice(2);
@@ -29,96 +29,143 @@ export function piece(name, part, { x, y, width, r = 16, z = 3, pad = 0, bare = 
   const buttons = win ? `<div class="win" style="transform:scale(${k});transform-origin:100% 0"><i><svg width="11" height="11"><path d="M0 5.5H11" stroke="#1b1b1f"/></svg></i><i><svg width="11" height="11"><rect x=".5" y=".5" width="10" height="10" rx="1.5" fill="none" stroke="#1b1b1f"/></svg></i><i><svg width="11" height="11"><path d="M.5 .5 10.5 10.5M10.5 .5 .5 10.5" stroke="#1b1b1f"/></svg></i></div>` : '';
   return `<div class="piece" style="left:${x}px;top:${y}px;width:${width}px;height:${(b.h * k).toFixed(1)}px;border-radius:${r}px;z-index:${z};${bare ? 'box-shadow:none;background:none;' : ''}${style}"><img src="${url(path.join(raw, name + '.png'))}" style="left:${(-b.x * k).toFixed(2)}px;top:${(-b.y * k).toFixed(2)}px;width:${(i.w * k).toFixed(2)}px">${buttons}</div>`;
 }
-const say = (title, text, { x, y, w, size = 68, z = 4 }) => `<div class="say" style="left:${x}px;top:${y}px;width:${w}px;z-index:${z}"><h2 style="font-size:${size}px">${title}</h2>${text ? `<p>${text}</p>` : ''}</div>`;
-
-/** A wide picture: one big sheet, another peeking out behind it, the words on one side and the pieces on the other. */
-const wide = ({ h, tint, back, flip = false, title, text, w = 520, top = 0.34, size, parts }) => ({ w: 1600, h, html: () =>
-  sheet({ x: flip ? 10 : 90, y: flip ? 6 : 0, w: 1500, h: h - 50, tint: back, flip, lift: 0.17 })
-  + sheet({ x: flip ? 90 : 14, y: 44, w: 1490, h: h - 80, tint, flip, lift: 0.2, z: 1 })
-  + say(title, text, { x: flip ? 1530 - w : 84, y: h * top, w, size })
-  + parts() });
+/** A page of the app on a curved sheet: `part` fills a sheet `width` px wide, with `tail` px of white below. `spot` gives where a point of the window lands. */
+function paper(name, part, { x, y, width, grow = [0, 0, 0, 0], tail = 0, ...shape }) {
+  const i = info(name), q = Array.isArray(part) ? { x: part[0], y: part[1], w: part[2], h: part[3] } : i.boxes[part], [t, r, b, l] = grow;
+  const p = { x: q.x - l, y: q.y - t, w: q.w + l + r, h: q.h + t + b }, k = width / p.w, h = p.h * k + tail;
+  const html = `<div style="position:absolute;inset:0 0 ${tail}px;overflow:hidden"><img src="${url(path.join(raw, name + '.png'))}" style="left:${(-p.x * k).toFixed(2)}px;top:${(-p.y * k).toFixed(2)}px;width:${(i.w * k).toFixed(2)}px"></div>`;
+  return { html: leaf(html, { x, y, w: width, h, ...shape }), h, k, spot: (px, py) => [x + (px - p.x) * k, y + (py - p.y) * k] };
+}
+/** The same for a rectangular piece placed with `piece`. */
+const spotOf = (name, part, { x, y, width, pad = 0 }) => {
+  const i = info(name), q = part ? (Array.isArray(part) ? { x: part[0], y: part[1], w: part[2] } : i.boxes[part]) : { x: 0, y: 0, w: i.w }, k = width / (q.w + 2 * pad);
+  return (px, py) => [x + (px - q.x + pad) * k, y + (py - q.y + pad) * k];
+};
+const say = (title, text, { x, y, w, size = 72, z = 6, color = '', soft = '' }) => `<div class="say" style="left:${x}px;top:${y}px;width:${w}px;z-index:${z}"><h2 style="font-size:${size}px;${color && `color:${color}`}">${title}</h2>${text ? `<p style="${soft && `color:${soft}`}">${text}</p>` : ''}</div>`;
+const at = ([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`;
+/** Two sheets of glass that fill a scene. */
+const stack = (w, h, tint, back, flip = false) =>
+  sheet({ x: flip ? 8 : w * 0.055, y: flip ? 6 : 0, w: w * 0.94, h: h - 50, tint: back, flip, lift: 0.16 })
+  + sheet({ x: flip ? w * 0.055 : 10, y: 40, w: w * 0.935, h: h - 76, tint, flip, lift: 0.18, z: 1 });
 
 /** Half a row: the words above, a piece below that leans over the sheet's edge. */
-const half = ({ tint, back, flip = false, title, text, h = 900, w = 620, parts }) => ({ w: 780, h, html: () =>
+const half = ({ tint, back, flip = false, title, text, h = 900, w = 630, parts }) => ({ w: 780, h, html: () =>
   sheet({ x: flip ? 6 : 40, y: 4, w: 730, h: h - 40, tint: back, flip, lift: 0.13, r: 40 })
   + sheet({ x: flip ? 40 : 8, y: 34, w: 726, h: h - 70, tint, flip, lift: 0.15, r: 40, z: 1 })
-  + say(title, text, { x: flip ? 92 : 64, y: 178, w, size: 54 })
+  + say(title, text, { x: flip ? 92 : 64, y: 172, w, size: 58 })
   + parts() });
 
+// One line of ink runs through the pictures, as through the logo: from what you do to what comes of it.
 const scenes = {
-  // ---------------------------------------------------------------- the top of the page
-  hero: { w: 1600, h: 1190, html: () =>
-    sheet({ x: 20, y: 10, w: 1130, h: 860, tint: 'mint', lift: 0.2 })
-    + sheet({ x: 420, y: 90, w: 1160, h: 1010, tint: 'rose', lift: 0.24, z: 1 })
-    + sheet({ x: 160, y: 50, w: 1240, h: 1060, tint: 'amber', lift: 0.22, z: 1 })
-    + piece('hero', null, { x: 90, y: 150, width: 1420, r: 18, win: true })
-    + piece('comment', 'card', { pad: -1, x: 1130, y: 985, width: 452, r: 18, z: 6 })
-    + piece('highlight2', 'card', { pad: -2, x: 24, y: 1050, width: 430, r: 18, z: 6 }) },
+  // The app, with a link in a note that found its words in the paper.
+  hero: { w: 1600, h: 1130, html: () => {
+    const o = { x: 80, y: 130, width: 1440 }, s = spotOf('hero', null, o), { flash, link } = info('hero').boxes;
+    const a = s(link.x + link.w + 16, link.y + link.h / 2), z = s(flash.x + flash.w + 10, flash.y + flash.h / 2 + 3);
+    return sheet({ x: 20, y: 6, w: 1130, h: 850, tint: 'mint', lift: 0.2 })
+      + sheet({ x: 430, y: 70, w: 1160, h: 1000, tint: 'rose', lift: 0.22, z: 1 })
+      + sheet({ x: 170, y: 34, w: 1240, h: 1040, tint: 'amber', lift: 0.2, z: 1 })
+      + piece('hero', null, { ...o, r: 18, win: true })
+      + ink(`M${at(a)}C${a[0] + 210} ${a[1] + 6} ${a[0] + 250} ${a[1] + 330} ${a[0] - 40} ${a[1] + 400}S${z[0] + 210} ${z[1] + 120} ${at(z)}`, { w: 17, z: 6 });
+  } },
 
-  // ---------------------------------------------------------------- read and mark
-  highlight: wide({ h: 800, tint: 'amber', back: 'rose', title: 'Highlight what matters', text: 'Select some words and pick a colour. Click a highlight later to change its colour or take it away.', w: 480,
-    parts: () => piece('highlight-sel', 'text', { x: 590, y: 200, width: 985, r: 20 })
-      + piece('highlight-bar', 'bar', { x: 830, y: 118, width: 620, r: 20, z: 5 })
-      + piece('highlight2', 'card', { pad: -2, x: 700, y: 620, width: 480, r: 20, z: 5 }) }),
-  comment: wide({ h: 860, tint: 'blue', back: 'mint', flip: true, title: 'Write it down, or say it', text: 'Pin a comment or a short voice note to any spot. One click opens it or plays it.', w: 440, size: 60,
-    parts: () => piece('comment', 'figure', { x: 28, y: 190, width: 990, r: 20 }) + piece('comment', 'bar', { x: 230, y: 118, width: 650, r: 60, z: 5 }) }),
-  edit: half({ tint: 'mint', back: 'blue', title: 'Fix the PDF’s own words', text: 'Click a line and type. The rest of the page stays as it was.',
-    parts: () => piece('edit', 'text', { x: 26, y: 470, width: 728, r: 18 }) }),
-  reference: half({ tint: 'violet', back: 'rose', flip: true, title: 'See where a link goes', text: 'Point at a citation or a figure to read it without leaving your page.',
-    parts: () => piece('reference', 'text', { x: 26, y: 420, width: 728, r: 18 }) + piece('reference', 'preview', { x: 90, y: 560, width: 640, r: 18, z: 5, ht: 170, dy: 19 }) }),
+  audio: { w: 1600, h: 1000, html: () => {
+    const p = paper('audio', 'sheet', { x: 250, y: 320, width: 1320 }), { word } = info('audio').boxes;
+    const w = p.spot(word.x, word.y + word.h * 0.62), y = 884;
+    return stack(1600, 1000, 'rose', 'amber')
+      + say('Click a word. Hear that moment.', 'Record the lecture while you write. Later, click what you wrote, and the sound starts there.', { x: 170, y: 142, w: 1230, size: 76 })
+      + p.html
+      + ink(`M${at(w)}C${w[0] - 150} ${w[1] + 20} ${w[0] - 220} ${y + 6} ${w[0] - 60} ${y}${voice(w[0] - 60, y, 640, 50)}`, { w: 13, z: 5 })
+      + piece('audio', 'bar', { x: 920, y: 842, width: 640, r: 60, z: 7 })
+      + hand(w[0] + 34, w[1] - 2, 78);
+  } },
 
-  // ---------------------------------------------------------------- write by hand
-  pen: wide({ h: 900, tint: 'violet', back: 'blue', title: 'Write as you would on paper', text: 'Pressure, your favourite pens on keys 1 to 9, and lines that turn straight when you hold still. Click a tool again and it is off.', w: 390, size: 62, top: 0.33,
-    parts: () => piece('pen-ink', 'figure', { x: 500, y: 250, width: 800, r: 20 }) + piece('pen', 'options', { pad: -1, x: 1262, y: 100, width: 318, r: 18, z: 5 }) + piece('pen', 'tools', { x: 600, y: 160, width: 500, r: 16, z: 5 }) }),
-  circle: half({ tint: 'blue', back: 'amber', title: 'Circle it to select it', text: 'Draw a loop around your notes to move them. Scribble over them to erase.',
-    parts: () => piece('circle', 'ink', { x: 26, y: 470, width: 728, r: 18 }) }),
-  findhand: half({ tint: 'amber', back: 'mint', flip: true, title: 'Find your own handwriting', text: 'Find looks through what you wrote, too.',
-    parts: () => piece('findhand', 'ink', { x: 26, y: 500, width: 700, r: 18 }) + piece('findhand', 'bar', { pad: -2, x: 60, y: 436, width: 700, r: 18, z: 5 }) }),
-  addpage: wide({ h: 960, tint: 'mint', back: 'amber', flip: true, title: 'Always room for one more page', text: 'Start with blank, lined, grid or dotted pages. At the end, add another and keep writing.', w: 410, size: 60, top: 0.33,
-    parts: () => piece('addpage', null, { x: 26, y: 120, width: 1070, r: 18, win: true }) }),
-  math: half({ tint: 'rose', back: 'violet', title: 'Equations and graphs', text: 'Type a formula or a function. It lands on the page, sharp at any size.', h: 1010,
-    parts: () => piece('math', 'page', { x: 110, y: 440, width: 610, r: 18 }) }),
-  tools: half({ tint: 'blue', back: 'mint', flip: true, title: 'A full pencil case', text: 'Shapes, a ruler, measuring, stamps and your signature.', h: 1010,
-    parts: () => piece('tools', 'page', { x: 50, y: 420, width: 640, r: 18 }) }),
-  canvas: wide({ h: 880, tint: 'blue', back: 'violet', title: 'A page without edges', text: 'An infinite canvas for sketches and big ideas. Saved, it is still a PDF.', w: 400, top: 0.36,
-    parts: () => piece('canvas', 'sheet', { x: 520, y: 150, width: 1050, r: 20 }) }),
+  gestures: { w: 1600, h: 1050, html: () => {
+    const p = paper('gestures', 'sheet', { x: 40, y: 270, width: 1520, lift: 0.05 });
+    const cap = (x, a, b, w) => `<div class="say" style="left:${x}px;top:${270 + p.h + 14}px;width:${w}px;z-index:6"><h2 style="font-size:44px">${a}</h2><p style="margin-top:8px;font-size:30px">${b}</p></div>`;
+    return stack(1600, 1050, 'violet', 'mint', true)
+      + say('Your pen knows what you mean', '', { x: 130, y: 158, w: 1300, size: 76 })
+      + p.html
+      + cap(160, 'Hold still', 'and a rough shape turns perfect.', 440)
+      + cap(600, 'Scribble', 'and what is under it is gone.', 440)
+      + cap(1040, 'Circle', 'and it is selected, ready to move.', 470);
+  } },
 
-  // ---------------------------------------------------------------- study
-  ocr: wide({ h: 900, tint: 'amber', back: 'blue', title: 'Scans you can search', text: 'Ink PDF reads the words on scanned pages, on your own computer. Find, copy and highlight then work there too.', w: 480,
-    parts: () => piece('ocr-page', 'page', { x: 660, y: 120, width: 900, r: 20 }) + piece('ocr', 'bar', { pad: -2, x: 800, y: 70, width: 700, r: 18, z: 5 }) }),
-  audio: wide({ h: 860, tint: 'rose', back: 'amber', flip: true, title: 'Hear the lecture again', text: 'Record while you write. Later, click a word to hear what was said as you wrote it.', w: 440,
-    parts: () => piece('audio', 'figure', { x: 28, y: 200, width: 990, r: 20 }) + piece('audio', 'bar', { x: 190, y: 126, width: 660, r: 60, z: 5 }) }),
-  cover: half({ tint: 'mint', back: 'rose', h: 940, title: 'Test yourself', text: 'Cover the words to learn, and click a cover to peek.',
-    parts: () => piece('cover', 'text', { x: 26, y: 440, width: 728, r: 18 }) }),
-  pages: half({ tint: 'violet', back: 'amber', flip: true, h: 940, title: 'Pages in your order', text: 'Move, turn, add, delete, join PDFs or take pages out.',
-    parts: () => piece('pages', 'side', { x: 90, y: 390, width: 320, r: 18, ht: 385 }) + piece('pages', 'menu', { pad: -1, x: 390, y: 420, width: 330, r: 14, z: 5 }) }),
-  dark: wide({ h: 940, tint: 'violet', back: 'blue', title: 'Two papers, side by side', text: 'Tabs, split view, and dark pages for late evenings.', w: 380, top: 0.36,
-    parts: () => piece('dark', null, { x: 490, y: 130, width: 1085, r: 18 }) }),
+  findhand: { w: 1600, h: 960, html: () => {
+    const p = paper('findhand-page', 'sheet', { x: 560, y: 180, width: 1010 }), { mark } = info('findhand-page').boxes;
+    const bar = { x: 650, y: 96, width: 900 }, m = p.spot(mark.x + mark.w + 6, mark.y + mark.h / 2);
+    return stack(1600, 960, 'amber', 'blue')
+      + say('Ctrl+F reads your handwriting', 'Type a word. Ink PDF looks through everything you wrote by hand, and takes you there. It works offline.', { x: 84, y: 300, w: 440, size: 70 })
+      + p.html
+      + piece('findhand', 'bar', { pad: -2, ...bar, r: 20, z: 7 })
+      + ink(`M${bar.x + 860} ${bar.y + 62}C${bar.x + 940} ${bar.y + 190} ${m[0] + 230} ${m[1] - 60} ${at(m)}`, { w: 13, z: 6 });
+  } },
+
+  quote: { w: 1600, h: 1010, html: () => {
+    const { text, flash, link, content } = info('quote').boxes, nb = [content.x - 22, content.y - 12, 602, 182];
+    const note = { x: 700, y: 140, width: 870 }, page = { x: 30, y: 580, width: 1080 };
+    const a = spotOf('quote', nb, note)(link.x + link.w + 13, link.y + link.h / 2), z = spotOf('quote', 'text', page)(flash.x + flash.w * 0.84, flash.y + flash.h + 5);
+    return stack(1600, 1010, 'mint', 'amber', true)
+      + say('Every quote knows its way back', 'Select words and press Q. They land in your note with a link, and the link returns to exactly those words.', { x: 130, y: 176, w: 530, size: 70 })
+      + piece('quote', nb, { ...note, r: 20, z: 4 })
+      + piece('quote', 'text', { ...page, r: 20, z: 5 })
+      + ink(`M${at(a)}C${a[0] + 130} ${a[1] + 20} ${a[0] + 120} ${a[1] + 330} ${z[0] + 560} ${z[1] + 90}S${z[0] + 60} ${z[1] + 110} ${at(z)}`, { w: 15, z: 7 });
+  } },
+
+  edit: { w: 1600, h: 1030, html: () => {
+    const { sheet: q } = info('edit-after').boxes, top = [q.x, q.y + 2 * q.w / 515, q.w, 58 * q.w / 515];
+    const one = { x: 640, y: 140, width: 900, tail: 46, lift: 0.1, z: 3 }, two = { x: 330, y: 450, width: 1240, z: 4 };
+    const k = q.w / 515, p1 = paper('edit-before', top, one), p2 = paper('edit-after', 'sheet', two), wd = (p, x, y) => p.spot(q.x + (x - 40) * k, q.y + (y - 34) * k);
+    const a = wd(p1, 213, 88), z = wd(p2, 186, 58);
+    return stack(1600, 1030, 'blue', 'violet')
+      + say('Retype the PDF itself', 'Click a line and type. It keeps its font, and nothing else on the page moves.', { x: 84, y: 190, w: 470, size: 72 })
+      + p1.html + p2.html
+      + ink(`M${at(a)}C${a[0] - 20} ${a[1] + 130} ${z[0] + 60} ${z[1] - 170} ${at(z)}`, { w: 13, z: 6 });
+  } },
+
+  laser: { w: 1600, h: 980, html: () => {
+    const p = paper('laser', 'figure', { x: 450, y: 170, width: 1120, edge: '#5b76e8', ground: '#1f1f1f', dip: 0.3, lift: 0.03 });
+    return stack(1600, 980, 'night', 'rose')
+      + say('Point with light', 'A glowing laser for teaching and talks. It fades by itself, after as long as you like.', { x: 84, y: 310, w: 350, size: 68, color: '#fff', soft: '#c9d3f5' })
+      + p.html
+      + piece('laser-bar', 'bar', { pad: -1, x: 660, y: 770, width: 700, r: 48, z: 5 });
+  } },
+
+  quiz: { w: 1600, h: 1000, html: () => stack(1600, 1000, 'mint', 'rose', true)
+    + say('Your highlights quiz you', 'What you marked is covered. Say it first, then click to check.', { x: 130, y: 150, w: 1330, size: 76 })
+    + piece('quiz', 'text', { x: 40, y: 350, width: 1500, r: 22 })
+    + piece('quiz', 'bar', { pad: -1, x: 900, y: 800, width: 640, r: 40, z: 5 }) },
+
+  canvas: { w: 1600, h: 1090, html: () => {
+    const p = paper('canvas', 'sheet', { x: 210, y: 320, width: 1360, dip: 0.4 });
+    return stack(1600, 1090, 'blue', 'amber')
+      + say('A page without edges', 'Draw in any direction, as far as you like. Saved, it is still a PDF.', { x: 180, y: 142, w: 1300, size: 76 })
+      + p.html;
+  } },
+
+  ocr: half({ h: 1010, tint: 'amber', back: 'rose', title: 'Search a scan', text: 'Ink PDF reads the words on scanned pages, on your own computer.',
+    parts: () => paper('ocr-page', 'page', { x: 30, y: 420, width: 724, grow: [0, -60, -120, -50], ground: '#f3efe4', lift: 0.05 }).html + piece('ocr', 'bar', { pad: -2, x: 120, y: 384, width: 630, r: 18, z: 5 }) }),
+  readaloud: half({ h: 1010, tint: 'violet', back: 'blue', flip: true, title: 'Let it read to you', text: 'Aloud and offline, with the sentence marked as it goes.',
+    parts: () => paper('readaloud', 'sheet', { x: 26, y: 420, width: 724, lift: 0.05 }).html + piece('readaloud', 'bar', { pad: -1, x: 130, y: 860, width: 560, r: 40, z: 5 }) }),
+  zoombox: half({ h: 1010, tint: 'rose', back: 'violet', title: 'Write big, and it lands small', text: 'Neat little notes between the lines, also with a clumsy pen.',
+    parts: () => { const { frame, lines } = info('zoombox').boxes, o = { x: 26, y: 440, width: 728 }, s = spotOf('zoombox', 'lines', o);
+      const [fx, fy] = s(frame.x + frame.w * 0.5, frame.y + frame.h), b = { x: 40, y: 740, width: 714 };
+      return piece('zoombox', 'lines', { ...o, r: 18 }) + piece('zoombox', 'strip', { ...b, r: 20, z: 5, pad: -1 })
+        + ink(`M${b.x + 330} ${b.y + 26}C${b.x + 330} ${b.y - 40} ${fx + 20} ${fy + 60} ${fx - 20} ${fy - 4}`, { w: 11, z: 6, W: 780, H: 1010 }); } }),
+  notehand: half({ h: 1010, tint: 'mint', back: 'blue', flip: true, title: 'Handwriting in a note', text: 'Draw between typed lines. Obsidian shows it too.',
+    parts: () => { const { pad } = info('notehand').boxes; return piece('notehand', [pad.x - 26, pad.y - 142, pad.w + 52, pad.h + 164], { x: 26, y: 420, width: 728, r: 18 }); } }),
 
   // ---------------------------------------------------------------- notes
-  notes: { w: 1600, h: 1180, html: () =>
-    sheet({ x: 40, y: 10, w: 1150, h: 900, tint: 'blue', lift: 0.2 })
-    + sheet({ x: 470, y: 70, w: 1110, h: 1040, tint: 'mint', lift: 0.22, z: 1 })
-    + sheet({ x: 14, y: 90, w: 1290, h: 1050, tint: 'violet', lift: 0.2, z: 1 })
-    + piece('notes', null, { x: 130, y: 210, width: 1400, r: 18, win: true }) },
-  beside: wide({ h: 960, tint: 'mint', back: 'violet', flip: true, title: 'Read here, write there', text: 'Keep a note open beside the PDF. One key links it to the page you are on.', w: 370, top: 0.35,
-    parts: () => piece('beside', null, { x: 22, y: 140, width: 1090, r: 18, win: true }) }),
-  notemath: wide({ h: 980, tint: 'amber', back: 'rose', title: 'Equations and pictures in the note', text: 'Formulas are drawn as you type. Paste a picture, then drag its corner to the size you want.', w: 460, top: 0.32,
-    parts: () => piece('notemath', 'main', { x: 640, y: 110, width: 920, r: 20, ht: 610 }) }),
-  notehand: half({ tint: 'blue', back: 'rose', h: 1030, title: 'Draw in a note', text: 'A box for pen or mouse. Obsidian shows it as a picture.',
-    parts: () => piece('notehand', 'main', { x: 26, y: 400, width: 728, r: 18, ht: 572 }) }),
-  notetable: half({ tint: 'mint', back: 'amber', flip: true, h: 1030, title: 'Tables that stay tidy', text: 'Tab and Enter move on, and the columns line up as you type.',
-    parts: () => piece('notetable1', 'main', { x: 26, y: 400, width: 728, r: 18, ht: 440 }) }),
-  notesearch: half({ tint: 'violet', back: 'mint', title: 'Search every note', text: 'Words, tags and folders, with the line where they are.', h: 1010,
-    parts: () => piece('notesearch', 'left', { x: 40, y: 400, width: 420, r: 18, ht: 350 }) + piece('notefind', 'dialog', { pad: -1, x: 316, y: 600, width: 440, r: 16, z: 5 }) }),
-  notelooks: half({ tint: 'rose', back: 'blue', flip: true, title: 'Icons and colours', text: 'Give folders and notes a look you find at a glance.', h: 1010,
-    parts: () => piece('notelooks-list', 'left', { x: 60, y: 400, width: 400, r: 18, ht: 360 }) + piece('notelooks', 'picker', { pad: -1, x: 370, y: 480, width: 370, r: 16, z: 5 }) }),
-  clip: wide({ h: 940, tint: 'blue', back: 'amber', title: 'Keep web pages as notes', text: 'A button in Chrome saves the article you are reading, without the menus around it.', w: 430, size: 60, top: 0.34,
-    parts: () => piece('clip-page', null, { x: 550, y: 110, width: 1010, r: 18 }) + piece('clip-popup', null, { x: 1150, y: 330, width: 430, r: 18, z: 5 }) }),
-  notepdf: half({ tint: 'amber', back: 'violet', title: 'Hand it in as a PDF', text: 'Export a note with its pictures and equations.', h: 1010,
-    parts: () => piece('notepdf', 'page', { pad: [-10, -10], x: 90, y: 380, width: 600, r: 12, ht: 560 }) }),
-  start: half({ tint: 'mint', back: 'blue', flip: true, title: 'PDF or notes, from the start', text: 'Open, create, or go on where you left off.', h: 1010,
-    parts: () => piece('start', 'card', { pad: [30, 24], x: 40, y: 450, width: 700, r: 20 }) }),
+  vaults: { w: 1600, h: 1130, html: () => stack(1600, 1130, 'violet', 'mint')
+    + say('Your Obsidian vaults, already here', 'They open as they are, with your notes in tabs. Nothing is copied or changed.', { x: 180, y: 152, w: 1400, size: 76 })
+    + piece('vaults', null, { x: 330, y: 340, width: 1240, r: 18, win: true })
+    + piece('vaults-list', 'list', { pad: -1, x: 30, y: 790, width: 560, r: 18, z: 5 }) },
+  graph: { w: 1600, h: 1130, html: () => stack(1600, 1130, 'blue', 'violet', true)
+    + say('See how your thoughts connect', 'Every note is a dot and every link a line. Click a dot to open the note.', { x: 130, y: 142, w: 1330, size: 76 })
+    + paper('graph', 'graph', { x: 40, y: 326, width: 1230, tail: 44, grow: [-4, -20, 0, -20], ground: '#fbfbfb', dip: 0.4 }).html },
+  clip: { w: 1600, h: 980, html: () => stack(1600, 980, 'amber', 'mint')
+    + say('Keep a web page as a note', 'One button in Chrome saves the article, without the menus around it.', { x: 84, y: 330, w: 430, size: 68 })
+    + piece('clip-page', null, { x: 540, y: 130, width: 1030, r: 18 })
+    + piece('clip-popup', null, { x: 1140, y: 370, width: 440, r: 18, z: 5 }) },
 };
 
 /** Empty room around a scene, where its shadows fade to nothing: cut off, they draw a faint box on the page. */

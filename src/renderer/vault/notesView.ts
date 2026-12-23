@@ -1,10 +1,12 @@
 // Notes mode, like Obsidian: a vault (a folder of Markdown files) with a file tree on the left,
 // the note in the middle (live preview or reading view) and its links on the right. Notes are
 // plain .md files, so the same folder opens in Obsidian. Like PDFs in this app, a note is written
-// to disk only by Save (Ctrl+S or the Save button): the owner doesn't want autosave. Leaving a note
-// with changes asks first.
+// to disk only by Save (Ctrl+S or the Save button): the owner doesn't want autosave. A note with changes
+// keeps its tab when another one opens; closing the tab, the folder or the window asks first.
 import { EditorView } from '@codemirror/view';
-import { EditorSelection } from '@codemirror/state';
+import { EditorSelection, type EditorState } from '@codemirror/state';
+import { redo, undo } from '@codemirror/commands';
+import { TabBar } from '../ui/tabbar';
 import { clear, h, icon } from '../ui/dom';
 import { closedByPress, confirmDialog, onlyCloses, promptDialog, showDialog, showMenu, toast, type MenuItem } from '../ui/overlay';
 import { createEditor, isWebLink } from './editor';
@@ -15,17 +17,28 @@ import { renderNote, toggleTask } from './reading';
 import { clearFormatting, formatAt, HIGHLIGHTS, insertPictures, setHeading, setLinePrefix, SIZES, TEXT_COLORS, wrap, wrapStyle } from './format';
 import { changeTable, insertTable, inTable } from './tableEditor';
 import { countLabel, countWords } from './words';
+import { placeName, placeOf } from '../quote';
+import { pdfPicture } from './pdfPicture';
+import { isPdfTarget, splitPdfTarget } from './pictures';
+import { commandsIn, type Command } from '../ui/commands';
+import { addFootnote, put, type SlashAction } from './slash';
+import { fillTemplate, formatDate, isTemplate } from './templates';
+import { partOf } from './extras';
+import { showGraph } from './graphView';
+import { Peek } from './peek';
 import { mergeText, movedText, nameFor, rebase, sectionAt } from './compose';
 import { cleanLooks, dropLooks, type Looks, lookPicker, moveLooks } from './looks';
 import { DrawingDoc, fromSvg, newDrawing, toSvg } from './drawing';
-import { backlinks, fuzzyScore, makeNote, noteName, relink, resolveLink, search, tagCounts, unlinkedMentions, type NoteInfo } from './model';
+import { backlinks, fuzzyScore, makeNote, noteName, plainText, relink, resolveLink, search, tagCounts, unlinkedMentions, type NoteInfo } from './model';
 
 type VaultEntry = Awaited<ReturnType<typeof window.ink.vault.list>>[number];
 const vapi = () => window.ink.vault;
 
 export interface NotesHost {
-  /** Opens a PDF in the PDF side of the app, at a page. */
-  openPdf(path: string, page?: number): void;
+  /** Opens a PDF in the PDF side of the app, at a place (`page=3`, `page=3&selection=…`). */
+  openPdf(path: string, sub?: string): void;
+  /** The words selected in the PDF, as a quote with a link, while they are dragged into a note. */
+  draggedQuote(): string;
   /** The PDF tab being read, for "Link to the PDF page". */
   activePdf(): { path: string; name: string; page: number } | null;
   /** Back to the PDFs. */
@@ -48,6 +61,25 @@ interface Current {
   crlf: boolean;
 }
 
+/** One tab: a note with its text, cursor, Undo and drawings, or a picture or other file. */
+interface NoteTab {
+  id: number;
+  /** '' for a new, empty tab. */
+  path: string;
+  note: Current | null;
+  /** The editor as it was when another tab came to the front. */
+  state: EditorState | null;
+  scroll: number;
+  drawings: Map<string, DrawingDoc>;
+}
+
+const NONE = new Map<string, DrawingDoc>();
+/** Files main opens in their own program (vault:open-outside has the last word), ones to read here, and ones to play here. */
+const OUTSIDE = /\.(docx?|odt|rtf|xlsx?|ods|csv|tsv|pptx?|odp|epub|txt|mp3|m4a|wav|ogg|flac|mp4|mkv|mov|webm|avi|tiff?|heic|dwg|kml|kmz)$/i;
+const TEXT_FILE = /\.(txt|csv|tsv|json|geojson|js|mjs|cjs|ts|tsx|jsx|py|ipynb|r|m|jl|c|cpp|h|java|cs|go|rs|rb|php|sql|sh|bat|ps1|ya?ml|toml|ini|cfg|conf|xml|html?|css|scss|tex|bib|ris|log|base|canvas|gitignore|env|srt|vtt)$/i;
+const SOUND = /\.(mp3|m4a|wav|ogg|flac|mp4|webm|mov)$/i;
+type VaultSettings = Awaited<ReturnType<typeof window.ink.vault.settings>>;
+
 /** The editor works with \n line ends. */
 const lf = (t: string) => t.replace(/\r\n?/g, '\n');
 
@@ -57,7 +89,18 @@ export class NotesView {
   vault: { path: string; name: string } | null = null;
   private entries: VaultEntry[] = [];
   private index = new Map<string, NoteInfo>();
-  private cur: Current | null = null;
+  /** The notes (and pictures) open in tabs, and the one on screen. */
+  private tabs: NoteTab[] = [];
+  private tab: NoteTab | null = null;
+  private tabBar: TabBar;
+  private nextTab = 1;
+  /** Tabs closed a moment ago, for Ctrl+Shift+T. */
+  private closed: string[] = [];
+  /** How Obsidian is set up in this folder: where new notes and pictures go, daily notes, templates. */
+  private conf: VaultSettings | null = null;
+  /** The note on screen: null while there is none, or a picture. */
+  private get cur(): Current | null { return this.tab?.note ?? null; }
+  private set cur(c: Current | null) { if (this.tab) this.tab.note = c; }
   private editor: EditorView;
   /** Puts another note's text in the editor, with a new Undo history. */
   private openInEditor: (text: string) => void;
@@ -73,7 +116,7 @@ export class NotesView {
   /** Icons and colours in the file list, by path in the vault. */
   private looks: Looks = {};
   /** Drawings of the open note, by path in the vault. A new or changed one is written when the note is saved. */
-  private drawings = new Map<string, DrawingDoc>();
+  private get drawings(): Map<string, DrawingDoc> { return this.tab?.drawings ?? NONE; }
 
   private ui = {} as {
     left: HTMLElement; tree: HTMLElement; searchBox: HTMLInputElement; results: HTMLElement; tags: HTMLElement;
@@ -106,13 +149,14 @@ export class NotesView {
           tb('newNote', 'New note (Ctrl+N)', () => void this.newNote()),
           tb('folderPlus', 'New folder', () => void this.newFolder()),
           tb('calendar', 'Today’s note', () => void this.dailyNote()),
+          tb('graphView', 'Graph of notes', () => this.graph()),
           tb('collapse', 'Collapse all', () => { this.expanded.clear(); this.saveExpanded(); this.renderTree(); }),
         ),
         ui.tree),
       search: h('div', { class: 'nv-panel', hidden: true }, h('div', { class: 'nv-searchbar' }, icon('search', 15), ui.searchBox), ui.results),
       tags: h('div', { class: 'nv-panel', hidden: true }, ui.tags),
     };
-    ui.vaultName = h('button', { type: 'button', class: 'nv-vault', title: 'Notes folder', onclick: (e: MouseEvent) => this.vaultMenu(e.currentTarget as HTMLElement) });
+    ui.vaultName = h('button', { type: 'button', class: 'nv-vault', title: 'Notes folder', onclick: (e: MouseEvent) => void this.vaultMenu(e.currentTarget as HTMLElement) });
     ui.left = h('aside', { class: 'nv-left' },
       h('div', { class: 'nv-tabs', role: 'tablist' }, ui.tabs.files, ui.tabs.search, ui.tabs.tags),
       ui.panels.files, ui.panels.search, ui.panels.tags,
@@ -140,7 +184,7 @@ export class NotesView {
       if (e.key === 'Enter') { e.preventDefault(); this.editor.focus(); }
       if (e.key === 'Escape') { ui.title.value = this.cur ? noteName(this.cur.rel) : ''; this.editor.focus(); }
     });
-    ui.title.addEventListener('change', () => void this.renameCurrent(ui.title.value));
+    ui.title.addEventListener('change', () => { this.renaming = this.renameCurrent(ui.title.value); });
     ui.editorHost = h('div', { class: 'nv-editor' });
     ui.reading = h('div', { class: 'nv-reading markdown', hidden: true });
     ui.reading.addEventListener('click', e => this.readingClick(e));
@@ -161,12 +205,25 @@ export class NotesView {
     ui.saveBtn.disabled = true;
     ui.format = this.buildFormatBar(tb);
     ui.count = h('div', { class: 'nv-count-words' });
+    this.tabBar = new TabBar({
+      select: id => void this.showTab(this.tabs.find(t => t.id === id)),
+      close: id => void this.closeTab(this.tabs.find(t => t.id === id)),
+      closeOthers: id => void this.closeOthers(this.tabs.find(t => t.id === id)),
+      reopen: () => void this.reopenTab(),
+      canReopen: () => this.closed.length > 0,
+      showInFolder: id => { const p = this.tabs.find(t => t.id === id)?.path; if (p) void vapi().show(p); },
+      open: () => this.emptyTab(),
+      move: (id, before) => this.moveTab(id, before),
+    }, { add: 'New tab (Ctrl+T)', label: 'Open notes', min: () => (this.embedded ? 2 : 1) });
     ui.main = h('section', { class: 'nv-main' },
+      this.tabBar.el,
       h('div', { class: 'nv-head' }, ui.backBtn, ui.fwdBtn, ui.crumbs, ui.status, ui.saveBtn, linkPdf, ui.modeBtn, more, ui.rightBtn),
       ui.format,
       h('div', { class: 'nv-scroll', onmousedown: (e: MouseEvent) => this.clickAround(e) }, ui.doc, ui.empty),
       ui.count,
     );
+    // Links to notes show the note when the pointer rests on them.
+    new Peek(ui.main, (target, sub) => (target ? this.noteContent(target, sub) : Promise.resolve(null)));
 
     // ---------------------------------------------------------------- right: links and outline
     ui.right = h('aside', { class: 'nv-right' });
@@ -176,10 +233,13 @@ export class NotesView {
     ui.main.append(this.grip('right', 280));
     this.el.classList.toggle('right-closed', !this.rightOpen);
     const ed = createEditor(ui.editorHost, {
-      openLink: (t, sub, newPane) => void this.openLink(t, sub, newPane),
+      openLink: (t, sub, newTab) => void this.openLink(t, sub, newTab),
       linkTargets: () => this.linkTargets(),
       imageUrl: t => this.imageUrl(t),
       changed: text => this.changed(text),
+      draggedQuote: () => this.host.draggedQuote(),
+      slash: what => this.slash(what),
+      noteContent: (target, sub) => this.noteContent(target, sub),
       pasteImage: f => this.pasteImage(f),
       drawing: t => this.drawing(t),
       selected: () => { this.queueCount(); this.syncFormat(); },
@@ -251,6 +311,7 @@ export class NotesView {
     this.embedded = true;
     this.ui.main.classList.add('in-split');
     into.append(this.ui.main);
+    this.renderTabs();
     this.editor.requestMeasure();
   }
 
@@ -260,17 +321,18 @@ export class NotesView {
     this.embedded = false;
     this.ui.main.classList.remove('in-split');
     this.ui.right.before(this.ui.main);
+    this.renderTabs();
     this.editor.requestMeasure();
   }
 
   get noteTitle() {
     const n = this.cur ? noteName(this.cur.rel) : 'Notes';
-    return this.unsaved ? '● ' + n : n;
+    return this.unsavedHere ? '● ' + n : n;
   }
 
   /** Asks which note to open. False when none was. */
-  pickNote() {
-    return this.quickSwitcher(true);
+  pickNote(first?: { label: string; name: string }) {
+    return this.quickSwitcher(true, undefined, first);
   }
 
   focusEditor() {
@@ -288,8 +350,9 @@ export class NotesView {
   async open(v: { path: string; name: string }): Promise<boolean> {
     if (!(await this.confirmLeave())) return false;
     this.vault = v;
-    this.cur = null;
-    this.drawings.clear();
+    this.tabs = [];
+    this.tab = null;
+    this.closed = [];
     this.back = [];
     this.fwd = [];
     this.selectedDir = '';
@@ -300,15 +363,29 @@ export class NotesView {
     }
     this.ui.vaultName.replaceChildren(icon('folder', 15), h('span', {}, v.name), icon('chevronDown', 13));
     this.ui.vaultName.title = v.path;
+    this.conf = await vapi().settings(v.path);
     await this.refresh();
     this.showDoc(false);
-    // Open the last note of this vault, or Welcome.
-    const last = localStorage.getItem('ink.notes.last.' + v.path);
-    const first = (last && this.entries.find(e => e.path === last)) || this.entries.find(e => e.kind === 'note' && /^welcome\.md$/i.test(e.rel));
-    if (first) await this.openNote(first.path);
+    await this.restoreTabs();
     this.updateTitle();
     this.updateDirty();
     return true;
+  }
+
+  /** The tabs of last time; the first time, the ones open in Obsidian or its newest note; else Welcome. */
+  private async restoreTabs() {
+    const root = this.vault!.path, there = (p: string) => this.entries.some(e => e.path === p && e.kind !== 'folder');
+    let saved: { paths: string[]; at: string } | null = null;
+    try { saved = JSON.parse(localStorage.getItem('ink.notes.tabs.' + root) ?? 'null'); } catch {}
+    const last = localStorage.getItem('ink.notes.last.' + root), paths = saved?.paths ?? (last ? [last] : (this.conf?.open ?? []).map(r => this.join(r)));
+    // PDFs open on the PDF side, not in a tab here.
+    let list = paths.filter(p => typeof p === 'string' && there(p) && !/\.pdf$/i.test(p));
+    const newest = this.conf?.recent.map(r => this.join(r)).find(p => /\.md$/i.test(p) && there(p));
+    if (!list.length && !saved) list = newest ? [newest] : this.entries.filter(e => e.kind === 'note' && /^welcome\.md$/i.test(e.rel)).map(e => e.path);
+    this.tabs = list.map(path => this.makeTab(path));
+    const at = saved?.at ?? (last || (this.conf?.active ? this.join(this.conf.active) : ''));
+    if (this.tabs.length) await this.showTab(this.tabs.find(t => t.path === at) ?? this.tabs.at(-1)!);
+    else this.renderTabs();
   }
 
   /** Reads the folder again: file tree and every note (for links, tags and search). */
@@ -323,8 +400,8 @@ export class NotesView {
       const rel = relOf.get(n.path);
       if (rel) this.index.set(rel, makeNote(n.path, rel, n.text, n.mtime));
     }
-    // The open note's own unsaved text wins over what's on disk.
-    if (this.cur) this.index.set(this.cur.rel, makeNote(this.cur.path, this.cur.rel, this.cur.text));
+    // Unsaved text of open notes wins over what's on disk.
+    for (const t of this.tabs) if (t.note && (t === this.tab || t.note.text !== t.note.saved)) this.index.set(t.note.rel, makeNote(t.note.path, t.note.rel, t.note.text));
     this.renderTree();
     this.renderTags();
     if (this.leftTab === 'search') this.runSearch();
@@ -346,11 +423,7 @@ export class NotesView {
         }
       } catch {
         // Deleted or moved outside the app.
-        if (!this.entries.some(e => e.path === c.path)) {
-          this.cur = null;
-          this.showDoc(false);
-          this.updateTitle();
-        }
+        if (!this.entries.some(e => e.path === c.path)) await this.closeTab(this.tab, true);
       }
     }
   }
@@ -377,8 +450,8 @@ export class NotesView {
 
   // ================================================================== opening and saving
 
-  /** Opens a note (or shows a picture). False when it didn't, e.g. the user kept an unsaved note. */
-  async openNote(path: string, opts: { line?: number; heading?: string; record?: boolean } = {}): Promise<boolean> {
+  /** Opens a note, or shows a picture or file: in its tab when it has one, else in this tab. False when it couldn't. */
+  async openNote(path: string, opts: { line?: number; heading?: string; record?: boolean; newTab?: boolean } = {}): Promise<boolean> {
     const e = this.entries.find(x => x.path === path);
     if (!e || !this.vault) return false;
     if (e.kind === 'pdf') {
@@ -392,54 +465,215 @@ export class NotesView {
       if (line !== undefined) this.goToLine(line);
       return true;
     }
-    if (!(await this.confirmLeave())) return false;
-    this.drawings.clear();
-    if (opts.record !== false && this.cur && this.cur.path !== path) {
-      this.back.push(this.cur.path);
+    await this.settleName();
+    const was = this.tab?.path ?? '', there = this.tabs.find(t => t.path === path);
+    if (there) {
+      if (!(await this.showTab(there))) return false;
+    } else {
+      // Read first: when that fails, everything stays as it is.
+      let raw = '';
+      if (e.kind === 'note') {
+        try {
+          raw = (await vapi().read(path)).text;
+        } catch (err: any) {
+          toast('Can’t open this note: ' + (err?.message ?? err), 4000);
+          return false;
+        }
+      }
+      // A quick second click may have opened it meanwhile.
+      const now = this.tabs.find(t => t.path === path);
+      if (now) return this.showTab(now);
+      // A note with changes keeps its tab, so nothing has to be asked now.
+      if (!this.tab || ((opts.newTab || this.unsavedHere) && this.tab.path)) this.addTab(path);
+      else Object.assign(this.tab, { path, note: null, state: null, scroll: 0, drawings: new Map() });
+      this.fillTab(e, raw);
+    }
+    if (opts.record !== false && was && was !== path) {
+      this.back.push(was);
       this.fwd = [];
     }
-    if (e.kind === 'image' || e.kind === 'file') {
-      this.cur = null;
-      this.showPicture(e);
-      this.updateDirty();
-      return true;
-    }
-    this.loading = true;
-    try {
-      const raw = (await vapi().read(path)).text;
+    this.updateNav();
+    const hd = opts.heading ? this.index.get(e.rel)?.headings.find(x => x.text.toLowerCase() === opts.heading!.toLowerCase() || plainText(x.text).toLowerCase() === opts.heading!.toLowerCase()) : null;
+    const line = hd ? hd.line : opts.line;
+    if (line !== undefined) this.goToLine(line);
+    return true;
+  }
+
+  /** Puts a file in the tab on screen, from its text on disk. */
+  private fillTab(e: VaultEntry, raw: string) {
+    const t = this.tab!;
+    if (e.kind === 'note') {
       const text = lf(raw);
-      this.cur = { path, rel: e.rel, saved: text, text, crlf: raw.includes('\r\n') };
-      this.index.set(e.rel, makeNote(path, e.rel, text, e.mtime));
-      localStorage.setItem('ink.notes.last.' + this.vault.path, path);
-      this.selectedDir = e.rel.includes('/') ? e.rel.slice(0, e.rel.lastIndexOf('/')) : '';
-      // Show the note's folder in the tree.
-      const parts = e.rel.split('/');
-      for (let i = 1; i < parts.length; i++) this.expanded.add(parts.slice(0, i).join('/'));
-      this.ui.picture.hidden = true;
+      t.note = { path: e.path, rel: e.rel, saved: text, text, crlf: raw.includes('\r\n') };
+      this.index.set(e.rel, makeNote(e.path, e.rel, text, e.mtime));
+      this.loading = true;
       this.setEditorText(text);
-      this.showDoc(true);
-      this.ui.title.value = e.name.replace(/\.(md|markdown)$/i, '');
-      this.renderReading();
-      this.renderTree();
-      this.renderRight();
-      this.updateCrumbs();
-      this.updateTitle();
-      this.updateNav();
-      let line = opts.line;
-      if (opts.heading) {
-        const hd = this.index.get(e.rel)?.headings.find(x => x.text.toLowerCase() === opts.heading!.toLowerCase());
-        if (hd) line = hd.line;
-      }
-      if (line !== undefined) this.goToLine(line);
-      this.status('');
-      this.updateDirty();
-      return true;
-    } catch (err: any) {
-      toast('Can’t open this note: ' + (err?.message ?? err), 4000);
-      return false;
-    } finally {
       this.loading = false;
     }
+    this.showEntry(e);
+  }
+
+  /** The screen for the file of the tab in front. */
+  private showEntry(e: VaultEntry) {
+    localStorage.setItem('ink.notes.last.' + this.vault!.path, e.path);
+    this.selectedDir = this.dirOf(e.rel);
+    // Show its folder in the tree.
+    const parts = e.rel.split('/');
+    for (let i = 1; i < parts.length; i++) this.expanded.add(parts.slice(0, i).join('/'));
+    if (this.cur) {
+      this.ui.picture.hidden = true;
+      this.showDoc(true);
+      this.ui.title.value = noteName(e.rel);
+      this.renderReading();
+      this.updateCrumbs();
+    } else this.showFile(e);
+    this.renderTree();
+    this.renderRight();
+    this.updateNav();
+    this.status('');
+    this.updateDirty();
+  }
+
+  // ================================================================== tabs
+
+  private makeTab(path: string): NoteTab {
+    return { id: this.nextTab++, path, note: null, state: null, scroll: 0, drawings: new Map() };
+  }
+
+  /** A new tab beside the one on screen, brought to the front. */
+  private addTab(path: string) {
+    this.stash();
+    const t = this.makeTab(path);
+    this.tabs.splice(this.tab ? this.tabs.indexOf(this.tab) + 1 : this.tabs.length, 0, t);
+    this.tab = t;
+    return t;
+  }
+
+  /** Keeps the editor of the tab on screen: cursor, Undo and all. */
+  private stash() {
+    if (!this.tab?.note) return;
+    this.tab.state = this.editor.state;
+    this.tab.scroll = this.ui.doc.parentElement?.scrollTop ?? 0;
+  }
+
+  /** Brings a tab to the front. False when its file is gone. */
+  private async showTab(t: NoteTab | undefined): Promise<boolean> {
+    if (!t) return false;
+    if (t === this.tab && (t.note || !t.path || !this.ui.picture.hidden)) return true;
+    await this.settleName();
+    const e = this.entries.find(x => x.path === t.path), dirty = this.dirty(t);
+    let raw = '';
+    if (t.path && !dirty) {
+      try {
+        if (!e) throw new Error('It isn’t in this folder any more.');
+        if (e.kind === 'note') raw = (await vapi().read(t.path)).text;
+      } catch (err: any) {
+        toast(`Can’t open ${t.path.split(/[\\/]/).pop()!.replace(/\.md$/i, '')}: ${err?.message ?? err}`, 4000);
+        this.dropTab(t);
+        this.renderTabs();
+        return false;
+      }
+    }
+    if (t !== this.tab) this.stash();
+    this.tab = t;
+    if (!t.path) {
+      this.ui.picture.hidden = true;
+      this.showDoc(false);
+      this.renderTree();
+      this.updateDirty();
+      return true;
+    }
+    // As it was left, when the file still says the same (or the note has changes of its own).
+    if (t.note && t.state && (dirty || lf(raw) === t.note.saved)) {
+      this.loading = true;
+      this.editor.setState(t.state);
+      this.loading = false;
+      this.setEditorTextKeep(t.note.text);
+      this.showEntry(e ?? { path: t.path, rel: t.note.rel, name: t.note.rel.split('/').pop()!, kind: 'note', mtime: 0, size: 0 });
+      const box = this.ui.doc.parentElement!, to = t.scroll;
+      box.scrollTop = to;
+      // Lines that weren't drawn yet are measured first.
+      requestAnimationFrame(() => { if (this.tab === t) box.scrollTop = to; });
+    } else {
+      Object.assign(t, { note: null, state: null, drawings: new Map() });
+      this.fillTab(e!, raw);
+    }
+    if (this.mode === 'edit' && !this.ui.editorHost.hidden && document.activeElement?.closest('.tabbar')) this.editor.focus();
+    return true;
+  }
+
+  /** Closes a tab. A note with changes asks first (not when `sure`: its file is gone). */
+  private async closeTab(t: NoteTab | null | undefined, sure = false): Promise<boolean> {
+    if (!t || (!sure && !(await this.askSave([t])))) return false;
+    const i = this.tabs.indexOf(t), front = t === this.tab;
+    this.dropTab(t);
+    if (t.path) this.closed = [...this.closed.filter(p => p !== t.path), t.path].slice(-20);
+    if (front && this.tabs.length) await this.showTab(this.tabs[Math.min(i, this.tabs.length - 1)]);
+    else if (front) {
+      this.ui.picture.hidden = true;
+      this.showDoc(false);
+      this.renderTree();
+    }
+    this.updateDirty();
+    return true;
+  }
+
+  private dropTab(t: NoteTab) {
+    this.tabs = this.tabs.filter(x => x !== t);
+    if (this.tab === t) this.tab = null;
+  }
+
+  private async closeOthers(t: NoteTab | undefined) {
+    if (!t) return;
+    const rest = this.tabs.filter(x => x !== t);
+    if (!(await this.askSave(rest))) return;
+    await this.showTab(t);
+    this.closed.push(...rest.map(x => x.path).filter(Boolean));
+    this.tabs = [t];
+    this.updateDirty();
+  }
+
+  private async reopenTab() {
+    while (this.closed.length) {
+      const p = this.closed.pop()!;
+      if (this.entries.some(e => e.path === p)) return void (await this.openNote(p, { newTab: true }));
+    }
+  }
+
+  /** The + button: an empty tab, where the next note opens. */
+  private emptyTab() {
+    const have = this.tabs.find(t => !t.path);
+    if (!this.vault) return;
+    if (have) return void this.showTab(have);
+    this.addTab('');
+    this.ui.picture.hidden = true;
+    this.showDoc(false);
+    this.renderTree();
+    this.updateDirty();
+  }
+
+  private moveTab(id: number, before: number | null) {
+    const t = this.tabs.find(x => x.id === id);
+    if (!t || id === before) return;
+    const rest = this.tabs.filter(x => x !== t), i = rest.findIndex(x => x.id === before);
+    rest.splice(i < 0 ? rest.length : i, 0, t);
+    this.tabs = rest;
+    this.renderTabs();
+  }
+
+  private cycle(d: number) {
+    if (this.tabs.length < 2) return;
+    void this.showTab(this.tabs[(this.tabs.indexOf(this.tab!) + d + this.tabs.length) % this.tabs.length]);
+  }
+
+  private shownTabs = '';
+  private renderTabs() {
+    const items = this.vault ? this.tabs.map(t => ({ id: t.id, name: t.path ? (t.note ? noteName(t.note.rel) : t.path.split(/[\\/]/).pop()!.replace(/\.(md|markdown)$/i, '')) : 'New tab', path: t.path, dirty: this.dirty(t) })) : [];
+    const now = JSON.stringify([items, this.tab?.id, this.embedded]);
+    if (now === this.shownTabs) return;
+    this.shownTabs = now;
+    this.tabBar.render(items, this.tab?.id ?? -1);
+    if (this.vault) localStorage.setItem('ink.notes.tabs.' + this.vault.path, JSON.stringify({ paths: this.tabs.map(t => t.path).filter(Boolean), at: this.tab?.path ?? '' }));
   }
 
   private setEditorText(text: string) {
@@ -463,19 +697,24 @@ export class NotesView {
     this.updateDirty();
   }
 
-  /** Writes the open note to disk (Ctrl+S, the Save button, or Save in the "Save changes?" question). */
+  /** Writes the open note to disk (Ctrl+S, the Save button). */
   async save(): Promise<boolean> {
-    const c = this.cur;
-    if (!c) return true;
-    if (!this.unsaved) {
+    if (!this.cur) return true;
+    if (!this.unsavedHere) {
       this.status('Saved');
       return true;
     }
-    if (!(await this.saveDrawings())) return false;
+    return this.saveTab(this.tab!);
+  }
+
+  private async saveTab(t: NoteTab): Promise<boolean> {
+    const c = t.note;
+    if (!c || !this.dirty(t)) return true;
+    if (!(await this.saveDrawings(t))) return false;
     const text = c.text;
     const r = await vapi().write(c.path, c.crlf ? text.replace(/\n/g, '\r\n') : text);
     if (!r.ok) {
-      toast('Couldn’t save the note: ' + r.error, 5000);
+      toast(`Couldn’t save ${noteName(c.rel)}: ${r.error}`, 5000);
       this.updateDirty();
       return false;
     }
@@ -488,44 +727,69 @@ export class NotesView {
     return true;
   }
 
-  /**
-   * Before the open note goes away (another note, another folder, closing the window): asks to
-   * save it if it has changes. False when the user chose Cancel.
-   */
-  async confirmLeave(): Promise<boolean> {
-    const c = this.cur;
-    if (!c || !this.unsaved) return true;
+  /** Before all notes go away (another folder, closing the window): asks about the ones with changes. False: Cancel. */
+  confirmLeave(): Promise<boolean> {
+    return this.askSave(this.tabs);
+  }
+
+  /** Asks to save the notes with changes among these tabs. False when the user chose Cancel, or saving failed. */
+  private async askSave(tabs: NoteTab[]): Promise<boolean> {
+    const list = tabs.filter(t => this.dirty(t));
+    if (!list.length) return true;
+    if (list.length === 1 && list[0] !== this.tab) await this.showTab(list[0]);
+    const one = list.length === 1;
     const choice = await showDialog({
-      title: `Save changes to ${noteName(c.rel)}?`,
-      body: h('p', { class: 'msg' }, 'Your changes to this note will be lost if you don’t save them.'),
-      actions: [{ id: 'cancel', label: 'Cancel' }, { id: 'discard', label: 'Don’t save' }, { id: 'save', label: 'Save', primary: true }],
+      title: one ? `Save changes to ${noteName(list[0].note!.rel)}?` : `Save changes to ${list.length} notes?`,
+      body: h('div', { class: 'stack' }, one ? null : h('ul', { class: 'ask-list' }, ...list.map(t => h('li', {}, noteName(t.note!.rel)))),
+        h('p', { class: 'msg' }, `Your changes to ${one ? 'this note' : 'these notes'} will be lost if you don’t save them.`)),
+      actions: [{ id: 'cancel', label: 'Cancel' }, { id: 'discard', label: 'Don’t save' }, { id: 'save', label: one ? 'Save' : 'Save all', primary: true }],
     });
-    if (choice === 'save') return this.save();
-    if (choice !== 'discard') return false;
-    // Don't save: the note goes back to what's on disk.
-    c.text = c.saved;
-    if (this.drawings.size) {
-      // The boxes on screen go too: they are made again from the files.
-      this.drawings.clear();
-      this.setEditorTextKeep('');
+    if (choice === 'save') {
+      for (const t of list) if (!(await this.saveTab(t))) return false;
+      return true;
     }
-    this.setEditorTextKeep(c.saved);
-    this.index.set(c.rel, makeNote(c.path, c.rel, c.saved));
+    if (choice !== 'discard') return false;
+    // Don't save: the notes go back to what's on disk.
+    for (const t of list) {
+      const c = t.note!, drew = t.drawings.size > 0;
+      c.text = c.saved;
+      t.drawings.clear();
+      if (t === this.tab) {
+        // The boxes on screen go too: they are made again from the files.
+        if (drew) this.setEditorTextKeep('');
+        this.setEditorTextKeep(c.saved);
+      } else t.state = null;
+      this.index.set(c.rel, makeNote(c.path, c.rel, c.saved));
+    }
     this.updateDirty();
     return true;
   }
 
-  /** True while the open note has changes that aren't on disk yet. */
-  get unsaved() {
-    return !!this.cur && (this.cur.text !== this.cur.saved || this.changedDrawings().length > 0);
+  /** Has this tab's note changes that aren't on disk yet? */
+  private dirty(t: NoteTab | null): boolean {
+    return !!t?.note && (t.note.text !== t.note.saved || this.changedDrawings(t).length > 0);
   }
+
+  /** True while any open note has changes that aren't on disk yet. */
+  get unsaved() { return this.tabs.some(t => this.dirty(t)); }
+
+  /** The notes with changes, by name. */
+  get unsavedNames() { return this.tabs.filter(t => this.dirty(t)).map(t => noteName(t.note!.rel)); }
+
+  async saveAll(): Promise<boolean> {
+    for (const t of this.tabs) if (!(await this.saveTab(t))) return false;
+    return true;
+  }
+
+  /** The same for the note on screen. */
+  get unsavedHere() { return this.dirty(this.tab); }
 
   // ================================================================== drawings (handwriting in the note)
 
-  /** Drawings in the open note that aren't written yet. One that was taken out of the note doesn't count. */
-  private changedDrawings(): DrawingDoc[] {
-    const c = this.cur;
-    return c ? [...this.drawings.values()].filter(d => d.dirty && c.text.includes(d.rel.split('/').pop()!)) : [];
+  /** Drawings in a note that aren't written yet. One that was taken out of the note doesn't count. */
+  private changedDrawings(t: NoteTab): DrawingDoc[] {
+    const c = t.note;
+    return c ? [...t.drawings.values()].filter(d => d.dirty && c.text.includes(d.rel.split('/').pop()!)) : [];
   }
 
   /** The drawing an embed shows, or null when the .svg wasn't drawn in this app. */
@@ -568,8 +832,8 @@ export class NotesView {
   }
 
   /** Writes the note's new and changed drawings. */
-  private async saveDrawings(): Promise<boolean> {
-    const list = this.changedDrawings();
+  private async saveDrawings(t = this.tab!): Promise<boolean> {
+    const list = this.changedDrawings(t);
     if (!list.length) return true;
     for (const d of list) {
       const r = await vapi().write(this.join(d.rel), toSvg(d.data));
@@ -585,13 +849,14 @@ export class NotesView {
 
   /** Shows whether the open note is saved: status text, Save button, a dot in the file list. */
   private updateDirty() {
-    const on = this.unsaved;
+    const on = this.unsavedHere;
     this.ui.saveBtn.disabled = !this.cur;
     this.ui.saveBtn.classList.toggle('attention', on);
     if (on) this.status('Not saved');
     else if (this.ui.status.textContent === 'Not saved') this.status('');
     for (const r of this.ui.tree.querySelectorAll('.nv-row.dirty')) r.classList.remove('dirty');
-    if (on) this.ui.tree.querySelector(`.nv-row[data-rel="${CSS.escape(this.cur!.rel)}"]`)?.classList.add('dirty');
+    for (const t of this.tabs) if (this.dirty(t)) this.ui.tree.querySelector(`.nv-row[data-rel="${CSS.escape(t.note!.rel)}"]`)?.classList.add('dirty');
+    this.renderTabs();
     this.updateTitle();
     this.host.dirtyChanged();
   }
@@ -693,10 +958,14 @@ export class NotesView {
     ]) : this.tableSize(table)), 'nf-menu');
     table.append(icon('chevronDown', 11));
     const bar = h('div', { class: 'nv-format', role: 'toolbar', 'aria-label': 'Formatting' },
+      tb('undo', 'Undo (Ctrl+Z)', () => { undo(ed()); }),
+      tb('redo', 'Redo (Ctrl+Y)', () => { redo(ed()); }),
+      sep(),
       heading,
       sep(),
       tb('fmtBold', 'Bold (Ctrl+B)', () => wrap(ed(), '**')),
       tb('fmtItalic', 'Italic (Ctrl+I)', () => wrap(ed(), '*')),
+      tb('underline', 'Underline (Ctrl+U)', () => wrap(ed(), '<u>', '</u>')),
       tb('fmtStrike', 'Strikethrough', () => wrap(ed(), '~~')),
       h('span', { class: 'nf-group' }, highlight, hlColors),
       color,
@@ -715,7 +984,7 @@ export class NotesView {
       tb('brush', 'Handwriting: a box to write or draw in (Ctrl+Shift+D)', () => this.addDrawing()),
       tb('fmtClear', 'Clear formatting', () => clearFormatting(ed())),
     );
-    for (const [title, name] of [['Heading', 'heading'], ['Bold', 'bold'], ['Italic', 'italic'], ['Strikethrough', 'strike'], ['Highlight (', 'highlight'], ['Bulleted', 'bullet'], ['Numbered', 'number'], ['Checklist', 'task'], ['Quote', 'quote'], ['Code', 'code']]) {
+    for (const [title, name] of [['Heading', 'heading'], ['Bold', 'bold'], ['Italic', 'italic'], ['Underline', 'underline'], ['Strikethrough', 'strike'], ['Highlight (', 'highlight'], ['Bulleted', 'bullet'], ['Numbered', 'number'], ['Checklist', 'task'], ['Quote', 'quote'], ['Code', 'code']]) {
       bar.querySelector<HTMLElement>(`button[title^="${title}"]`)!.dataset.format = name;
     }
     bar.hidden = true;
@@ -801,7 +1070,8 @@ export class NotesView {
     this.updateNav();
   }
 
-  private showPicture(e: VaultEntry) {
+  /** A picture, sound, video or text file in the place of the note. Other files open in their own program. */
+  private showFile(e: VaultEntry) {
     this.showCount();
     this.ui.format.hidden = true;
     this.ui.doc.hidden = false;
@@ -809,23 +1079,35 @@ export class NotesView {
     this.ui.title.hidden = true;
     this.ui.editorHost.hidden = true;
     this.ui.reading.hidden = true;
-    this.ui.picture.hidden = false;
-    clear(this.ui.picture);
+    const box = this.ui.picture, ext = (/\.([^.]+)$/.exec(e.name)?.[1] ?? '').toLowerCase();
+    box.hidden = false;
+    clear(box);
+    this.ui.crumbs.replaceChildren(h('span', {}, e.rel));
     if (e.kind === 'image') {
       const img = h('img', { alt: e.name });
       void this.imageUrl(e.rel).then(u => { if (u) img.src = u; });
-      this.ui.picture.append(img);
-    } else {
-      this.ui.picture.append(h('p', {}, `${e.name} isn’t a note.`), h('button', { type: 'button', class: 'btn', onclick: () => void vapi().show(e.path) }, 'Show in folder'));
+      box.append(img);
+      return;
     }
-    this.ui.crumbs.replaceChildren(h('span', {}, e.rel));
-    this.renderRight();
+    const button = (label: string, name: string, run: () => void, cls = '') => h('button', { type: 'button', class: 'btn ' + cls, onclick: run }, icon(name, 16), label);
+    const outside = OUTSIDE.test(e.name), text = TEXT_FILE.test(e.name) && e.size < 3 * 1024 * 1024, sound = SOUND.test(e.name);
+    box.append(h('div', { class: 'nv-file' }, h('span', { class: 'nv-file-ext' }, ext || 'file'), h('span', { class: 'nv-file-name' }, e.name),
+      outside ? button('Open', 'newWindow', () => void vapi().openOutside(e.path).then(r => { if (!r.ok) toast('Couldn’t open it: ' + r.error, 4000); }), 'primary') : null,
+      button('Show in folder', 'folderOpen', () => void vapi().show(e.path))));
+    if (!text && !sound) return;
+    void vapi().readBytes(e.path).then(b => {
+      if (!b || !box.contains(box.firstChild) || this.tab?.path !== e.path) return;
+      if (text) return void box.append(h('pre', { class: 'nv-file-text' }, new TextDecoder().decode(b)));
+      const url = URL.createObjectURL(new Blob([b as BlobPart])), video = /^(mp4|webm|mov)$/.test(ext);
+      const player = h(video ? 'video' : 'audio', { controls: true, src: url, class: 'nv-file-play' });
+      box.append(player);
+    });
   }
 
   private updateTitle() {
     if (!this.active) return; // beside a PDF, the split's header shows the name (host.dirtyChanged)
-    const n = this.cur ? noteName(this.cur.rel) : this.vault?.name ?? 'Notes';
-    this.host.setTitle(this.unsaved ? '● ' + n : n);
+    const n = this.cur ? noteName(this.cur.rel) : (this.tab?.path.split(/[\\/]/).pop() || this.vault?.name) ?? 'Notes';
+    this.host.setTitle(this.unsavedHere ? '● ' + n : n);
   }
 
   private updateCrumbs() {
@@ -845,7 +1127,7 @@ export class NotesView {
     while (from.length) {
       const p = from.pop()!;
       if (!this.entries.some(e => e.path === p)) continue;
-      const was = this.cur?.path;
+      const was = this.tab?.path;
       if (await this.openNote(p, { record: false })) {
         if (was) to.push(was);
       } else from.push(p);
@@ -872,10 +1154,71 @@ export class NotesView {
   private renderReading() {
     if (this.mode !== 'read' || !this.cur) return;
     this.ui.reading.innerHTML = renderNote(this.cur.text, { exists: t => this.resolve(t) !== null });
-    void fillMath(this.ui.reading);
-    for (const img of this.ui.reading.querySelectorAll<HTMLImageElement>('img[data-embed]')) {
+    this.fill(this.ui.reading, this.cur.rel, 0);
+  }
+
+  /** Puts in what the rendered text only names: equations, pictures, the icons of callouts, and other notes. */
+  private fill(root: HTMLElement, from: string, depth: number) {
+    void fillMath(root);
+    for (const el of root.querySelectorAll<HTMLElement>('.callout-ic:empty')) el.append(icon(el.dataset.icon!, 15));
+    for (const img of root.querySelectorAll<HTMLImageElement>('img[data-embed]')) {
       void this.imageUrl(img.dataset.embed!).then(u => { if (u) img.src = u; else img.replaceWith(h('span', { class: 'md-missing' }, `Can’t find ${img.dataset.embed}`)); });
     }
+    for (const el of root.querySelectorAll<HTMLElement>('.md-note[data-note]')) {
+      void this.noteContent(el.dataset.note!, el.dataset.sub ?? '', from, depth + 1).then(c => { if (c) el.append(c); else el.replaceWith(h('span', { class: 'md-missing' }, `Can’t find ${el.dataset.note}`)); });
+    }
+  }
+
+  /** A note (or its part under a heading) to show inside another one, or in the window over a link. Three deep at most: notes can embed each other. */
+  private async noteContent(target: string, sub: string, from = this.cur?.rel ?? '', depth = 1): Promise<HTMLElement | null> {
+    const rel = this.resolve(target, from), n = rel ? this.index.get(rel) : null;
+    if (!rel || !n) return null;
+    const text = rel === this.cur?.rel ? this.cur.text : n.text, part = partOf(text, sub.startsWith('^') ? '' : sub, n.headings);
+    if (part === null) return null;
+    const body = h('div', { class: 'md-note-body' });
+    if (depth <= 3) {
+      body.innerHTML = renderNote(part, { exists: t => this.resolve(t, rel) !== null });
+      this.fill(body, rel, depth);
+      // It is read here: ticking a box would change the other note.
+      for (const c of body.querySelectorAll<HTMLInputElement>('.md-check')) c.disabled = true;
+    }
+    return h('div', {}, h('div', { class: 'md-note-head' }, h('a', { class: 'md-wikilink', 'data-target': target, 'data-sub': sub, title: 'Open this note' }, noteName(rel) + (sub ? ' › ' + sub : ''))), body);
+  }
+
+  /** The graph of all notes and the links between them. */
+  private graph() {
+    const files = this.files();
+    const notes = [...this.index.values()].filter(n => !this.isTemplate(n.rel)).map(n => ({
+      rel: n.rel, name: n.name, color: this.looks[n.rel]?.color ?? this.looks[this.dirOf(n.rel)]?.color,
+      links: n.links.map(l => resolveLink(l.target, n.rel, files)).filter((r): r is string => !!r && r.endsWith('.md')),
+    }));
+    void showGraph(notes, this.cur?.rel ?? '', rel => { const e = this.entry(rel); if (e) void this.openNote(e.path); });
+  }
+
+  /** Pictures no note shows (left behind when a note was changed): pick which go to the Recycle Bin. */
+  private async unusedPictures() {
+    const files = this.files(), used = new Set<string>(), all = [...this.index.values()].map(n => (n.rel === this.cur?.rel ? { ...n, text: n.text + '\n' + this.cur.text } : n));
+    for (const n of all) for (const l of n.links) { const r = resolveLink(l.target, n.rel, files); if (r) used.add(r); }
+    // Also when only the file's name is somewhere in a note: better to keep one too many.
+    const text = all.map(n => n.text).join('\n').toLowerCase(), named = (e: VaultEntry) => { const n = e.name.toLowerCase(); return text.includes(n) || text.includes(encodeURI(n)) || text.includes(encodeURIComponent(n)); };
+    const spare = this.entries.filter(e => e.kind === 'image' && !used.has(e.rel) && !named(e));
+    if (!spare.length) return void toast('Every picture in this notes folder is used in a note.');
+    const rows = spare.map(e => {
+      const box = h('input', { type: 'checkbox', checked: true }), img = h('img', { alt: '' });
+      void this.imageUrl(e.rel).then(u => { if (u) img.src = u; });
+      return { e, box, el: h('label', { class: 'unused-row', title: e.rel }, box, img, h('span', {}, e.name)) };
+    });
+    const id = await showDialog({
+      title: spare.length === 1 ? 'One picture isn’t used' : `${spare.length} pictures aren’t used`, wide: true,
+      body: h('div', { class: 'stack' }, h('p', { class: 'msg' }, 'No note shows these. The ticked ones go to the Recycle Bin, where you can get them back.'), h('div', { class: 'unused' }, ...rows.map(r => r.el))),
+      actions: [{ id: 'cancel', label: 'Cancel' }, { id: 'ok', label: 'Move to the Recycle Bin', primary: true }],
+    });
+    const go = id === 'ok' ? rows.filter(r => r.box.checked) : [];
+    let n = 0;
+    for (const r of go) if ((await vapi().trash(r.e.path)).ok) n++;
+    if (!go.length) return;
+    await this.refresh();
+    toast(n === go.length ? `${n === 1 ? '1 picture' : `${n} pictures`} moved to the Recycle Bin` : `${n} of ${go.length} moved; the others couldn’t be`, 4000);
   }
 
   private readingClick(e: MouseEvent) {
@@ -892,6 +1235,13 @@ export class NotesView {
     if (wl) {
       e.preventDefault();
       void this.openLink(wl.dataset.target ?? '', wl.dataset.sub ?? '', e.ctrlKey);
+      return;
+    }
+    // A footnote's number, and the arrow back.
+    const fn = el.closest('a[href^="#fn"]') as HTMLAnchorElement | null;
+    if (fn) {
+      e.preventDefault();
+      this.ui.reading.querySelector(`[id="${CSS.escape(fn.getAttribute('href')!.slice(1))}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
       return;
     }
     const web = el.closest('a[href]') as HTMLAnchorElement | null;
@@ -917,7 +1267,7 @@ export class NotesView {
   // ================================================================== links
 
   /** Opens what a link points at: a note (creating it when it doesn't exist yet), a PDF page, a picture. */
-  async openLink(target: string, sub: string, _newPane = false) {
+  async openLink(target: string, sub: string, newTab = false) {
     if (!this.vault) return;
     // A link to a PDF outside the vault: file:///C:/…/paper.pdf#page=3
     if (/^file:/i.test(target)) {
@@ -925,7 +1275,7 @@ export class NotesView {
         const u = new URL(target + (sub ? '#' + sub : ''));
         let p = decodeURIComponent(u.pathname);
         if (/^\/[a-z]:\//i.test(p)) p = p.slice(1).replace(/\//g, '\\');
-        if (/\.pdf$/i.test(p)) this.host.openPdf(p, pageOf(sub));
+        if (/\.pdf$/i.test(p)) this.host.openPdf(p, sub);
       } catch {}
       return;
     }
@@ -934,21 +1284,20 @@ export class NotesView {
     const rel = this.resolve(target);
     if (rel) {
       const e = this.entry(rel)!;
-      if (e.kind === 'pdf') return this.host.openPdf(e.path, pageOf(sub));
-      return void (await this.openNote(e.path, { heading: sub && !sub.startsWith('^') ? sub : undefined }));
+      if (e.kind === 'pdf') return this.host.openPdf(e.path, sub);
+      return void (await this.openNote(e.path, { newTab, heading: sub && !sub.startsWith('^') ? sub : undefined }));
     }
     if (/\.[a-z0-9]{2,5}$/i.test(target) && !/\.md$/i.test(target)) {
       toast(`Can’t find ${target} in this notes folder`);
       return;
     }
     // Like Obsidian: clicking a link to a note that doesn't exist yet creates it.
-    if (!(await this.confirmLeave())) return;
     const clean = target.replace(/\.md$/i, '');
-    const dir = clean.includes('/') ? clean.slice(0, clean.lastIndexOf('/')) : '';
+    const dir = clean.includes('/') ? clean.slice(0, clean.lastIndexOf('/')) : this.conf?.newNote ? this.newNoteDir() : '';
     const r = await vapi().createNote(this.join(dir), clean.split('/').pop()!, '');
     if (!r.ok) return void toast('Couldn’t create the note: ' + r.error, 4000);
     await this.refresh();
-    await this.openNote(r.value);
+    await this.openNote(r.value, { newTab });
   }
 
   private linkTargets() {
@@ -965,6 +1314,7 @@ export class NotesView {
   }
 
   private async imageUrl(target: string): Promise<string | null> {
+    if (isPdfTarget(target)) return this.pdfUrl(target);
     const rel = this.resolve(target);
     // A drawing with changes shows as it is now, not as the file has it.
     const open = rel ? this.drawings.get(rel) : null;
@@ -989,12 +1339,25 @@ export class NotesView {
     return url;
   }
 
+  /** A page of a PDF in the notes folder, or a part of it, as a picture. */
+  private async pdfUrl(target: string): Promise<string | null> {
+    const { file, sub } = splitPdfTarget(target), rel = this.resolve(file), e = rel ? this.entry(rel) : null;
+    if (!e || e.kind !== 'pdf') return null;
+    const key = `${e.path}|${e.mtime}`, have = this.urls.get(key + '|' + sub);
+    if (have) return have;
+    const blob = await pdfPicture(key, () => vapi().readBytes(e.path), sub);
+    if (!blob) return null;
+    const url = URL.createObjectURL(blob);
+    this.urls.set(key + '|' + sub, url);
+    return url;
+  }
+
   private async pasteImage(file: File): Promise<string | null> {
     if (!this.cur || !this.vault) return null;
     const ext = (file.type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace('svg+xml', 'svg');
     const d = new Date();
     const stem = `Pasted image ${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-    const r = await vapi().saveAttachment(this.join(this.dirOf(this.cur.rel)), stem, ext, new Uint8Array(await file.arrayBuffer()));
+    const r = await vapi().saveAttachment(this.join(this.pictureDir()), stem, ext, new Uint8Array(await file.arrayBuffer()));
     if (!r.ok) {
       toast('Couldn’t save the picture: ' + r.error, 4000);
       return null;
@@ -1004,23 +1367,45 @@ export class NotesView {
     return `![[${name}]]`;
   }
 
+  /**
+   * A link to a PDF, or a place in it (`page=3`, `page=3&selection=…`): `[[…]]` for one in the notes folder, a file
+   * address for others. `plain` leaves out the label where the link says enough by itself.
+   */
+  pdfLink(p: { path: string; name: string }, sub: string, label = '', plain = false): string {
+    const root = this.vault!.path, hash = sub ? '#' + sub : '', name = p.name.replace(/\.pdf$/i, '');
+    if (p.path.toLowerCase().startsWith(root.toLowerCase() + (root.includes('\\') ? '\\' : '/'))) {
+      const rel = p.path.slice(root.length + 1).replace(/\\/g, '/'), file = rel.split('/').pop()!;
+      return `[[${this.resolve(file) === rel ? file : rel}${hash}${plain ? '' : '|' + (label || name)}]]`;
+    }
+    const url = 'file:///' + p.path.replace(/\\/g, '/').replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/').replace(/^([a-z])%3A/i, '$1:');
+    // Round brackets would end the address of the link.
+    return `[${(label || (sub ? `${name}, ${placeName(sub)}` : name)).replace(/[[\]]/g, '')}](${url.replace(/\(/g, '%28').replace(/\)/g, '%29')}${hash})`;
+  }
+
+  /** The open note, for the PDF that quotes go from. */
+  get openPath() { return this.cur?.path ?? ''; }
+
+  has(path: string) { return this.entries.some(e => e.path === path && e.kind === 'note'); }
+
+  /** Puts a block after the paragraph the cursor is in, with an empty line around it, and the cursor after it. */
+  insertBlock(text: string) {
+    if (!this.cur) return;
+    if (this.mode === 'read') this.toggleMode();
+    const doc = this.editor.state.doc, at = this.editor.state.selection.main.head;
+    // A note that was just opened has its cursor at the top: go on at the end.
+    const pos = at === 0 ? doc.length : doc.lineAt(at).to, before = doc.sliceString(Math.max(0, pos - 2), pos);
+    const lead = !doc.sliceString(0, pos).trim() ? '' : before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+    // An empty line below it: words typed right under a quote would be part of the quote.
+    const insert = lead + text + '\n\n';
+    this.editor.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length }, effects: EditorView.scrollIntoView(pos + insert.length, { y: 'end', yMargin: 60 }) });
+  }
+
   /** Inserts a link to the page of the PDF being read (Ctrl+Shift+L). */
   linkPdfPage() {
     const p = this.host.activePdf();
     if (!this.cur) return void toast('Open a note first');
     if (!p) return void toast('Open a PDF first: the link goes to the page you are reading');
-    const root = this.vault!.path;
-    const inVault = p.path.toLowerCase().startsWith(root.toLowerCase() + (root.includes('\\') ? '\\' : '/'));
-    let text: string;
-    if (inVault) {
-      const rel = p.path.slice(root.length + 1).replace(/\\/g, '/');
-      const name = rel.split('/').pop()!;
-      const target = this.resolve(name) === rel ? name : rel;
-      text = `[[${target}#page=${p.page}]]`;
-    } else {
-      const url = 'file:///' + p.path.replace(/\\/g, '/').replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/').replace(/^([a-z])%3A/i, '$1:');
-      text = `[${p.name.replace(/\.pdf$/i, '')}, page ${p.page}](${url}#page=${p.page})`;
-    }
+    const text = this.pdfLink(p, `page=${p.page}`, '', true);
     if (this.mode === 'read') this.toggleMode();
     this.editor.dispatch(this.editor.state.replaceSelection(text));
     this.editor.focus();
@@ -1035,12 +1420,41 @@ export class NotesView {
     return rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
   }
 
-  async newNote(dir = this.selectedDir) {
-    if (!this.vault || !(await this.confirmLeave())) return;
+  /** The folder for a new note: as set in Obsidian, else the folder you are in. */
+  private newNoteDir(): string {
+    const w = this.conf?.newNote;
+    if (w === 'root') return '';
+    if (w === 'current') return this.cur ? this.dirOf(this.cur.rel) : '';
+    if (w && this.entries.some(e => e.kind === 'folder' && e.rel.toLowerCase() === w.dir.toLowerCase())) return w.dir;
+    return this.selectedDir;
+  }
+
+  /** The folder for a pasted picture: as set in Obsidian, else beside the note. */
+  private pictureDir(): string {
+    const here = this.dirOf(this.cur!.rel), a = this.conf?.attachments;
+    if (!a || a === './') return here;
+    if (a === '/') return '';
+    return a.startsWith('./') ? (here ? here + '/' : '') + a.slice(2) : a;
+  }
+
+  /** Makes a note with this name (or a number after it) and opens it. */
+  private async createAndOpen(name: string): Promise<boolean> {
+    const r = await vapi().createNote(this.join(this.conf?.newNote ? this.newNoteDir() : ''), name.replace(/[\\/:*?"<>|#^[\]]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Notes', '');
+    if (!r.ok) {
+      toast('Couldn’t create the note: ' + r.error, 4000);
+      return false;
+    }
+    await this.refresh();
+    return this.openNote(r.value);
+  }
+
+  async newNote(dir = this.newNoteDir()) {
+    if (!this.vault) return;
     const r = await vapi().createNote(this.join(dir), 'Untitled', '');
     if (!r.ok) return void toast('Couldn’t create the note: ' + r.error, 4000);
     await this.refresh();
-    await this.openNote(r.value);
+    // In a tab of its own: the note you were reading stays.
+    await this.openNote(r.value, { newTab: true });
     if (this.mode === 'read') this.toggleMode();
     // Like Obsidian: the name is selected, so typing names the note.
     this.ui.title.focus();
@@ -1061,18 +1475,34 @@ export class NotesView {
     await this.refresh();
   }
 
-  /** Today's note, named like Obsidian's daily notes (2026-12-22). */
+  /** Today's note: in the folder, with the name and template set for daily notes in Obsidian; else 2026-12-22. */
   async dailyNote() {
     if (!this.vault) return;
-    const d = new Date();
-    const name = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-    const have = this.resolve(name);
+    const set = this.conf?.daily, parts = formatDate(new Date(), set?.format || 'YYYY-MM-DD').split('/').map(p => p.trim()).filter(Boolean);
+    const name = parts.pop() ?? 'Today', dir = [set?.folder, ...parts].filter(Boolean).join('/');
+    const have = this.entry((dir ? dir + '/' : '') + name + '.md')?.rel ?? (dir ? null : this.resolve(name));
     if (have) return void (await this.openNote(this.entry(have)!.path));
-    if (!(await this.confirmLeave())) return;
-    const r = await vapi().createNote(this.vault.path, name, '');
+    // Without one set, a template called Daily is used.
+    const own = set?.template ? this.resolve(set.template) : null;
+    const daily = own ? this.entry(own) : this.entries.find(e => e.kind === 'note' && this.isTemplate(e.rel) && /^(daily|daily note|day)$/i.test(noteName(e.rel)));
+    const text = daily ? fillTemplate(lf((await vapi().read(daily.path)).text), name) : '';
+    const r = await vapi().createNote(this.join(dir), name, text);
     if (!r.ok) return void toast('Couldn’t create today’s note: ' + r.error, 4000);
     await this.refresh();
     await this.openNote(r.value);
+  }
+
+  /** Notes in a folder called Templates, or in the one set in Obsidian. */
+  private isTemplate(rel: string): boolean {
+    const dir = this.conf?.templates.toLowerCase();
+    return isTemplate(rel) || (!!dir && rel.toLowerCase().startsWith(dir + '/'));
+  }
+
+  private renaming: Promise<void> = Promise.resolve();
+  /** A name still being typed belongs to the note on screen: it is used before another one comes. */
+  private async settleName() {
+    if (document.activeElement === this.ui.title) this.ui.title.blur();
+    await this.renaming;
   }
 
   private async renameCurrent(name: string) {
@@ -1116,8 +1546,8 @@ export class NotesView {
     };
     for (const n of this.index.values()) {
       const fromNow = movedMap.get(n.rel) ?? n.rel;
-      const open = this.cur && this.cur.rel === n.rel ? this.cur : null;
-      // The open note: its file gets the new links, and so does its unsaved text, which stays unsaved.
+      const open = this.openNoteAt(n.rel);
+      // An open note: its file gets the new links, and so does its unsaved text, which stays unsaved.
       const disk = open ? open.saved : n.text;
       const text = fix(disk, n.rel);
       if (open) open.text = fix(open.text, n.rel);
@@ -1127,21 +1557,20 @@ export class NotesView {
         if (open) open.saved = text;
       }
     }
-    if (this.cur) {
-      const now = movedMap.get(this.cur.rel);
-      if (now) {
-        this.cur.rel = now;
-        this.cur.path = this.join(now);
-        localStorage.setItem('ink.notes.last.' + this.vault.path, this.cur.path);
+    for (const t of this.tabs) {
+      t.path = this.repath(t.path, moved);
+      const now = t.note && movedMap.get(t.note.rel);
+      if (now) Object.assign(t.note!, { rel: now, path: this.join(now) });
+      for (const d of [...t.drawings.values()]) {
+        const to = movedMap.get(d.rel) ?? (e.kind === 'folder' && d.rel.startsWith(oldRel + '/') ? newRel + d.rel.slice(oldRel.length) : null);
+        if (!to) continue;
+        t.drawings.delete(d.rel);
+        d.rel = to;
+        t.drawings.set(to, d);
       }
     }
-    for (const d of [...this.drawings.values()]) {
-      const now = movedMap.get(d.rel) ?? (e.kind === 'folder' && d.rel.startsWith(oldRel + '/') ? newRel + d.rel.slice(oldRel.length) : null);
-      if (!now) continue;
-      this.drawings.delete(d.rel);
-      d.rel = now;
-      this.drawings.set(now, d);
-    }
+    if (this.tab?.path) localStorage.setItem('ink.notes.last.' + this.vault.path, this.tab.path);
+    this.closed = this.closed.map(p => this.repath(p, moved));
     if (Object.keys(this.looks).length) await this.saveLooks(moveLooks(this.looks, oldRel, newRel));
     this.back = this.back.map(p => this.repath(p, moved));
     this.fwd = this.fwd.map(p => this.repath(p, moved));
@@ -1158,6 +1587,11 @@ export class NotesView {
     }
     this.updateDirty();
     if (changed) toast(`Updated links in ${changed === 1 ? '1 note' : changed + ' notes'}`);
+  }
+
+  /** The note with this path in the folder, when it is open in a tab. */
+  private openNoteAt(rel: string): Current | null {
+    return this.tabs.find(t => t.note?.rel === rel)?.note ?? null;
   }
 
   private repath(p: string, moved: readonly (readonly [string, string])[]) {
@@ -1211,7 +1645,10 @@ export class NotesView {
       const blob = await (await fetch(url)).blob();
       return new Promise(res => { const f = new FileReader(); f.onload = () => res(f.result as string); f.onerror = () => res(null); f.readAsDataURL(blob); });
     };
-    const r = await vapi().toPdf(await exportPage(c.text, name, picture), file);
+    const r = await vapi().toPdf(await exportPage(c.text, name, picture, (target, sub) => {
+      const rel = this.resolve(target), n = rel ? this.index.get(rel) : null;
+      return n ? partOf(n.text, sub.startsWith('^') ? '' : sub, n.headings) : null;
+    }), file);
     this.status('');
     this.updateDirty();
     if (!r.ok) return void toast('Couldn’t export the note: ' + r.error, 5000);
@@ -1224,7 +1661,7 @@ export class NotesView {
   /** Joins this note onto the end of another one; this one then goes to the Recycle Bin. */
   async mergeFlow() {
     const c = this.cur;
-    if (!c || !(await this.confirmLeave())) return;
+    if (!c || !(await this.askSave([this.tab!]))) return;
     await this.quickSwitcher(true, {
       title: `Merge “${noteName(c.rel)}” into…`,
       hint: 'Which note should it be added to?',
@@ -1237,6 +1674,10 @@ export class NotesView {
     const src = this.entry(srcRel), dst = this.entry(dstRel);
     if (!src || !dst) return false;
     const a = noteName(srcRel), b = noteName(dstRel);
+    if (this.tabs.some(t => t.note?.rel === dstRel && this.dirty(t))) {
+      toast(`“${b}” is open with changes that aren’t saved. Save it first, then merge.`, 6000);
+      return false;
+    }
     if (!(await confirmDialog('Merge notes?', `The text of “${a}” goes to the end of “${b}”. “${a}” then moves to the Recycle Bin, and links to it will open “${b}”.`, 'Merge', false))) return false;
     try {
       const files = this.files();
@@ -1252,15 +1693,16 @@ export class NotesView {
       let changed = 0;
       for (const n of this.index.values()) {
         if (n.rel === srcRel || n.rel === dstRel) continue;
-        const next = relink(n.text, n.rel, srcRel, dstRel, files);
+        const open = this.openNoteAt(n.rel), next = relink(open?.saved ?? n.text, n.rel, srcRel, dstRel, files);
+        if (open) open.text = point(open.text, n.rel);
         if (next === null) continue;
-        await put(n.path, next, false);
+        await put(n.path, next, open?.crlf ?? false);
+        if (open) open.saved = next;
         changed++;
       }
       const t = await vapi().trash(src.path);
       if (t.ok) await this.saveLooks(dropLooks(this.looks, srcRel));
-      this.cur = null;
-      this.drawings.clear();
+      for (const t of this.tabs.filter(t => t.path === src.path)) this.dropTab(t);
       await this.refresh();
       await this.openNote(dst.path, { record: false });
       this.goToLine(Math.max(0, this.index.get(dstRel)?.headings.findLast(x => x.text === a)?.line ?? 0));
@@ -1304,18 +1746,14 @@ export class NotesView {
 
   private async trashEntry(e: VaultEntry) {
     const what = e.kind === 'folder' ? `the folder “${e.name}” and everything in it` : `“${e.kind === 'note' ? noteName(e.rel) : e.name}”`;
-    const losesEdits = this.unsaved && (this.cur!.rel === e.rel || this.cur!.rel.startsWith(e.rel + '/'));
-    const extra = losesEdits ? ` Your unsaved changes to “${noteName(this.cur!.rel)}” will be lost.` : '';
+    const inside = this.tabs.filter(t => t.path === e.path || (e.kind === 'folder' && t.path.startsWith(e.path + sep(e.path)))), edited = inside.filter(t => this.dirty(t)).map(t => `“${noteName(t.note!.rel)}”`);
+    const extra = edited.length ? ` Your unsaved changes to ${edited.join(' and ')} will be lost.` : '';
     if (!(await confirmDialog('Delete?', `Move ${what} to the Recycle Bin? You can restore it from there.${extra}`, 'Delete'))) return;
     const r = await vapi().trash(e.path);
     if (!r.ok) return void toast('Couldn’t delete: ' + r.error, 4000);
     await this.saveLooks(dropLooks(this.looks, e.rel));
-    if (this.cur && (this.cur.rel === e.rel || this.cur.rel.startsWith(e.rel + '/'))) {
-      this.cur = null;
-      this.drawings.clear();
-      this.showDoc(false);
-    }
     await this.refresh();
+    for (const t of inside) await this.closeTab(t, true);
     this.updateDirty();
   }
 
@@ -1344,7 +1782,7 @@ export class NotesView {
         const open = this.expanded.has(e.rel);
         const label = e.kind === 'note' ? noteName(e.rel) : e.name, look = this.looks[e.rel];
         const row = h('div', {
-          class: 'nv-row ' + e.kind + (this.cur?.rel === e.rel ? ' active' + (this.unsaved ? ' dirty' : '') : '') + (e.kind === 'folder' && this.selectedDir === e.rel ? ' selected' : ''),
+          class: 'nv-row ' + e.kind + (this.tab?.path === e.path ? ' active' : '') + (this.tabs.some(t => t.path === e.path && this.dirty(t)) ? ' dirty' : '') + (e.kind === 'folder' && this.selectedDir === e.rel ? ' selected' : ''),
           role: 'treeitem', tabindex: '0', draggable: 'true', title: e.rel,
           style: { '--depth': depth },
           'aria-expanded': e.kind === 'folder' ? String(open) : undefined,
@@ -1356,14 +1794,17 @@ export class NotesView {
           e.kind === 'image' && !look ? icon('image', 14) : null,
           h('span', { class: 'nv-label' }, label),
         );
-        row.addEventListener('click', () => {
+        // As in a browser: Ctrl+click or the middle button opens it in a new tab.
+        row.addEventListener('auxclick', ev => { if (ev.button === 1 && e.kind !== 'folder') { ev.preventDefault(); void this.openNote(e.path, { newTab: true }); } });
+        row.addEventListener('mousedown', ev => { if (ev.button === 1) ev.preventDefault(); });
+        row.addEventListener('click', ev => {
           if (e.kind === 'folder') {
             if (open) this.expanded.delete(e.rel);
             else this.expanded.add(e.rel);
             this.selectedDir = e.rel;
             this.saveExpanded();
             this.renderTree();
-          } else void this.openNote(e.path);
+          } else void this.openNote(e.path, { newTab: ev.ctrlKey });
         });
         row.addEventListener('keydown', ev => { if (ev.key === 'Enter') row.click(); if (ev.key === 'F2') void this.renameEntry(e); if (ev.key === 'Delete') void this.trashEntry(e); });
         row.addEventListener('contextmenu', ev => {
@@ -1400,7 +1841,7 @@ export class NotesView {
       );
     } else if (e.kind === 'pdf') {
       items.push({ label: 'Open in Ink PDF', icon: 'file', action: () => this.host.openPdf(e.path) }, { separator: true });
-    }
+    } else items.push({ label: 'Open in a new tab', icon: 'newWindow', hint: 'Ctrl+click', action: () => void this.openNote(e.path, { newTab: true }) }, { separator: true });
     items.push(
       { label: 'Rename…', icon: 'text', hint: 'F2', action: () => void this.renameEntry(e) },
       { label: 'Icon and colour…', icon: 'palette', action: () => this.pickLook(e, at) },
@@ -1435,14 +1876,27 @@ export class NotesView {
     }));
   }
 
-  private vaultMenu(anchor: HTMLElement) {
+  /** The notes folders there are, Obsidian's vaults among them, and what can be done with this one. */
+  private async vaultMenu(anchor: HTMLElement) {
+    const all = await vapi().recent(), here = this.vault?.path.toLowerCase();
     showMenu(anchor, [
+      ...all.slice(0, 10).map((v): MenuItem => ({ label: v.name, checked: v.path.toLowerCase() === here ? true : undefined, icon: v.path.toLowerCase() === here ? undefined : 'notebook', hint: v.obsidian ? 'Obsidian' : undefined, action: () => void this.switchVault(v.path) })),
+      { separator: true },
       { label: 'Open another notes folder…', icon: 'folderOpen', action: () => void this.pickVault() },
       { label: 'Show in folder', icon: 'folder', disabled: !this.vault, action: () => this.vault && void vapi().show(this.vault.path) },
+      { label: 'Graph of notes', icon: 'graphView', disabled: !this.vault, action: () => this.graph() },
+      { label: 'Find unused pictures…', icon: 'image', disabled: !this.vault, action: () => void this.unusedPictures() },
       { label: 'Reload notes', icon: 'redo', action: () => void this.refresh() },
       { separator: true },
       { label: 'Back to PDFs', icon: 'file', action: () => this.host.leave() },
     ]);
+  }
+
+  private async switchVault(path: string) {
+    if (path.toLowerCase() === this.vault?.path.toLowerCase() || !(await this.confirmLeave())) return;
+    const v = await vapi().openRecent(path);
+    if (v) await this.open(v);
+    else toast('That notes folder isn’t there any more');
   }
 
   async pickVault() {
@@ -1452,9 +1906,13 @@ export class NotesView {
   }
 
   private noteMenu(anchor: HTMLElement) {
+    showMenu(anchor, this.noteItems());
+  }
+
+  private noteItems(): MenuItem[] {
     const c = this.cur;
     const e = c ? this.entry(c.rel) : null;
-    showMenu(anchor, [
+    return [
       { label: 'Save', icon: 'save', hint: 'Ctrl+S', disabled: !c, action: () => void this.save() },
       { separator: true },
       { label: 'New note', icon: 'newNote', hint: 'Ctrl+N', action: () => void this.newNote() },
@@ -1470,7 +1928,68 @@ export class NotesView {
       { label: 'Show in folder', icon: 'folderOpen', disabled: !c, action: () => c && void vapi().show(c.path) },
       { separator: true },
       { label: 'Delete note', icon: 'trash', danger: true, disabled: !e, action: () => e && void this.trashEntry(e) },
-    ]);
+    ];
+  }
+
+  /** What can be done here, for the command search. */
+  commands(): Command[] {
+    const v = this.editor, go = (label: string, icon: string, run: () => void, hint = '', words = ''): Command => ({ label, path: 'Notes', icon, hint, words, run });
+    return [
+      ...commandsIn(this.noteItems(), 'Notes'),
+      go('Today’s note', 'calendar', () => void this.dailyNote(), '', 'daily journal'),
+      ...(this.embedded ? [] : [
+        go('New folder', 'folderPlus', () => void this.newFolder()), go('Search all notes', 'search', () => this.showLeft('search'), 'Ctrl+Shift+F'), go('Tags', 'tags', () => this.showLeft('tags')),
+        go('Graph of notes', 'graphView', () => this.graph(), '', 'map network links'), go('Find unused pictures', 'image', () => void this.unusedPictures(), '', 'clean orphan attachments'),
+        go('Open another notes folder', 'folderOpen', () => void this.pickVault(), '', 'vault switch obsidian'),
+        go('New tab', 'plus', () => this.emptyTab(), 'Ctrl+T'), ...(this.tab ? [go('Close this tab', 'close', () => void this.closeTab(this.tab), 'Ctrl+W')] : []),
+        ...(this.closed.length ? [go('Open the last closed note again', 'undo', () => void this.reopenTab(), 'Ctrl+Shift+T', 'reopen tab')] : []),
+      ]),
+      ...(this.cur && this.mode === 'edit' ? [
+        go('Bold', 'fmtBold', () => wrap(v, '**'), 'Ctrl+B'), go('Italic', 'fmtItalic', () => wrap(v, '*'), 'Ctrl+I'), go('Underline', 'underline', () => wrap(v, '<u>', '</u>'), 'Ctrl+U'), go('Highlight', 'highlighter', () => wrap(v, '=='), 'Ctrl+Shift+H'),
+        go('Heading 1', 'fmtHeading', () => setHeading(v, 1)), go('Heading 2', 'fmtHeading', () => setHeading(v, 2)), go('Heading 3', 'fmtHeading', () => setHeading(v, 3)),
+        go('Checklist', 'fmtTasks', () => setLinePrefix(v, 'task'), '', 'todo task'), go('Table', 'table', () => insertTable(v, 3, 3), '', 'insert'),
+        go('Equation', 'equation', () => this.slash('equation'), '', 'math latex'), go('Picture', 'fmtImage', () => this.slash('picture'), '', 'image insert'), go('Drawing', 'brush', () => this.slash('drawing'), 'Ctrl+Shift+D', 'handwriting pen'),
+        go('Template', 'copy', () => this.slash('template'), '', 'insert'), go('Footnote', 'text', () => addFootnote(v)), go('Clear formatting', 'fmtClear', () => clearFormatting(v)),
+      ] : []),
+    ];
+  }
+
+  /** Picked in the / menu. */
+  private slash(what: SlashAction) {
+    if (what === 'picture') void this.insertPicture();
+    else if (what === 'equation') void this.insertEquation();
+    else if (what === 'drawing') this.addDrawing();
+    else if (what === 'noteLink') this.linkSelection();
+    else if (what === 'pdfPage') this.linkPdfPage();
+    else void this.insertTemplate();
+  }
+
+  /** Puts a template into the note: any note in a folder called Templates, with its title, date and time filled in. */
+  private async insertTemplate() {
+    const all = this.entries.filter(e => e.kind === 'note' && this.isTemplate(e.rel)), cur = this.cur;
+    if (!cur) return;
+    if (!all.length) {
+      return void toast('No templates yet. Notes in a folder called “Templates” can be put into other notes.', 8000, { label: 'Make one', run: () => void this.makeTemplate() });
+    }
+    const use = async (e: VaultEntry) => {
+      const text = lf((await vapi().read(e.path)).text);
+      if (this.cur !== cur) return false;
+      put(this.editor, fillTemplate(text, noteName(cur.rel)));
+      this.editor.focus();
+      return true;
+    };
+    if (all.length === 1) return void (await use(all[0]));
+    await this.quickSwitcher(true, { title: 'Put in which template?', hint: 'Find a template…', except: cur.rel, only: e => this.isTemplate(e.rel), run: use });
+  }
+
+  private async makeTemplate() {
+    const folder = await vapi().createFolder(this.join(''), 'Templates');
+    if (!folder.ok && !this.entries.some(e => e.kind === 'folder' && /^templates$/i.test(e.rel))) return void toast('Couldn’t make the folder: ' + folder.error, 4000);
+    const r = await vapi().createNote(this.join('Templates'), 'Meeting', '# {{title}}\n\nDate: {{date}} at {{time}}\n\n## Who was there\n- \n\n## What we decided\n- \n\n## To do\n- [ ] \n');
+    if (!r.ok) return void toast('Couldn’t create the template: ' + r.error, 4000);
+    await this.refresh();
+    await this.openNote(r.value);
+    toast('Change this template as you like, and save it. Then use it in any note: type / and pick Template.', 9000);
   }
 
   // ================================================================== search and tags
@@ -1568,12 +2087,12 @@ export class NotesView {
     const outRows: Node[] = [];
     for (const l of out) {
       const rel = resolveLink(l.target, c.rel, files);
-      const key = (rel ?? l.target) + '#' + (/^page=/.test(l.sub) ? l.sub : '');
+      const place = placeOf(l.sub), page = place.page || place.search ? placeName(l.sub) : '', key = (rel ?? l.target) + '#' + page;
       if (seen.has(key)) continue;
       seen.add(key);
       outRows.push(h('button', { type: 'button', class: 'nv-link' + (rel ? '' : ' missing'), onclick: () => void this.openLink(l.target, l.sub) },
         rel && /\.pdf$/i.test(rel) ? h('span', { class: 'nv-ext' }, 'PDF') : null,
-        (rel ? (rel.endsWith('.md') ? noteName(rel) : rel.split('/').pop()) : l.target) + (/^page=/.test(l.sub) ? ', ' + l.sub.replace('=', ' ') : '')));
+        (rel ? (rel.endsWith('.md') ? noteName(rel) : rel.split('/').pop()) : l.target) + (page && ', ' + page)));
     }
     section('Outgoing links', outRows.length, outRows.length ? outRows : [h('p', { class: 'nv-none' }, 'This note links nowhere yet.')]);
     const unl = unlinkedMentions(note, [...this.index.values()]);
@@ -1581,7 +2100,7 @@ export class NotesView {
     if (note.headings.length) {
       section('Outline', note.headings.length, note.headings.map(hd => h('button', {
         type: 'button', class: 'nv-outline', style: { '--lvl': hd.level - 1 }, onclick: () => this.goToLine(hd.line),
-      }, hd.text)));
+      }, plainText(hd.text))));
     }
     if (note.tags.length) section('Tags', note.tags.length, [h('div', { class: 'nv-chips' }, ...note.tags.map(t => h('button', { type: 'button', class: 'md-tag', onclick: () => this.searchFor('tag:#' + t) }, '#' + t)))]);
   }
@@ -1595,7 +2114,7 @@ export class NotesView {
   // ================================================================== quick switcher
 
   /** Finds or creates a note by name. `notesOnly` leaves PDFs out. Resolves to whether a note was opened. */
-  async quickSwitcher(notesOnly = this.embedded, pick?: { title: string; hint: string; except: string; run(e: VaultEntry): Promise<boolean> }): Promise<boolean> {
+  async quickSwitcher(notesOnly = this.embedded, pick?: { title: string; hint: string; except: string; only?: (e: VaultEntry) => boolean; run(e: VaultEntry): Promise<boolean> }, first?: { label: string; name: string }): Promise<boolean> {
     if (!this.vault) return false;
     const input = h('input', { type: 'text', class: 'field qs-in', placeholder: pick?.hint ?? 'Find or create a note…', spellcheck: false, autofocus: true });
     const list = h('div', { class: 'qs-list', role: 'listbox' });
@@ -1604,7 +2123,7 @@ export class NotesView {
     let result: Promise<boolean> | null = null;
     const render = () => {
       const q = input.value.trim();
-      const notes = this.entries.filter(e => e.kind === 'note' || (e.kind === 'pdf' && !notesOnly)).filter(e => e.rel !== pick?.except);
+      const notes = this.entries.filter(e => e.kind === 'note' || (e.kind === 'pdf' && !notesOnly)).filter(e => e.rel !== pick?.except && (!pick?.only || pick.only(e)));
       const scored = notes
         .map(e => {
           if (!q) return { e, s: 0 };
@@ -1619,6 +2138,8 @@ export class NotesView {
       if (q && !pick && !notes.some(e => noteName(e.rel).toLowerCase() === q.toLowerCase())) {
         rows.push({ label: `Create “${q}”`, detail: 'new note', run: async () => { const was = this.cur; await this.openLink(q, ''); return this.cur !== was; } });
       }
+      // A new note for the PDF being read, above the ones there are.
+      if (first && (!q || fuzzyScore(q, first.label) >= 0)) rows.unshift({ label: first.label, detail: 'new note', run: () => this.createAndOpen(first.name) });
       sel = Math.min(sel, Math.max(0, rows.length - 1));
       clear(list);
       rows.forEach((r, i) => {
@@ -1640,7 +2161,7 @@ export class NotesView {
       else if (e.key === 'ArrowUp') { sel = Math.max(0, sel - 1); render(); e.preventDefault(); }
       else if (e.key === 'Enter') { e.preventDefault(); done(sel); }
     });
-    const shown = showDialog({ title: pick?.title ?? 'Find a note', body: h('div', { class: 'qs' }, input, list), actions: [] });
+    const shown = showDialog({ title: pick?.title ?? (first ? 'Add to which note?' : 'Find a note'), body: h('div', { class: 'qs' }, input, list), actions: [] });
     const dlg = input.closest('dialog') as HTMLDialogElement;
     dlg.classList.add('qs-dialog');
     close = () => (dlg.querySelector('header button.icon') as HTMLButtonElement | null)?.click();
@@ -1661,6 +2182,12 @@ export class NotesView {
     if (ctrl && e.shiftKey && k === 'f') return this.embedded ? false : run(() => this.showLeft('search'));
     if (ctrl && e.shiftKey && k === 'l') return run(() => this.linkPdfPage());
     if (ctrl && !e.shiftKey && k === 'n') return run(() => void this.newNote());
+    if (ctrl && !e.shiftKey && (k === 'w' || k === 'f4') && this.tab && (!this.embedded || this.tabs.length > 1)) return run(() => void this.closeTab(this.tab));
+    if (!this.embedded) {
+      if (ctrl && e.key === 'Tab') return run(() => this.cycle(e.shiftKey ? -1 : 1));
+      if (ctrl && k === 't') return run(() => (e.shiftKey ? void this.reopenTab() : this.emptyTab()));
+    }
+    if (ctrl && !e.shiftKey && k === 'u' && this.cur && this.mode === 'edit') return run(() => wrap(this.editor, '<u>', '</u>'));
     if (ctrl && !e.shiftKey && k === 'o') return run(() => void this.quickSwitcher());
     if (ctrl && !e.shiftKey && k === 'e') return run(() => this.toggleMode());
     if (ctrl && e.shiftKey && k === 'h' && this.cur && this.mode === 'edit') return run(() => wrap(this.editor, '=='));
@@ -1678,9 +2205,4 @@ function pad(n: number) {
 
 function sep(root: string) {
   return root.includes('\\') ? '\\' : '/';
-}
-
-function pageOf(sub: string): number | undefined {
-  const m = /page=(\d+)/i.exec(sub);
-  return m ? Number(m[1]) : undefined;
 }

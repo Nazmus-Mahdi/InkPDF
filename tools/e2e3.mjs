@@ -127,7 +127,9 @@ await w.keyboard.press('Alt+ArrowLeft');
 await w.waitForTimeout(500);
 check('Alt+← goes back to the previous note', await w.locator('.nv-row.active', { hasText: 'Lecture 1' }).count() === 1);
 
-// A link to a note that doesn't exist yet creates it.
+// A link to a note that doesn't exist yet creates it. (The tab kept its cursor on that line, which shows its marks.)
+await w.evaluate(() => document.activeElement?.blur());
+await w.waitForTimeout(200);
 await w.locator('.nv-editor .md-wikilink.missing', { hasText: 'Homework' }).click();
 await w.waitForTimeout(700);
 check('clicking a link to a missing note creates it', fs.existsSync(path.join(vault, 'Homework.md')) && await w.locator('.nv-row.active', { hasText: 'Homework' }).count() === 1);
@@ -320,6 +322,8 @@ check('a note with Windows line ends keeps them when saved', await waitFor(() =>
   await w.keyboard.press('Enter');
   await w.keyboard.press('Control+v');
   await waitFor(() => pics().length > before.length);
+  // The file is there a moment before its name is in the note.
+  await waitFor(() => w.evaluate(n => !!window.__app.nv.cur?.text.includes(n), pics().find(f => !before.includes(f)) ?? '?'), 3000);
   await putClipboardBack(r.app, saved);
   await w.keyboard.press('Control+s');
   await w.waitForTimeout(500);
@@ -332,8 +336,9 @@ check('a note with Windows line ends keeps them when saved', await waitFor(() =>
   check('the pasted picture shows in the note', shown >= 2, String(shown));
 }
 
-// ---------------------------------------------------------------- leaving a note with unsaved changes asks first
+// ---------------------------------------------------------------- a note with unsaved changes keeps its tab
 const dialogTitle = () => w.evaluate(() => document.querySelector('dialog[open] h2')?.textContent ?? '');
+const noteTab = name => w.locator('.nv-main .tab', { hasText: name });
 await w.locator('.nv-row', { hasText: 'Start here' }).click();
 await w.waitForTimeout(300);
 await w.locator('.nv-editor .cm-content').click();
@@ -342,27 +347,32 @@ await w.keyboard.type(' DRAFT');
 const startFile = path.join(vault, 'Start here.md');
 const startBefore = read(startFile);
 await w.locator('.nv-row', { hasText: 'Lecture 1' }).click();
+await w.waitForTimeout(300);
+check('opening another note asks nothing: the note with changes keeps its tab', await w.locator('dialog[open]').count() === 0 && await w.locator('.nv-row.active', { hasText: 'Lecture 1' }).count() === 1 && await w.locator('.nv-main .tab.dirty', { hasText: 'Start here' }).count() === 1 && read(startFile) === startBefore);
+await noteTab('Start here').locator('.tab-x').click();
 await w.waitForSelector('dialog[open]');
 const q1 = await dialogTitle();
 await w.locator('dialog[open] .btn', { hasText: 'Cancel' }).click();
 await w.waitForTimeout(300);
 const kept = await w.evaluate(() => ({ active: document.querySelector('.nv-row.active')?.textContent, text: document.querySelector('.nv-editor .cm-content').textContent }));
-check('opening another note with unsaved changes asks; Cancel stays on the note', q1 === 'Save changes to Start here?' && kept.active.includes('Start here') && kept.text.includes('DRAFT') && read(startFile) === startBefore, JSON.stringify({ q1, kept }));
-await w.locator('.nv-row', { hasText: 'Lecture 1' }).click();
+check('closing its tab asks; Cancel shows the note and keeps it', q1 === 'Save changes to Start here?' && kept.active.includes('Start here') && kept.text.includes('DRAFT') && read(startFile) === startBefore, JSON.stringify({ q1, kept }));
+await noteTab('Start here').locator('.tab-x').click();
 await w.waitForSelector('dialog[open]');
 await w.locator('dialog[open] .btn', { hasText: 'Don’t save' }).click();
 await w.waitForTimeout(400);
-check('Don’t save leaves the file as it was and opens the other note', read(startFile) === startBefore && await w.locator('.nv-row.active', { hasText: 'Lecture 1' }).count() === 1);
+check('Don’t save closes it and leaves the file as it was', read(startFile) === startBefore && await noteTab('Start here').count() === 0 && await w.locator('.nv-row.active', { hasText: 'Lecture 1' }).count() === 1);
 await w.locator('.nv-row', { hasText: 'Start here' }).click();
 await w.waitForTimeout(300);
 check('the discarded change is gone when the note opens again', !(await w.locator('.nv-editor .cm-content').textContent()).includes('DRAFT'));
 await w.locator('.nv-editor .cm-content').click();
 await w.keyboard.press('Control+End');
 await w.keyboard.type(' KEEP');
-await w.locator('.nv-row', { hasText: 'Lecture 1' }).click();
+await w.keyboard.press('Control+w');
 await w.waitForSelector('dialog[open]');
 await w.locator('dialog[open] .btn.primary', { hasText: 'Save' }).click();
-check('Save in the question writes the note, then opens the other one', await waitFor(() => (read(startFile) ?? '').includes('KEEP')) && await waitFor(async () => await w.locator('.nv-row.active', { hasText: 'Lecture 1' }).count() === 1));
+check('Save in the question writes the note, then closes its tab', await waitFor(() => (read(startFile) ?? '').includes('KEEP')) && await waitFor(async () => await noteTab('Start here').count() === 0));
+await w.locator('.nv-row', { hasText: 'Lecture 1' }).click();
+await w.waitForTimeout(300);
 // Closing the window with an unsaved note asks too (Cancel keeps the window).
 await w.locator('.nv-editor .cm-content').click();
 await w.keyboard.press('Control+End');

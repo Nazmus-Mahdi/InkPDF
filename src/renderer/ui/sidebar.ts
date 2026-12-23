@@ -27,6 +27,7 @@ export class Sidebar {
   notesQuery = '';
   notesKind: NoteKind = 'all';
   onJumpToNote: ((n: Note) => void) | null = null;
+  onNotesToNote: (() => void) | null = null;
   onExportNotes: (() => void) | null = null;
   /** Your own bookmarks (Ctrl+D), shown above the document outline and on the thumbnails. */
   bookmarksSource: (() => Bookmark[]) | null = null;
@@ -114,6 +115,7 @@ export class Sidebar {
       return;
     }
     const exportBtn = h('button', { type: 'button', class: 'btn small', title: 'Save the list as a Markdown file', onclick: () => this.onExportNotes?.() }, icon('export', 14), 'Export…');
+    const noteBtn = h('button', { type: 'button', class: 'btn small', title: 'Put your highlights and comments in a note, with links back to them', onclick: () => this.onNotesToNote?.() }, icon('newNote', 14), 'To a note…');
     const list = h('div', { class: 'notes', role: 'list' });
     let page = -1;
     for (const n of notes) {
@@ -150,7 +152,7 @@ export class Sidebar {
     };
     search.addEventListener('input', apply);
     kind.addEventListener('change', apply);
-    this.body.append(h('div', { class: 'notes-head' }, count, exportBtn), h('div', { class: 'notes-filter' }, search, kind), list);
+    this.body.append(h('div', { class: 'notes-head' }, count, noteBtn, exportBtn), h('div', { class: 'notes-filter' }, search, kind), list);
     apply();
     this.body.scrollTop = scroll;
   }
@@ -417,7 +419,7 @@ function noteIcon(n: Note): string {
   switch (n.kind) {
     case 'ink': return 'pen';
     case 'highlight':
-    case 'texthl': return 'highlighter';
+    case 'texthl': return n.label === 'Underline' ? 'underline' : n.label === 'Strike-through' ? 'strike' : 'highlighter';
     case 'text': return 'text';
     case 'equation': return 'equation';
     case 'graph': return 'graph';

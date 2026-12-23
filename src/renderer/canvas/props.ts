@@ -29,6 +29,10 @@ declare module 'fabric' {
     locked?: boolean;
     /** The text of a sticky-note comment. */
     note?: string;
+    /** Marked words that are underlined or struck through, not highlighted. */
+    mark?: 'underline' | 'strike';
+    /** The boxes of those words, one a line ([left, top, right, bottom], as in the path): the drawn line is thinner. */
+    lines?: number[][];
     /** A measurement: its points (flat x, y), whether it is an area, and the value shown. */
     measure?: { pts: number[]; closed: boolean; label: string };
     /** A recording this object belongs to, and the moment in it (ms): ink written while recording, or a voice note. */
@@ -42,12 +46,14 @@ declare module 'fabric' {
     graph?: GraphConfig;
     locked?: boolean;
     note?: string;
+    mark?: 'underline' | 'strike';
+    lines?: number[][];
     measure?: { pts: number[]; closed: boolean; label: string };
     audio?: { clip: string; t: number };
   }
 }
 
-FabricObject.customProperties = ['id', 'kind', 'ink', 'eq', 'graph', 'locked', 'note', 'measure', 'audio'];
+FabricObject.customProperties = ['id', 'kind', 'ink', 'eq', 'graph', 'locked', 'note', 'mark', 'lines', 'measure', 'audio'];
 
 /** Applies or clears the lock flags that stop an object from being transformed. */
 export function applyLock(o: FabricObject, locked: boolean) {

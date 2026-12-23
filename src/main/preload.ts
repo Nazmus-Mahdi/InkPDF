@@ -56,7 +56,8 @@ const api = {
     pick: (): Promise<VaultInfo | null> => ipcRenderer.invoke('vault:pick'),
     create: (name: string): Promise<Res<VaultInfo | null>> => ipcRenderer.invoke('vault:create', name),
     openRecent: (p: string): Promise<VaultInfo | null> => ipcRenderer.invoke('vault:open-recent', p),
-    recent: (): Promise<{ path: string; name: string; dir: string; opened: number }[]> => ipcRenderer.invoke('vault:recent'),
+    /** Notes folders opened before, then Obsidian's vaults that weren't. */
+    recent: (): Promise<{ path: string; name: string; dir: string; opened: number; obsidian: boolean }[]> => ipcRenderer.invoke('vault:recent'),
     removeRecent: (p: string) => ipcRenderer.invoke('vault:remove-recent', p),
     list: (root: string): Promise<VaultEntry[]> => ipcRenderer.invoke('vault:list', root),
     readNotes: (root: string): Promise<{ path: string; text: string; mtime: number }[]> => ipcRenderer.invoke('vault:read-notes', root),
@@ -73,6 +74,8 @@ const api = {
     readLooks: (root: string): Promise<unknown> => ipcRenderer.invoke('vault:read-looks', root),
     writeLooks: (root: string, looks: unknown): Promise<Res<boolean>> => ipcRenderer.invoke('vault:write-looks', root, looks),
     show: (p: string) => ipcRenderer.invoke('vault:show', p),
+    settings: (root: string): Promise<import('./obsidian').VaultSettings> => ipcRenderer.invoke('vault:settings', root),
+    openOutside: (p: string): Promise<Res<boolean>> => ipcRenderer.invoke('vault:open-outside', p),
   },
   on: (channel: 'app:open-file' | 'app:close-request' | 'app:theme' | 'app:fullscreen' | 'vault:changed', fn: (...args: any[]) => void) => {
     const h = (_e: unknown, ...args: any[]) => fn(...args);

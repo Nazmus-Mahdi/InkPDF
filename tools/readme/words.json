@@ -1,150 +1,171 @@
 {
- "goodfit": {
-  "t": "good fit!"
- },
- "lowbank": {
-  "t": "lowest bank"
- },
- "check": {
-  "t": "check 2022 data"
- },
- "ask": {
-  "t": "ask about this"
- },
- "peak": {
-  "t": "peak: 24 July"
- },
- "otsu": {
-  "t": "Otsu threshold"
- },
- "steps1": {
-  "t": "1. histogram"
- },
- "steps2": {
-  "t": "2. try every value"
- },
- "steps3": {
-  "t": "3. keep the best"
- },
- "water": {
-  "t": "water"
- },
- "land": {
-  "t": "land"
- },
- "area": {
-  "t": "A = w x h"
- },
- "note": {
-  "t": "field notes"
- },
- "monsoon": {
-  "t": "monsoon"
- },
- "sluice": {
-  "t": "sluice gate"
- },
- "idea": {
-  "t": "idea"
- },
- "rain": {
-  "t": "rain"
- },
- "river": {
-  "t": "river"
- },
- "fields": {
-  "t": "fields"
- },
- "nextpage": {
-  "t": "more on the next page"
- },
- "sign": {
-  "t": "A. Rahman",
-  "f": "brad"
- },
- "l1": {
-  "t": "How Otsu finds the water"
- },
- "l2": {
-  "t": "1. count the pixels of every value"
- },
- "l3": {
-  "t": "2. try each value as a border"
- },
- "l4": {
-  "t": "3. keep the one that splits best"
- },
- "l5": {
-  "t": "dark hill = land, small hill = water"
- },
- "l6": {
-  "t": "border at -0.02"
- },
- "l7": {
-  "t": "so everything above it is water"
- },
- "l8": {
-  "t": "next: the same for August"
- },
- "askdem": {
-  "t": "ask about the DEM"
- },
- "send": {
-  "t": "send maps to Karim"
- },
- "lec1": {
-  "t": "peak comes 2 days late"
- },
- "lec2": {
-  "t": "because the fields fill first"
- },
- "bank": {
-  "t": "bank"
- },
- "wl": {
-  "t": "water level"
- },
- "bed": {
-  "t": "river bed"
- },
- "gauge": {
-  "t": "gauge here?"
- },
- "q": {
-  "t": "Q = v A"
- },
- "flow": {
-  "t": "flow"
- },
- "steep": {
-  "t": "steep side"
- },
- "deep": {
-  "t": "6 m deep"
- },
- "vel": {
-  "t": "speed"
- },
- "ar": {
-  "t": "area"
- },
- "dis": {
-  "t": "flow"
- },
- "qva": {
-  "t": "Q = v x A"
- },
- "m1": {
-  "t": "water comes from the east"
- },
- "m2": {
-  "t": "and stays till October"
- },
- "b1": {
-  "t": "August: border at 0.03"
- },
- "b2": {
-  "t": "so more water, as expected"
- }
+  "goodfit": {
+    "t": "good fit!"
+  },
+  "lowbank": {
+    "t": "lowest bank"
+  },
+  "check": {
+    "t": "check 2022 data"
+  },
+  "ask": {
+    "t": "ask about this"
+  },
+  "peak": {
+    "t": "peak: 24 July"
+  },
+  "otsu": {
+    "t": "Otsu threshold"
+  },
+  "steps1": {
+    "t": "1. histogram"
+  },
+  "steps2": {
+    "t": "2. try every value"
+  },
+  "steps3": {
+    "t": "3. keep the best"
+  },
+  "water": {
+    "t": "water"
+  },
+  "land": {
+    "t": "land"
+  },
+  "area": {
+    "t": "A = w x h"
+  },
+  "note": {
+    "t": "field notes"
+  },
+  "monsoon": {
+    "t": "monsoon"
+  },
+  "sluice": {
+    "t": "sluice gate"
+  },
+  "idea": {
+    "t": "idea"
+  },
+  "rain": {
+    "t": "rain"
+  },
+  "river": {
+    "t": "river"
+  },
+  "fields": {
+    "t": "fields"
+  },
+  "nextpage": {
+    "t": "more on the next page"
+  },
+  "sign": {
+    "t": "A. Rahman",
+    "f": "brad"
+  },
+  "l1": {
+    "t": "How Otsu finds the water"
+  },
+  "l2": {
+    "t": "1. sort all the values"
+  },
+  "l3": {
+    "t": "2. try each value as a border"
+  },
+  "l4": {
+    "t": "3. keep the one that splits best"
+  },
+  "l5": {
+    "t": "dark hill = land, small hill = water"
+  },
+  "l6": {
+    "t": "border at -0.02"
+  },
+  "l7": {
+    "t": "so everything above it is water"
+  },
+  "l8": {
+    "t": "next: the same for August"
+  },
+  "askdem": {
+    "t": "ask about the DEM"
+  },
+  "send": {
+    "t": "send maps to Karim"
+  },
+  "lec1": {
+    "t": "peak comes 2 days late"
+  },
+  "lec2": {
+    "t": "because the fields fill first"
+  },
+  "bank": {
+    "t": "bank"
+  },
+  "wl": {
+    "t": "water level"
+  },
+  "bed": {
+    "t": "river bed"
+  },
+  "gauge": {
+    "t": "gauge here?"
+  },
+  "q": {
+    "t": "Q = v A"
+  },
+  "flow": {
+    "t": "flow"
+  },
+  "steep": {
+    "t": "steep side"
+  },
+  "deep": {
+    "t": "6 m deep"
+  },
+  "vel": {
+    "t": "speed"
+  },
+  "ar": {
+    "t": "area"
+  },
+  "dis": {
+    "t": "flow"
+  },
+  "qva": {
+    "t": "Q = v x A"
+  },
+  "m1": {
+    "t": "water comes from the east"
+  },
+  "m2": {
+    "t": "and stays till October"
+  },
+  "b1": {
+    "t": "August: border at 0.03"
+  },
+  "b2": {
+    "t": "so more water, as expected"
+  },
+  "east": {
+    "t": "so warn the east bank early"
+  },
+  "wrong": {
+    "t": "wrong number"
+  },
+  "again": {
+    "t": "check gauge B again"
+  },
+  "may": {
+    "t": "dry till May"
+  },
+  "boats": {
+    "t": "boats, not buses"
+  },
+  "rice": {
+    "t": "rice, once a year"
+  },
+  "why": {
+    "t": "why so late?"
+  }
 }

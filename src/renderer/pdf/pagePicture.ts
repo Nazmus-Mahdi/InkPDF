@@ -1,4 +1,5 @@
 // A whole page as a PNG picture, with or without the annotations (Save pages as pictures).
+import { pngOf } from './png';
 import { FabricImage, StaticCanvas, util, type FabricObject } from 'fabric';
 import type { PDFPageProxy } from 'pdfjs-dist';
 
@@ -35,7 +36,7 @@ export async function pagePng(page: PDFPageProxy, objects: string[] | undefined,
     for (const o of objs) sc.add(o);
     sc.renderAll();
   }
-  const blob = await new Promise<Blob | null>(res => pic.toBlob(res, 'image/png'));
+  const blob = await pngOf(pic);
   void sc?.dispose();
   if (!blob) throw new Error('The picture could not be made.');
   return new Uint8Array(await blob.arrayBuffer());

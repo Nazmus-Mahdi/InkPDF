@@ -1,5 +1,72 @@
 # Changelog
 
+## 1.5.0
+
+For those who leave Obsidian: the same notes, without setting anything up.
+
+New in notes:
+- **Your Obsidian vaults are listed** on the start screen, under the Notes button and at the bottom of the file list. They open where they are; nothing is copied, and Obsidian can go on using them.
+- **Obsidian's settings are followed:** the folder for new notes and for pictures, daily notes (folder, name, template) and the templates folder. The first time, the notes open in Obsidian's tabs open here too.
+- **Notes open in tabs.** A note with changes keeps its tab when you open another, so nothing is asked in between. Each tab has its own place and Undo. Ctrl+click or the middle button opens a new tab, Ctrl+T, Ctrl+W, Ctrl+Tab and Ctrl+Shift+T work as in a browser, and tabs can be dragged. They are there again next time.
+- **Parts of PDFs show as pictures** (`![[paper.pdf#page=5&rect=…]]`, as the Obsidian plugin PDF++ writes them), with a link to the place. Links with `rect`, `search` and `annotation` open the right page.
+- **Other files in the folder open:** code and text to read, sound and video to play, Word, Excel and the like in their own program.
+- Underline (Ctrl+U), and Undo and Redo buttons in the toolbar.
+
+New in PDFs:
+- **A new laser:** a white-hot line with a soft glow and a tail that thins as it fades, also right on dark pages. **You set how long it stays** (0.5 to 10 seconds), how thick it is and its colour, in a small bar while the laser is on. “Wait until I stop drawing” keeps everything until you are done.
+
+Fixed:
+- An empty `tags:` line made the next property a tag.
+- The outline showed `**` and `[[ ]]` of headings, and links to PDFs showed their numbers.
+- Pictures made from a page (copying an area, printing, saving equations and graphs) could take seconds while the window was busy or behind others.
+- A note's name that was still being typed could be lost when another note was opened.
+- Words typed right under a quote made with Q became part of the quote.
+- A comment picked in the notes list the moment the list opened didn't show its text.
+- Read aloud ran a title into the line below it in PDFs made by Word or a browser, and stopped after initials (“A. Rahman”) and heading numbers.
+
+## 1.4.0
+
+(Never published on its own: these changes go out in 1.5.0.)
+
+What was learned from Obsidian, Acrobat, GoodNotes, Drawboard PDF, Zotero, Excalidraw and others is in [docs/COMPARISON.md](docs/COMPARISON.md).
+
+New in PDFs:
+- **Add to a note (Q).** Selected words go to a note beside the PDF as a quote, with a link that jumps back to exactly those words. Also from a highlight's card, by right-click, and by dragging. **Put my highlights in a note** does it for all marks.
+- **Underline (U) and strike through (X)** selected words, saved as standard PDF marks.
+- **Dashed and dotted lines**, and arrows at both ends.
+- **Things can be dragged to another page.** One Undo takes them back.
+- **A double-click while reading** opens a text box, shape, picture, equation or graph to change it.
+- **Test myself on my highlights:** they are covered until clicked. Nothing of it is saved.
+- **Read aloud** with Windows' own voices, and **Auto-scroll**. Space pauses both, Esc ends them.
+- **Add writing space** on the right of or below the pages. What you drew stays in place.
+- **New papers:** Cornell notes, millimetre, music, isometric.
+- **Search commands (Ctrl+Shift+P)**, also by the words other apps use.
+- **Ctrl+Shift+T** opens the last closed tab again; the start screen brings back the PDFs of last time.
+
+New in notes:
+- **/** adds headings, lists, tables, boxes, equations, drawings, templates, dates and more.
+- **Callouts, footnotes, %%comments%% and embedded notes** as in Obsidian: while writing, in the reading view and in exported PDFs.
+- **Previews** of notes when the pointer rests on a link, and a **graph of notes**.
+- **Templates** with `{{title}}`, `{{date}}` and `{{time}}`; one called Daily is used for today's note.
+- **Pasted web pages and Word text keep their formatting.** Ctrl+Shift+V pastes the plain words.
+- **Find unused pictures** moves pictures no note shows to the Recycle Bin.
+- Ctrl+K (web link), Ctrl+H (replace), Ctrl+P (search commands); a sign like `*` typed over selected words goes around them.
+
+Fixed:
+- **A PDF opened from Explorer while notes were on screen opened behind them**, and nothing seemed to happen. Now it shows. A PDF dropped on a note is linked there; dropped beside it, it opens.
+- Highlights lost their words in the notes list after their page was turned.
+- Turning an empty line into a heading or list left the cursor in front of the mark.
+- Tab in running text moved the whole line.
+- Closing split view while it was loading logged an error.
+
+## 1.3.1
+
+(Never published on its own: these changes go out in 1.5.0.)
+
+Fixed:
+- **A highlight covers exactly the words you select.** In the middle of a line it could stop or start a letter off, and more on some PDFs. The same goes for selected text, covers and the marks of Find.
+- The notes list shows highlighted words in full.
+
 ## 1.3.0
 
 New:

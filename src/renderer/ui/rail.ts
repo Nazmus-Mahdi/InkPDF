@@ -5,7 +5,8 @@
 import type { FabricObject } from 'fabric';
 import type { Annotations } from '../canvas/annotations';
 import { COMMENT_COLORS } from '../canvas/tools/comment';
-import { HIGHLIGHT_COLORS, INK_COLORS, LASER_COLORS, saveToolSettings, toolSettings, type ShapeKind } from '../canvas/settings';
+import { LASER_SIZE, LASER_TIME, laserPreview } from '../canvas/laserTrail';
+import { HIGHLIGHT_COLORS, INK_COLORS, LASER_COLORS, LINE_COLORS, saveToolSettings, toolSettings, type DashStyle, type ShapeKind } from '../canvas/settings';
 import type { ToolName } from '../canvas/tool';
 import { clear, h, icon } from './dom';
 import { closedByPress, onlyCloses } from './overlay';
@@ -27,6 +28,8 @@ export interface RailActions {
   activate(tool: ToolName): void;
   /** Measure: set the scale from a line of known length, or type it. */
   measureScale(how: 'line' | 'type' | 'paper'): void;
+  /** The laser's colour or time changed. */
+  laserChanged(): void;
 }
 
 const TOOLS: { name: ToolName; icon: string; label: string; key: string }[] = [
@@ -46,10 +49,13 @@ const TOOLS: { name: ToolName; icon: string; label: string; key: string }[] = [
 const SHAPES: { kind: ShapeKind; icon: string; label: string }[] = [
   { kind: 'line', icon: 'line', label: 'Line' },
   { kind: 'arrow', icon: 'arrow', label: 'Arrow' },
+  { kind: 'arrow2', icon: 'arrow2', label: 'Arrow at both ends' },
   { kind: 'rect', icon: 'rect', label: 'Rectangle' },
   { kind: 'ellipse', icon: 'ellipse', label: 'Ellipse' },
   { kind: 'triangle', icon: 'triangle', label: 'Triangle' },
 ];
+
+const DASHES: [DashStyle, string][] = [['solid', 'Solid line'], ['dash', 'Dashed line'], ['dot', 'Dotted line']];
 
 type RailState = 'hidden' | 'peek' | 'active';
 
@@ -348,6 +354,8 @@ export class Rail {
     if (this.flyoutFor) this.renderFlyout();
   }
 
+  get optionsOpen() { return !!this.flyoutFor; }
+
   closeFlyout() {
     this.flyoutFor = null;
     this.flyoutAnchor = null;
@@ -439,6 +447,9 @@ export class Rail {
           section('Shape', kinds),
           section('Colour', colorGrid(INK_COLORS, s.color, c => { s.color = c; rerender(); })),
           section('Line width', slider(0.5, 12, 0.5, s.size, v => { s.size = v; saveToolSettings(); }, v => v.toFixed(1) + ' pt')),
+          section('Line style', h('div', { class: 'kinds dashes' }, ...DASHES.map(([id, label]) => h('button', {
+            type: 'button', class: 'kind' + (s.dash === id ? ' on' : ''), title: label, 'aria-label': label, onclick: () => { s.dash = id; rerender(); },
+          }, h('span', { class: 'line-style ' + id }))))),
           switchRow('Fill shape', s.fill, v => { s.fill = v; saveToolSettings(); }),
           switchRow('Snap to corners', s.snap, v => { s.snap = v; saveToolSettings(); }),
         );
@@ -459,8 +470,12 @@ export class Rail {
       case 'laser': {
         const s = toolSettings.laser;
         el.append(
-          section('Colour', colorGrid(LASER_COLORS, s.color, c => { s.color = c; rerender(); })),
-          h('div', { class: 'fly-note' }, 'Press and move to point. The trail fades by itself and is not saved.'),
+          laserPreview(() => s),
+          section('Colour', colorGrid(LASER_COLORS, s.color, c => { s.color = c; rerender(); this.actions.laserChanged(); })),
+          section('Fades after', slider(LASER_TIME.min, LASER_TIME.max, LASER_TIME.step, s.time, v => { s.time = v; saveToolSettings(); this.actions.laserChanged(); }, v => v.toFixed(1) + ' s')),
+          section('Thickness', slider(LASER_SIZE.min, LASER_SIZE.max, LASER_SIZE.step, s.size, v => { s.size = v; saveToolSettings(); this.ann.setTool('laser'); }, v => v + ' px')),
+          switchRow('Wait until I stop drawing', s.wait, v => { s.wait = v; saveToolSettings(); this.actions.laserChanged(); }),
+          h('div', { class: 'fly-note' }, 'Press and move to point. Nothing is saved on the page.'),
         );
         break;
       }
@@ -539,8 +554,9 @@ export class Rail {
     if (recolorable.length) {
       const cur = colorOf(recolorable[0]);
       const hl = recolorable.every(o => o.kind === 'highlight' || o.kind === 'texthl');
+      const thin = hl && recolorable.every(o => o.mark);
       const btn = h('button', { type: 'button', class: 'sb', title: 'Colour', 'aria-label': 'Colour' }, h('span', { class: 'cdot', style: { '--c': cur } as any }));
-      btn.addEventListener('click', () => palettePopover(btn, hl ? HIGHLIGHT_COLORS : INK_COLORS, cur, c => this.ann.recolor(c)));
+      btn.addEventListener('click', () => palettePopover(btn, thin ? LINE_COLORS : hl ? HIGHLIGHT_COLORS : INK_COLORS, cur, c => this.ann.recolor(c)));
       bar.append(btn, h('div', { class: 'vsep' }));
     }
     if (sel.every(o => o.kind === 'text')) {

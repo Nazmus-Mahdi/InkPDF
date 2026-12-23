@@ -183,6 +183,13 @@ function lines(view: EditorView) {
   return [...out.values()];
 }
 
+/** Changes at the start of lines. A cursor there stays in front of the text, behind the new mark. */
+function dispatchBefore(view: EditorView, changes: ChangeSpec[]) {
+  const set = view.state.changes(changes);
+  view.dispatch({ changes: set, selection: view.state.selection.map(set, 1) });
+  view.focus();
+}
+
 /** Sets the selected lines' heading level (0 = normal text). */
 export function setHeading(view: EditorView, level: number) {
   const changes: ChangeSpec[] = [];
@@ -191,8 +198,7 @@ export function setHeading(view: EditorView, level: number) {
     const cur = m ? m[0].length : 0;
     changes.push({ from: l.from, to: l.from + cur, insert: level ? '#'.repeat(level) + ' ' : '' });
   }
-  view.dispatch({ changes });
-  view.focus();
+  dispatchBefore(view, changes);
 }
 
 const LIST = /^(\s*)(?:[-*+] \[[ xX]\] |[-*+] |\d+[.)] |> )/;
@@ -209,8 +215,7 @@ export function setLinePrefix(view: EditorView, kind: 'bullet' | 'number' | 'tas
     const end = m ? m[0].length : indent;
     return { from: l.from + indent, to: l.from + end, insert: all ? '' : want(i) };
   });
-  view.dispatch({ changes });
-  view.focus();
+  dispatchBefore(view, changes);
 }
 
 /** Wraps the selection in inline HTML (colour, size, coloured highlight), replacing the same kind of wrapper. */
@@ -256,6 +261,7 @@ export function formatAt(state: EditorState): Set<string> {
     if (s && at > s.from && at < s.to) on.add(name);
   }
   const t = line.text;
+  for (const m of t.matchAll(/<u>(.*?)<\/u>/gi)) if (at > m.index! && at < m.index! + m[0].length) on.add('underline');
   if (/^#{1,6}\s/.test(t)) on.add('heading');
   if (/^\s*[-*+] \[[ xX]\] /.test(t)) on.add('task');
   else if (/^\s*[-*+] /.test(t)) on.add('bullet');

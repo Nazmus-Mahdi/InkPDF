@@ -9,6 +9,10 @@ export interface MenuItem {
   danger?: boolean;
   disabled?: boolean;
   separator?: boolean;
+  /** A menu inside this one. */
+  sub?: () => MenuItem[];
+  /** Other words for it, for the command search. */
+  words?: string;
   action?: () => void;
 }
 
@@ -54,12 +58,13 @@ export function showMenu(anchor: HTMLElement | { x: number; y: number }, items: 
         type: 'button',
         onclick: () => {
           closeMenu();
-          it.action?.();
+          if (it.sub) showMenu(anchor, it.sub());
+          else it.action?.();
         },
       },
       h('span', { class: 'mi' }, it.checked ? '✓' : it.icon ? icon(it.icon, 15) : ''),
       h('span', { class: 'ml' }, it.label ?? ''),
-      it.hint ? h('span', { class: 'mh' }, it.hint) : null,
+      it.hint || it.sub ? h('span', { class: 'mh' }, it.hint ?? '›') : null,
     );
     menu.append(b);
   }

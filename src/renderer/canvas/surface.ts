@@ -13,6 +13,11 @@ export interface Surface {
   /** Top canvas context transformed to scene coordinates; call ctx.restore() after drawing. */
   topContext(): CanvasRenderingContext2D;
   clearTop(): void;
+  /** The same on a canvas of its own, which the filter of dark pages leaves alone: light looks like light there. */
+  glowContext(): CanvasRenderingContext2D;
+  clearGlow(): void;
+  /** Are the page's colours turned round (dark pages)? */
+  readonly inverted: boolean;
   /** Copies the scene rectangle as a picture (the snip tool). */
   capture?(rect: { x: number; y: number; w: number; h: number }): void;
   /** Opens the editor for an object just made (a new sticky note). */

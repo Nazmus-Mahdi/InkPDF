@@ -65,8 +65,13 @@ await section('drawing', async () => {
   const tall = await w.locator('.dp-sheet').boundingBox();
   check('dragging the bottom edge makes the box taller', tall.height > box.height + 80, `${box.height} -> ${tall.height}`);
 
-  // Leaving with an unsaved drawing asks; Don't save puts the file's drawing back.
+  // Closing a note with an unsaved drawing asks; Don't save puts the file's drawing back.
   await w.locator('.nv-row', { hasText: 'Other' }).click();
+  await w.waitForTimeout(200);
+  await w.locator('.nv-main .tab', { hasText: 'Lab' }).click();
+  await w.waitForTimeout(300);
+  check('a drawing that isn’t saved is still there after a look at another note', await w.evaluate(() => document.querySelector('.nv-status').textContent === 'Not saved' && document.querySelectorAll('.dp-sheet g path').length === 2 && document.querySelector('.dp-sheet').getAttribute('viewBox') !== '0 0 720 280'));
+  await w.keyboard.press('Control+w');
   await w.waitForSelector('dialog[open]');
   await w.locator('dialog[open] .btn', { hasText: 'Don’t save' }).click();
   await w.waitForTimeout(400);
@@ -214,18 +219,24 @@ await section('split', async () => {
   await w.locator('.notes-btn').click();
   await w.waitForTimeout(400);
   check('the full notes view and the split show the same note', inWs === 'Reading' && await w.locator('.split-note > .nv-main').count() === 1, String(inWs));
-  // Switch to another note; unsaved changes ask first.
+  // Switch to another note: the one with changes stays open in a tab.
   await w.locator('.split-note .cm-content').click();
   await w.keyboard.press('Control+End');
   await w.keyboard.type('draft');
   await w.locator('.split-name').click();
   await w.locator('.menu .item', { hasText: 'Another note…' }).click();
   await w.locator('.qs-row', { hasText: 'Second' }).click();
-  await w.waitForSelector('dialog[open] .btn.primary');
-  const q = await w.locator('dialog[open] h2').last().textContent();
-  await w.locator('dialog[open] .btn.primary').last().click();
   await waitFor(async () => (await w.locator('.split-name span').textContent()) === 'Second');
-  check('changing the note asks about unsaved changes first', q === 'Save changes to Reading?' && read(note).includes('draft') && (await w.locator('.split-name span').textContent()) === 'Second', q);
+  const two = await w.locator('.split-note .tab').allTextContents();
+  await w.locator('.split-note .tab', { hasText: 'Reading' }).click();
+  await w.waitForTimeout(300);
+  const back = await w.locator('.split-note .cm-content').textContent();
+  await w.locator('.split-note .cm-content').click();
+  await w.keyboard.press('Control+s');
+  await waitFor(() => read(note).includes('draft'));
+  check('changing the note keeps the one with changes in a tab', two.join() === 'Reading,Second' && back.includes('draft') && read(note).includes('draft'), JSON.stringify([two, back]));
+  await w.locator('.split-note .tab', { hasText: 'Second' }).click();
+  await w.waitForTimeout(300);
   // Closing the split keeps unsaved text and says so.
   await w.locator('.split-note .cm-content').click();
   await w.keyboard.press('Control+End');

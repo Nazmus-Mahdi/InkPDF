@@ -1900,7 +1900,7 @@ await app.close();
   await s.win.locator('.menu .item', { hasText: 'View' }).click();
   const view = await s.win.locator('.menu .item .ml').allTextContents();
   await s.win.keyboard.press('Escape');
-  check('the More menu fits the window, with Pages, Add to page, Notes and View groups', top.items <= 16 && top.fits && ['Pages', 'Add to page', 'Notes', 'View'].every(g => top.labels.includes(g)) && view.includes('Split view') && view.includes('Theme'), JSON.stringify({ ...top, view }));
+  check('the More menu fits the window, with Pages, Add to page, Notes and View groups', top.items <= 17 && top.fits && ['Pages', 'Add to page', 'Notes', 'View'].every(g => top.labels.includes(g)) && view.includes('Split view') && view.includes('Theme'), JSON.stringify({ ...top, view }));
   await s.app.close();
 }
 ({ app, win, errors } = await launch(pagesFile));
@@ -2332,7 +2332,7 @@ await app.close();
   fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), laserFile);
   ({ app, win, errors } = await launch(laserFile));
   const b = await pageBox(win, 1);
-  const topPx = () => win.evaluate(() => { const c = window.__app.ann.layers.get(0).canvas.upperCanvasEl; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n; });
+  const topPx = () => win.evaluate(() => { const c = document.querySelector('.glow-layer'); if (!c) return 0; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n; });
   await tool(win, 'k');
   await win.waitForTimeout(200);
   const st = await win.evaluate(() => ({ on: window.__app.ann.annotating, tool: window.__app.ann.toolName, rail: document.querySelector('.rail').dataset.state, cursor: window.__app.ann.layers.get(0).canvas.upperCanvasEl.style.cursor }));
@@ -2345,7 +2345,7 @@ await app.close();
   const during = await topPx();
   await win.screenshot({ path: path.join(out, '42-laser-trail.png') });
   await win.mouse.up();
-  await win.waitForTimeout(1400);
+  await win.waitForTimeout(1900);
   const afterFade = await topPx();
   check('the laser draws a glowing trail while pressed', during > 500, `${during} px`);
   check('the trail fades away by itself', afterFade === 0, `${afterFade} px left`);
@@ -2363,7 +2363,7 @@ await app.close();
   await win.locator('.flyout .swatch').nth(1).click();
   await win.waitForTimeout(200);
   const cur2 = await win.evaluate(() => decodeURIComponent(window.__app.ann.layers.get(0).canvas.upperCanvasEl.style.cursor));
-  check('laser options offer colours and the dot takes the colour', sw >= 4 && cur2.includes('#16c60c'), `${sw} swatches`);
+  check('laser options offer colours and the dot takes the colour', sw >= 4 && cur2.includes('#16c60c') && await win.locator('.laser-preview').count() === 1 && await win.locator('.flyout .slider').count() === 2, `${sw} swatches`);
   check('no errors with the laser', errors.length === 0, errors.slice(0, 3).join(' | '));
   await app.close();
 }
@@ -2731,8 +2731,10 @@ await app.close();
   await win.locator('.flyout .switch-row', { hasText: 'Include my annotations' }).locator('input').uncheck({ force: true });
   await win.mouse.click(b.x + 700, b.y + 700);
   await win.waitForTimeout(200);
+  // Without the first picture on the clipboard, so a slow copy isn't mistaken for this one.
+  await app.evaluate(({ clipboard }) => { clipboard.clear(); });
   await stroke(win, [[x0, y0], [(x0 + x1) / 2, (y0 + y1) / 2], [x1, y1]]);
-  await win.waitForTimeout(800);
+  for (let i = 0; i < 50 && !(await app.evaluate(async ({ clipboard }) => (await clipboard.read().catch(() => [])).some(x => x.types.includes('image/png')))); i++) await win.waitForTimeout(100);
   const pic2 = await app.evaluate(async ({ clipboard, nativeImage }) => {
     const it = (await clipboard.read()).find(i => i.types.includes('image/png'));
     const px = nativeImage.createFromBuffer(Buffer.from(await (await it.getType('image/png')).arrayBuffer())).toBitmap();

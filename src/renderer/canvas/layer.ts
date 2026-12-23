@@ -2,7 +2,7 @@
 // Scene units are PDF points in the page's unrotated-by-the-user viewport at scale 1
 // (the page's own /Rotate and crop box are applied), so stored objects do not depend
 // on zoom or on view rotation.
-import { ActiveSelection, Canvas, util, type FabricObject, type TMat2D } from 'fabric';
+import { Point, ActiveSelection, Canvas, util, type FabricObject, type TMat2D } from 'fabric';
 import { AligningGuidelines } from 'fabric/extensions';
 import { uid } from '../core/util';
 import { applyLock } from './props';
@@ -51,6 +51,8 @@ export interface LayerHost {
   readonly spaceDown: boolean;
   onCommit(layer: PageLayer, before: string[], after: string[]): void;
   onSelection(layer: PageLayer): void;
+  /** The selection is being dragged, or was let go (`done`). */
+  onDrag(layer: PageLayer, e: { clientX: number; clientY: number }, done: boolean): void;
   onEdit(layer: PageLayer, obj: FabricObject): void;
   onCapture(layer: PageLayer, rect: { x: number; y: number; w: number; h: number }): void;
   /** A voice note is to be recorded at this scene point. */
@@ -270,10 +272,11 @@ export class PageLayer implements Surface {
       if (isIcon(target)) target.hoverCursor = 'pointer';
       target.set({ borderColor: '#0f6cbd', cornerColor: '#ffffff', cornerStrokeColor: '#0f6cbd', cornerStyle: 'circle', transparentCorners: false, cornerSize: 9, borderScaleFactor: 1.2 });
     });
-    c.on('object:modified', ({ target }) => {
+    c.on('object:modified', ({ target, action, e }: any) => {
       this.invalidate(target);
       this.commit();
       this.host.onSelection(this);
+      if (action === 'drag' && e && 'clientX' in e) void this.host.onDrag(this, e, true);
     });
     c.on('text:changed', ({ target }) => this.invalidate(target));
     c.on('text:editing:exited', ({ target }) => {
@@ -285,7 +288,7 @@ export class PageLayer implements Surface {
     c.on('selection:created', sel);
     c.on('selection:updated', sel);
     c.on('selection:cleared', sel);
-    c.on('object:moving', sel);
+    c.on('object:moving', ({ e }: any) => { sel(); if (e && 'clientX' in e) void this.host.onDrag(this, e, false); });
     c.on('object:scaling', sel);
     c.on('object:rotating', sel);
     c.on('mouse:dblclick', ({ target }) => {
@@ -533,6 +536,28 @@ export class PageLayer implements Surface {
     this.canvas.clearContext(this.canvas.contextTop);
   }
 
+  private glow: HTMLCanvasElement | null = null;
+  glowContext(): CanvasRenderingContext2D {
+    const up = this.canvas.upperCanvasEl;
+    this.glow ??= Object.assign(document.createElement('canvas'), { className: 'glow-layer' });
+    if (this.glow.previousSibling !== this.el) this.el.after(this.glow);
+    if (this.glow.width !== up.width || this.glow.height !== up.height) Object.assign(this.glow, { width: up.width, height: up.height });
+    const ctx = this.glow.getContext('2d')!, k = up.width / this.canvas.getWidth();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, up.width, up.height);
+    ctx.save();
+    ctx.scale(k, k);
+    ctx.transform(...this.canvas.viewportTransform);
+    return ctx;
+  }
+
+  clearGlow() {
+    this.glow?.remove();
+    this.glow = null;
+  }
+
+  get inverted() { return getComputedStyle(this.el).filter.includes('invert'); }
+
   // ---------------------------------------------------------------- commands
 
   selected(): FabricObject[] {
@@ -576,6 +601,18 @@ export class PageLayer implements Surface {
       c.requestRenderAll();
       this.commit();
     }
+  }
+
+  /** Adds saved objects with their middles at these scene points, and selects them. */
+  async insertAt(data: string[], at: { x: number; y: number }[]) {
+    const objs = await util.enlivenObjects<FabricObject>(data.map(s => JSON.parse(s))), c = this.canvas;
+    objs.forEach((o, i) => o.setPositionByOrigin(new Point(at[i].x, at[i].y), 'center', 'center'));
+    c.discardActiveObject();
+    c.add(...objs);
+    c.setActiveObject(objs.length > 1 ? new ActiveSelection(objs, { canvas: c }) : objs[0]);
+    c.requestRenderAll();
+    this.commit();
+    this.host.onSelection(this);
   }
 
   selectionData(): string[] {

@@ -7,16 +7,20 @@ import { invert, mul, PageLayer, type LayerHost, type Mat } from './layer';
 import { toolSettings } from './settings';
 import { inkScenePoints } from './tools/ink';
 import { iconAt, iconTip } from './icons';
-import { isCover, makeTextHighlight, mergeLines, onHighlight, selectedTextRects, togglePeek, type Box } from './textHighlight';
+import { isCover, isPeeking, isQuizMark, makeTextHighlight, mergeLines, onHighlight, selectedTextRects, setQuiz, togglePeek, type Box, type MarkStyle } from './textHighlight';
 import type { ToolName } from './tool';
 
 interface Step {
   page: number;
   before: string[];
   after: string[];
+  /** Another page changed by the same action (something dragged from one page to the next). */
+  also?: Step;
 }
 
 const LIMIT = 200;
+/** What a double-click while reading opens. Writing and marks lie over the text, where it selects a word. */
+const EDITABLE = new Set(['text', 'shape', 'image', 'equation', 'graph', 'measure']);
 const TEXT_SIZES = [6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 80];
 
 export class Annotations extends Emitter implements LayerHost {
@@ -59,6 +63,18 @@ export class Annotations extends Emitter implements LayerHost {
     let down = { x: 0, y: 0 }, waiting = false;
     el.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY }; }, true);
     el.addEventListener('click', e => { if (Math.hypot(e.clientX - down.x, e.clientY - down.y) <= 5) this.peekAt(e); });
+    // A double-click on something you added opens it to change, without looking for a tool first.
+    el.addEventListener('dblclick', e => {
+      if (this.annotating || !this.editTap || (e.target as HTMLElement).closest('a, .annotationLayer section')) return;
+      const l = this.layerAt(e.target as HTMLElement);
+      if (!l) return;
+      const p = l.toScene(e.clientX, e.clientY);
+      const o = l.canvas.getObjects().filter(x => EDITABLE.has(x.kind ?? '') && !x.locked && x.visible !== false).reverse().find(x => hitsObject(x, p, 4 / l.zoom));
+      if (!o) return;
+      e.preventDefault();
+      window.getSelection()?.removeAllRanges();
+      this.editTap(l, o);
+    });
     // Over a comment or voice note the pointer becomes a hand, and a tooltip says what it is.
     el.addEventListener('pointermove', e => {
       if (waiting || e.buttons || (this.annotating && !el.title)) return;
@@ -100,11 +116,15 @@ export class Annotations extends Emitter implements LayerHost {
       const sound = l.canvas.getObjects().filter(o => o.audio && o.visible !== false).reverse().find(o => hitsObject(o, p, 6 / l.zoom));
       if (sound && this.audioTap(sound)) return;
     }
-    const hit = l.canvas.getObjects().filter(isCover).reverse().find(o => {
+    const hit = l.canvas.getObjects().filter(o => isCover(o) || (this.quiz && isQuizMark(o))).reverse().find(o => {
       const r = o.getBoundingRect();
       return p.x >= r.left && p.x <= r.left + r.width && p.y >= r.top && p.y <= r.top + r.height;
     });
-    if (hit) return togglePeek(l.canvas, hit);
+    if (hit) {
+      togglePeek(l.canvas, hit);
+      if (isQuizMark(hit)) this.emit('quiz');
+      return;
+    }
     const mark = this.markTap && l.canvas.getObjects().filter(o => o.kind === 'texthl' && !o.locked).reverse().find(o => onHighlight(o as Path, p));
     if (mark) this.markTap!(l, mark, { x: e.clientX, y: e.clientY });
   }
@@ -270,6 +290,7 @@ export class Annotations extends Emitter implements LayerHost {
       }
       this.model.delete(i);
       this.layers.set(i, layer);
+      if (this.quiz) setQuiz(layer.canvas, true);
       this.attach(layer);
       this.updateGeometry(layer);
       if (!this.visible.has(i)) layer.sleep();
@@ -387,6 +408,8 @@ export class Annotations extends Emitter implements LayerHost {
   /** Set by the app: a comment or voice note was clicked, while reading or with a tool that isn't for removing. */
   iconTap: ((layer: PageLayer, o: FabricObject) => void) | null = null;
   /** Set by the app: a text highlight was clicked while reading. */
+  /** A double-click while reading on a text box, shape, picture, equation or graph. */
+  editTap: ((layer: PageLayer, o: FabricObject) => void) | null = null;
   markTap: ((layer: PageLayer, o: FabricObject, at: { x: number; y: number }) => void) | null = null;
 
   /** While a recording plays: its id and the moment (ms). What was written later shows faded. */
@@ -453,6 +476,44 @@ export class Annotations extends Emitter implements LayerHost {
     else this.view.container.scrollBy(dx, dy);
   }
 
+  /** Dragged past the edge of its page: what is let go over another page moves there. */
+  async onDrag(layer: PageLayer, e: { clientX: number; clientY: number }, done: boolean) {
+    const pages = this.canvasView ? [] : [...this.view.container.querySelectorAll<HTMLElement>('.pdfViewer .page')];
+    const over = pages.find(p => { const r = p.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; });
+    const i = over ? Number(over.dataset.pageNumber) - 1 : -1, move = i >= 0 && i !== layer.index;
+    for (const p of pages) p.classList.toggle('drop-here', !done && move && p === over);
+    if (!done || !move) return;
+    const objs = layer.selected();
+    if (!objs.length || objs.some(o => o.lockMovementX)) return;
+    const to = await this.ensureLayer(i);
+    if (!to) return;
+    this.updateGeometry(to);
+    const at = objs.map(o => { const c = o.getCenterPoint(), p = layer.sceneToClient(c.x, c.y); return to.toScene(p.x, p.y); });
+    const data = layer.selectionData();
+    layer.deleteSelection();
+    await to.insertAt(data, at);
+    // One action, so one Undo: the drag itself (kept a moment ago), taking it off this page, and putting it on that one.
+    const put = this.undoStack.pop(), cut = this.undoStack.pop(), drag = this.undoStack.at(-1)?.page === layer.index ? this.undoStack.pop() : undefined;
+    if (put && cut) this.undoStack.push({ ...put, also: { ...cut, before: drag?.before ?? cut.before } });
+    this.emit('history');
+  }
+
+  // ---------------------------------------------------------------- testing yourself
+
+  quiz = false;
+
+  /** Covers every highlight on screen, to say what is under it before clicking it; or shows them again. */
+  setQuiz(on: boolean) {
+    this.quiz = on;
+    for (const l of this.layers.values()) setQuiz(l.canvas, on);
+  }
+
+  /** How many highlights a quiz covers, and how many of them (on pages seen so far) are uncovered. */
+  quizCount(): { all: number; seen: number } {
+    const all = [...this.snapshot().values()].flat().filter(s => { const o = JSON.parse(s); return o.kind === 'texthl' && !o.mark && o.globalCompositeOperation === 'multiply'; }).length;
+    return { all, seen: [...this.layers.values()].flatMap(l => l.canvas.getObjects()).filter(o => isQuizMark(o) && isPeeking(o)).length };
+  }
+
   // ---------------------------------------------------------------- history
 
   get canUndo() {
@@ -467,14 +528,14 @@ export class Annotations extends Emitter implements LayerHost {
     const s = this.undoStack.pop();
     if (!s) return;
     this.redoStack.push(s);
-    await this.applyState(s.page, s.before);
+    for (let x: Step | undefined = s; x; x = x.also) await this.applyState(x.page, x.before);
   }
 
   async redo() {
     const s = this.redoStack.pop();
     if (!s) return;
     this.undoStack.push(s);
-    await this.applyState(s.page, s.after);
+    for (let x: Step | undefined = s; x; x = x.also) await this.applyState(x.page, x.after);
   }
 
   private async applyState(page: number, list: string[]) {
@@ -625,7 +686,7 @@ export class Annotations extends Emitter implements LayerHost {
    * Highlights the text selected in the reading view, one highlight per page.
    * Returns the number of pages that got a highlight.
    */
-  async highlightSelection(color = toolSettings.highlighter.color, opacity = toolSettings.highlighter.opacity): Promise<number> {
+  async highlightSelection(color = toolSettings.highlighter.color, opacity = toolSettings.highlighter.opacity, style: MarkStyle = 'highlight'): Promise<number> {
     if (this.canvasView) return 0;
     const sel = window.getSelection();
     const byPage = selectedTextRects(sel);
@@ -639,7 +700,7 @@ export class Annotations extends Emitter implements LayerHost {
         const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
         return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
       });
-      const path = makeTextHighlight(mergeLines(boxes), color, opacity);
+      const path = makeTextHighlight(mergeLines(boxes), color, opacity, style);
       if (!path) continue;
       l.canvas.add(path);
       l.canvas.requestRenderAll();

@@ -2,10 +2,10 @@
 // Scene units are points, like PDF pages, so tools and saving work the same way.
 // The camera maps scene (x, y) to host pixels: screen = (scene - origin) * zoom.
 import { h } from '../ui/dom';
-import { CELL, type Template } from '../pdf/templates';
+import { CELL } from '../pdf/templates';
 import type { Mat } from './layer';
 
-export type CanvasBg = Exclude<Template, 'lined'>;
+export type CanvasBg = 'blank' | 'dotted' | 'grid';
 
 const MIN_Z = 0.1;
 const MAX_Z = 8;

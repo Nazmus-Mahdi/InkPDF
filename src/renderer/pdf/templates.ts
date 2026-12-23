@@ -3,13 +3,19 @@
 // Grid and dots use a PDF tiling pattern, so a page of any size costs a few hundred bytes.
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFStream, type PDFPage, type PDFPageLeaf } from '@cantoo/pdf-lib';
 
-export type Template = 'blank' | 'lined' | 'grid' | 'dotted';
+export type Template = 'blank' | 'lined' | 'grid' | 'dotted' | 'cornell' | 'graph' | 'music' | 'iso';
+/** What an infinite canvas can have: patterns that go on in every direction. */
+export const CANVAS_TEMPLATES: Template[] = ['blank', 'grid', 'dotted'];
 
 export const TEMPLATES: { id: Template; label: string }[] = [
   { id: 'blank', label: 'Blank' },
   { id: 'lined', label: 'Lined' },
   { id: 'grid', label: 'Grid' },
   { id: 'dotted', label: 'Dotted' },
+  { id: 'cornell', label: 'Cornell notes' },
+  { id: 'graph', label: 'Millimetre' },
+  { id: 'music', label: 'Music' },
+  { id: 'iso', label: 'Isometric' },
 ];
 
 /** Page sizes in PDF points, portrait. */
@@ -58,35 +64,100 @@ export interface PatternOrigin {
   cell: number;
 }
 
+type M6 = [number, number, number, number, number, number];
+const MM = 72 / 25.4;
+
+/** The drawing of a background that fills w × h from the bottom left. `base` is where that is on the page, for patterns. */
+function backgroundOps(doc: PDFDocument, page: PDFPage, t: Template, w: number, h: number, base: M6 = [1, 0, 0, 1, 0, 0], origin?: PatternOrigin): string {
+  if (t === 'blank') return '';
+  const line = (x0: number, y0: number, x1: number, y1: number) => `${n(x0)} ${n(y0)} m ${n(x1)} ${n(y1)} l `;
+  const margin = Math.min(40, w * 0.08), top = h - Math.min(72, h * 0.12);
+  if (t === 'lined') {
+    let ops = `q ${LINE_RGB} RG 0.6 w `;
+    for (let y = top; y > 36; y -= LINE_GAP) ops += line(margin, y, w - margin, y);
+    return ops + 'S Q';
+  }
+  if (t === 'cornell') {
+    // Key words on the left, notes on the right, a summary at the bottom.
+    const sum = h * 0.2, cue = margin + (w - 2 * margin) * 0.28;
+    let ops = `q ${LINE_RGB} RG 0.6 w `;
+    for (let y = top; y > 36; y -= LINE_GAP) if (Math.abs(y - sum) > LINE_GAP / 2) ops += line(y > sum ? cue + 8 : margin, y, w - margin, y);
+    return ops + `S 0.45 0.55 0.72 RG 1.1 w ${line(cue, top + LINE_GAP, cue, sum)}${line(margin, sum, w - margin, sum)}S Q`;
+  }
+  if (t === 'music') {
+    let ops = 'q 0.35 0.38 0.44 RG 0.5 w ';
+    for (let y = top; y - 28 > 40; y -= 66) for (let k = 0; k < 5; k++) ops += line(margin, y - k * 7, w - margin, y - k * 7);
+    return ops + 'S Q';
+  }
+  let cell: [number, number], ops: string;
+  if (t === 'graph') {
+    const s = 10 * MM;
+    ops = `0.86 0.89 0.94 RG 0.25 w ${Array.from({ length: 9 }, (_, k) => line((k + 1) * MM, 0, (k + 1) * MM, s) + line(0, (k + 1) * MM, s, (k + 1) * MM)).join('')}S 0.66 0.73 0.84 RG 0.7 w ${line(0, 0, 0, s)}${line(0, 0, s, 0)}${line(s, 0, s, s)}${line(0, s, s, s)}S`;
+    cell = [s, s];
+  } else if (t === 'iso') {
+    const s = 20, wide = s * Math.sqrt(3);
+    ops = `${LINE_RGB} RG 0.5 w ${line(0, 0, wide, s)}${line(0, s, wide, 0)}${line(0, 0, 0, s)}${line(wide / 2, 0, wide / 2, s)}${line(wide, 0, wide, s)}S`;
+    cell = [wide, s];
+  } else {
+    const s = origin?.cell ?? CELL, k = s / CELL;
+    ops = t === 'grid' ? `${LINE_RGB} rg 0 0 ${n(s)} ${n(0.6 * k)} re 0 0 ${n(0.6 * k)} ${n(s)} re f` : `${DOT_RGB} rg ${circle(s / 2, s / 2, 0.95 * k)}`;
+    cell = [s, s];
+  }
+  // Centre the pattern unless told where its corners go. A pattern lies on the page, not in what is drawn now.
+  const ox = origin?.ox ?? (w % cell[0]) / 2, oy = origin?.oy ?? (h % cell[1]) / 2;
+  const pattern = doc.context.register(doc.context.flateStream(ops, {
+    Type: 'Pattern', PatternType: 1, PaintType: 1, TilingType: 1,
+    BBox: [0, 0, Number(n(cell[0])), Number(n(cell[1]))], XStep: Number(n(cell[0])), YStep: Number(n(cell[1])), Resources: {},
+    Matrix: [base[0], base[1], base[2], base[3], base[4] + ox * base[0] + oy * base[2], base[5] + ox * base[1] + oy * base[3]].map(v => Number(n(v))),
+  }));
+  const res = resources(doc, page), had = res.lookup(PDFName.of('Pattern')), dict = had instanceof PDFDict ? had : (doc.context.obj({}) as PDFDict);
+  let name = 'InkBg';
+  for (let i = 2; dict.has(PDFName.of(name)); i++) name = 'InkBg' + i;
+  dict.set(PDFName.of(name), pattern);
+  res.set(PDFName.of('Pattern'), dict);
+  return `q /Pattern cs /${name} scn 0 0 ${n(w)} ${n(h)} re f Q`;
+}
+
 /**
  * Draws a background over the whole page. `origin` aligns grid and dots with another
  * coordinate system (the infinite canvas); pages use their own bottom-left corner.
  */
 export function drawTemplate(doc: PDFDocument, page: PDFPage, t: Template, origin?: PatternOrigin) {
-  if (t === 'blank') return;
-  const { width: w, height: h } = page.getSize();
-  if (t === 'lined') {
-    const margin = 40;
-    let ops = `q ${LINE_RGB} RG 0.6 w `;
-    for (let y = h - 72; y > 36; y -= LINE_GAP) ops += `${n(margin)} ${n(y)} m ${n(w - margin)} ${n(y)} l `;
-    addContent(doc, page, ops + 'S Q');
-    return;
-  }
-  const s = origin?.cell ?? CELL;
-  const cellOps = t === 'grid'
-    ? `${LINE_RGB} rg 0 0 ${n(s)} ${n(0.6 * (s / CELL))} re 0 0 ${n(0.6 * (s / CELL))} ${n(s)} re f`
-    : `${DOT_RGB} rg ${circle(s / 2, s / 2, 0.95 * (s / CELL))}`;
-  // Centre the pattern on the page unless told where its corners go.
-  const ox = origin?.ox ?? ((w % s) / 2);
-  const oy = origin?.oy ?? ((h % s) / 2);
-  const pattern = doc.context.register(doc.context.flateStream(cellOps, {
-    Type: 'Pattern', PatternType: 1, PaintType: 1, TilingType: 1,
-    BBox: [0, 0, s, s], XStep: s, YStep: s, Resources: {},
-    Matrix: [1, 0, 0, 1, Number(n(ox)), Number(n(oy))],
-  }));
-  const res = resources(doc, page);
-  res.set(PDFName.of('Pattern'), doc.context.obj({ InkBg: pattern }));
-  addContent(doc, page, `q /Pattern cs /InkBg scn 0 0 ${n(w)} ${n(h)} re f Q`);
+  const { width: w, height: h } = page.getSize(), ops = backgroundOps(doc, page, t, w, h, undefined, origin);
+  if (ops) addContent(doc, page, ops);
+}
+
+export interface SpaceSpec {
+  side: 'right' | 'below';
+  /** How wide (or high) the new part is, as a share of the page. */
+  share: number;
+  template: Template;
+}
+
+/**
+ * Makes a page larger on the right or below, as it is seen, for writing beside the text. Those two sides leave
+ * every point of the page where it was, so annotations stay in place (scene units count from the top left).
+ */
+export function addSpace(doc: PDFDocument, index: number, s: SpaceSpec) {
+  const page = doc.getPage(index), c = page.getCropBox(), rot = ((page.getRotation().angle % 360) + 360) % 360, right = s.side === 'right';
+  const [w, h] = rot % 180 ? [c.height, c.width] : [c.width, c.height], add = Math.round((right ? w : h) * s.share);
+  // The side of the page itself that is seen on the right (or below) when it is shown turned.
+  const side = (right ? ['x1', 'y1', 'x0', 'y0'] : ['y0', 'x1', 'y1', 'x0'])[rot / 90];
+  const old = { x0: c.x, y0: c.y, x1: c.x + c.width, y1: c.y + c.height }, box = { ...old }, part = { ...old };
+  if (side === 'x1') { box.x1 += add; part.x0 = old.x1; part.x1 = box.x1; }
+  else if (side === 'x0') { box.x0 -= add; part.x1 = old.x0; part.x0 = box.x0; }
+  else if (side === 'y1') { box.y1 += add; part.y0 = old.y1; part.y1 = box.y1; }
+  else { box.y0 -= add; part.y1 = old.y0; part.y0 = box.y0; }
+  const m = page.getMediaBox(), x0 = Math.min(m.x, box.x0), y0 = Math.min(m.y, box.y0);
+  page.setMediaBox(x0, y0, Math.max(m.x + m.width, box.x1) - x0, Math.max(m.y + m.height, box.y1) - y0);
+  page.setCropBox(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
+  // Drawn upright as seen: from the new part's bottom left corner on the screen.
+  const [pw, ph] = [part.x1 - part.x0, part.y1 - part.y0], [sw, sh] = rot % 180 ? [ph, pw] : [pw, ph];
+  const at = ([[1, 0, 0, 1, part.x0, part.y0], [0, 1, -1, 0, part.x1, part.y0], [-1, 0, 0, -1, part.x1, part.y1], [0, -1, 1, 0, part.x0, part.y1]] as M6[])[rot / 90];
+  const start = doc.context.register(doc.context.flateStream('q\n')), end = doc.context.register(doc.context.flateStream('\nQ\n'));
+  if (page.node.Contents()) page.node.wrapContentStreams(start, end);
+  // White first: what lay outside the page (printers' marks) must not show.
+  addContent(doc, page, `q 1 1 1 rg ${n(part.x0)} ${n(part.y0)} ${n(pw)} ${n(ph)} re f ${at.map(n).join(' ')} cm ${backgroundOps(doc, page, s.template, sw, sh, at)} Q`);
 }
 
 export interface NewPagesSpec {
@@ -99,7 +170,7 @@ export interface NewPagesSpec {
 
 export interface NewCanvasSpec {
   kind: 'canvas';
-  template: Exclude<Template, 'lined'>;
+  template: 'blank' | 'grid' | 'dotted';
 }
 
 export type NewDocSpec = NewPagesSpec | NewCanvasSpec;
@@ -178,7 +249,7 @@ export function duplicatePage(doc: PDFDocument, from: number) {
   (doc as any).pageCache.invalidate();
 }
 
-/** Whether a page is only a background (blank, lined, grid, dotted): no letters, no pictures, little to draw. */
+/** Whether a page is only a background (blank, lined, grid, music…): no letters, no pictures, little to draw. */
 export function isBackground(doc: PDFDocument, index: number): boolean {
   const page = doc.getPage(index), res = page.node.Resources();
   for (const key of ['Font', 'XObject']) {

@@ -1,5 +1,6 @@
 // Print window: renders each page of the annotated document as an image (about 200 dpi),
 // one image per printed sheet, then tells the main process to open the print dialog.
+import { pngOf } from './pdf/png';
 import { pdfjsLib, PDF_DATA } from './pdf/pdfjs';
 
 const api = (window as any).ink;
@@ -16,7 +17,7 @@ async function run() {
     canvas.width = Math.round(vp.width);
     canvas.height = Math.round(vp.height);
     await page.render({ canvas, viewport: vp, annotationMode: pdfjsLib.AnnotationMode.ENABLE_STORAGE, intent: 'print' } as any).promise;
-    const blob = await new Promise<Blob>(res => canvas.toBlob(b => res(b!), 'image/png'));
+    const blob = (await pngOf(canvas))!;
     const img = new Image();
     img.src = URL.createObjectURL(blob);
     await img.decode();

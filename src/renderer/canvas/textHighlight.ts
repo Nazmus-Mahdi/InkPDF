@@ -82,20 +82,34 @@ function overlapY(a: Box, b: Box) {
   return Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
 }
 
-/** One path with a closed rectangle per line. */
-export function makeTextHighlight(boxes: Box[], color: string, opacity: number): Path | null {
-  if (!boxes.length) return null;
-  const cover = color === COVER_COLOR;
+/** How far the tails of letters reach below the box of a line, as a share of its height. */
+const TAIL = 0.07;
+
+export type MarkStyle = 'highlight' | 'underline' | 'strike';
+
+/** The line drawn under or through the words of a box. */
+function bar(b: Box, style: MarkStyle): Box {
+  const h = b.y1 - b.y0, t = Math.max(0.6, h * 0.06), y = b.y0 + h * (style === 'underline' ? 0.98 : 0.6);
+  return { x0: b.x0, x1: b.x1, y0: y - t / 2, y1: y + t / 2 };
+}
+
+/** One path with a closed rectangle per line: over the words, or a thin one under or through them. */
+export function makeTextHighlight(words: Box[], color: string, opacity: number, style: MarkStyle = 'highlight'): Path | null {
+  if (!words.length) return null;
+  const cover = color === COVER_COLOR, thin = style !== 'highlight';
   const f = (v: number) => (Math.round(v * 100) / 100).toString();
+  // A cover reaches a little lower, over the tails of g and p.
+  const boxes = thin ? words.map(b => bar(b, style)) : cover ? words.map(b => ({ ...b, y1: b.y1 + (b.y1 - b.y0) * TAIL })) : words;
   const d = boxes.map(b => `M ${f(b.x0)} ${f(b.y0)} L ${f(b.x1)} ${f(b.y0)} L ${f(b.x1)} ${f(b.y1)} L ${f(b.x0)} ${f(b.y1)} Z`).join(' ');
   return new Path(d, {
     fill: color,
     stroke: null,
     strokeWidth: 0,
-    opacity: cover ? 1 : opacity,
+    opacity: cover || thin ? 1 : opacity,
     // A cover hides the text (solid); a highlight lets it show through (Multiply).
     globalCompositeOperation: cover ? 'source-over' : 'multiply',
     kind: 'texthl',
+    ...(thin ? { mark: style, lines: words.map(b => [b.x0, b.y0, b.x1, b.y1].map(v => Math.round(v * 100) / 100)) } : {}),
   } as any);
 }
 
@@ -115,6 +129,19 @@ export function isCover(o: FabricObject): boolean {
 
 const peeking = new WeakSet<FabricObject>();
 const hooked = new WeakSet<Canvas>();
+/** Canvases whose highlights are covered now, to test yourself (App.quiz). Screen only, like peeking. */
+const quizzed = new WeakSet<Canvas>();
+
+/** A highlight that a quiz can cover: not an underline, and not a cover already. */
+export const isQuizMark = (o: FabricObject) => o.kind === 'texthl' && !o.mark && !isCover(o);
+
+export function setQuiz(canvas: Canvas, on: boolean) {
+  if (on) quizzed.add(canvas);
+  else quizzed.delete(canvas);
+  for (const o of canvas.getObjects()) if (isQuizMark(o)) { peeking.delete(o); o.dirty = true; }
+  hook(canvas);
+  canvas.requestRenderAll();
+}
 
 export function isPeeking(o: FabricObject) {
   return peeking.has(o);
@@ -124,29 +151,46 @@ export function isPeeking(o: FabricObject) {
 export function togglePeek(canvas: Canvas, o: FabricObject) {
   if (peeking.has(o)) peeking.delete(o);
   else peeking.add(o);
-  if (!hooked.has(canvas)) {
-    hooked.add(canvas);
-    // Lower the opacity only while drawing, so the object (and what is saved) never changes.
-    const saved = new Map<FabricObject, number>();
-    canvas.on('before:render', () => {
-      for (const c of canvas.getObjects()) if (peeking.has(c)) { saved.set(c, c.opacity); c.opacity = PEEK_OPACITY; }
-    });
-    canvas.on('after:render', () => {
-      for (const [c, op] of saved) c.opacity = op;
-      saved.clear();
-    });
-  }
+  hook(canvas);
   canvas.requestRenderAll();
+}
+
+/** Changes how covers look only while they are drawn, so the objects (and what is saved) never change. */
+function hook(canvas: Canvas) {
+  if (hooked.has(canvas)) return;
+  hooked.add(canvas);
+  const saved = new Map<FabricObject, Partial<FabricObject>>();
+  canvas.on('before:render', () => {
+    const quiz = quizzed.has(canvas);
+    for (const c of canvas.getObjects()) {
+      const test = quiz && isQuizMark(c);
+      if (!test && !peeking.has(c)) continue;
+      saved.set(c, { opacity: c.opacity, fill: c.fill, stroke: c.stroke, strokeWidth: c.strokeWidth, globalCompositeOperation: c.globalCompositeOperation });
+      if (test && !peeking.has(c)) Object.assign(c, { opacity: 1, fill: COVER_COLOR, stroke: COVER_COLOR, strokeWidth: 2, globalCompositeOperation: 'source-over', dirty: true });
+      // A highlight that is peeked at just looks like itself again.
+      else if (!test) c.opacity = PEEK_OPACITY;
+    }
+  });
+  canvas.on('after:render', () => {
+    for (const [c, was] of saved) Object.assign(c, was, 'fill' in was && c.fill !== was.fill ? { dirty: true } : {});
+    saved.clear();
+  });
 }
 
 /** Whether a scene point is on one of the lines of a text highlight. */
 export function onHighlight(o: Path, p: { x: number; y: number }): boolean {
   const q = util.transformPoint(new Point(p.x, p.y), util.invertTransform(o.calcTransformMatrix()));
   const x = q.x + o.pathOffset.x, y = q.y + o.pathOffset.y;
-  return highlightQuads(o.path as any[][]).some(c => {
+  return markQuads(o).some(c => {
     const xs = c.map(k => k[0]), ys = c.map(k => k[1]);
     return x >= Math.min(...xs) && x <= Math.max(...xs) && y >= Math.min(...ys) && y <= Math.max(...ys);
   });
+}
+
+/** The boxes of the marked words, also when only a line is drawn. Corners as in highlightQuads. */
+export function markQuads(o: { path?: unknown; lines?: number[][] }): [number, number][][] {
+  if (o.lines) return o.lines.map(([x0, y0, x1, y1]) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+  return highlightQuads(o.path as any[][]);
 }
 
 /** The rectangles of a text highlight path, as [x, y] corners in the order TL, TR, BR, BL (path space). */

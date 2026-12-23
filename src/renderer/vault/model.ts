@@ -76,7 +76,7 @@ export function parseTags(text: string): string[] {
   const set = new Set<string>();
   const fm = frontMatter(text);
   if (fm) {
-    const inline = /^tags?:\s*\[?([^\n\]]*)\]?\s*$/m.exec(fm.body);
+    const inline = /^tags?:[ \t]*\[?([^\n\]]*)\]?[ \t]*$/m.exec(fm.body);
     if (inline) for (const t of inline[1].split(/[,\s]+/)) if (t.replace(/^#/, '')) set.add(t.replace(/^#/, '').toLowerCase());
     const block = /^tags?:\s*\n((?:\s*-\s*[^\n]+\n?)+)/m.exec(fm.body);
     if (block) for (const l of block[1].split('\n')) { const t = l.replace(/^\s*-\s*/, '').replace(/^#/, '').trim(); if (t) set.add(t.toLowerCase()); }
@@ -105,6 +105,12 @@ export function parseHeadings(text: string): NoteInfo['headings'] {
     off += l.length + 1;
   });
   return out;
+}
+
+/** A heading as it reads, without its marks: "**Results** of [[Run 2|the run]]" is "Results of the run". */
+export function plainText(s: string): string {
+  return s.replace(/!?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/<\/?[a-z][^<>]*>/gi, '')
+    .replace(/(\*\*|__|~~|==)(?=\S)(.+?)(?<=\S)\1/g, '$2').replace(/(^|[^\w*])[*_](?=\S)([^*_]+?)(?<=\S)[*_](?![\w*])/g, '$1$2').replace(/`([^`]+)`/g, '$1').replace(/\*\*|==|~~/g, '').trim() || s;
 }
 
 export function noteName(rel: string) {

@@ -1,7 +1,6 @@
 // A small bar over selected text while reading: Highlight in the current colour, or pick another.
-import { HIGHLIGHT_COLORS, saveToolSettings, toolSettings } from '../canvas/settings';
-import { COVER_COLOR } from '../canvas/textHighlight';
-import { selectedTextRects } from '../canvas/textHighlight';
+import { HIGHLIGHT_COLORS, lineColor, saveToolSettings, toolSettings } from '../canvas/settings';
+import { COVER_COLOR, selectedTextRects, type MarkStyle } from '../canvas/textHighlight';
 import { cleanText, quoteText } from './cleanCopy';
 import { clear, h, icon } from './dom';
 import { selectToLineEnds } from './lineEnds';
@@ -13,7 +12,7 @@ export class TextBar {
   private dragging = false;
 
   /** `container` gives the scrolling area of the document shown now (the active tab). */
-  constructor(private stage: HTMLElement, private getContainer: () => HTMLElement, private enabled: () => boolean, private onHighlight: (color: string) => void) {
+  constructor(private stage: HTMLElement, private getContainer: () => HTMLElement, private enabled: () => boolean, private onHighlight: (color: string, style?: MarkStyle) => void, private onNote: () => void) {
     this.el = h('div', { class: 'textbar', role: 'toolbar', 'aria-label': 'Selected text' });
     this.el.hidden = true;
     stage.append(this.el);
@@ -95,6 +94,8 @@ export class TextBar {
       h('button', { type: 'button', class: 'sb', title: 'Cover the words, to test yourself (click a cover to peek)', 'aria-label': 'Cover', onclick: () => this.onHighlight(COVER_COLOR) }, icon('cover', 16)),
       h('button', { type: 'button', class: 'sb text hl-main', title: 'Highlight (H)', onclick: () => this.onHighlight(toolSettings.highlighter.color) },
         icon('highlighter', 16), h('span', {}, 'Highlight'), h('span', { class: 'cdot small', style: { '--c': cur } as any })),
+      h('button', { type: 'button', class: 'sb', title: 'Underline (U)', 'aria-label': 'Underline', onclick: () => this.onHighlight(lineColor(toolSettings.highlighter.color), 'underline') }, icon('underline', 16)),
+      h('button', { type: 'button', class: 'sb', title: 'Strike through (X)', 'aria-label': 'Strike through', onclick: () => this.onHighlight(lineColor(toolSettings.highlighter.color), 'strike') }, icon('strike', 16)),
       h('div', { class: 'vsep' }),
     );
     for (const c of HIGHLIGHT_COLORS) {
@@ -113,6 +114,7 @@ export class TextBar {
     }
     this.el.append(
       h('div', { class: 'vsep' }),
+      h('button', { type: 'button', class: 'sb', title: 'Add to a note, with a link back to these words (Q)', 'aria-label': 'Add to a note', onclick: () => this.onNote() }, icon('newNote', 16)),
       h('button', { type: 'button', class: 'sb', title: 'Copy as running text, without the line breaks (Ctrl+Shift+C)', 'aria-label': 'Copy as running text', onclick: () => void this.copy(false) }, icon('copy', 16)),
       h('button', { type: 'button', class: 'sb', title: 'Copy as a quote with its page number', 'aria-label': 'Copy as a quote', onclick: () => void this.copy(true) }, icon('quote', 16)),
     );

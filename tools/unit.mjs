@@ -67,6 +67,8 @@ const M = await import(pathToFileURL(mm).href);
   check('wiki links, embeds and markdown links are found; web links and code are not', JSON.stringify(links.map(l => [l.target, l.sub, l.alias, l.embed])) === JSON.stringify([['A', '', '', false], ['B', 'Part', 'bee', false], ['fig 1.png', '', '', true], ['Research/Flood maps.md', 'Method', 'md', false]]), JSON.stringify(links.map(l => l.target)));
   const tags = M.parseTags('---\ntags: [flood, gis]\n---\n# Heading\nText #reading and #flood/depth, not#this, `#code` [[a#b]] 2024 #2024 #x1');
   check('a colour inside the toolbar\'s HTML is not a tag', JSON.stringify(M.parseTags('<span style="color: #e03131">red</span> and #real')) === JSON.stringify(['real']));
+  check('an empty tags line doesn’t take the next property as a tag', M.parseTags('---\ntags:\nclass:\nDate: x\n---\nhi\n').length === 0 && M.parseTags('---\ntags:\n  - one\n  - two\n---\n').join() === 'one,two', M.parseTags('---\ntags:\nclass:\n---\n').join());
+  check('headings read without their marks', M.plainText('**Q. Well**, in *these* [[Case|cases]] [x](y) ==so== `code` <u>u</u>') === 'Q. Well, in these cases x so code u' && M.plainText('snake_case 2*3*4') === 'snake_case 2*3*4', M.plainText('**Q. Well**, in *these* [[Case|cases]] [x](y) ==so== `code` <u>u</u>') + ' | ' + M.plainText('snake_case 2*3*4'));
   check('tags come from text and front matter, not headings, code or numbers', JSON.stringify(tags.sort()) === JSON.stringify(['flood', 'flood/depth', 'gis', 'reading', 'x1']), JSON.stringify(tags));
   const notes = [M.makeNote('/v/a.md', 'a.md', 'Links to [[b]] and talks about Flood.\n#gis'), M.makeNote('/v/b.md', 'b.md', '# B\nNothing here'), M.makeNote('/v/c.md', 'c.md', 'Also [[b|see b]]')];
   const bl = M.backlinks('b.md', notes, ['a.md', 'b.md', 'c.md']);
@@ -305,6 +307,38 @@ const load = async (...parts) => {
   const lines = ['$$', 'a', 'b', '$$', '```', '$$', 'x', '$$', '```', '$$ c', '= d $$', '$$one$$', '$$', 'never closed'];
   is('equations over several lines, not in code', JSON.stringify(F.findMathBlocks(lines.length, i => lines[i])), '[{"first":0,"last":3,"tex":"a\\nb"},{"first":9,"last":10,"tex":"c\\n= d"}]');
   is('picture addresses', JSON.stringify(['my%20photo.png', '<a b.png>', 'http://x.org/a.png', '100%.png'].map(F.pictureTarget)), '["my photo.png","a b.png","https://x.org/a.png","100%.png"]');
+}
+
+// Quotes for notes, sentences for reading aloud, templates, Obsidian's extras, the graph and the command search (1.4).
+{
+  const bundle = path.join(work, 'v14.mjs');
+  await esbuild.build({ stdin: { contents: "export * from './src/renderer/quote'; export * from './src/renderer/sentences'; export * from './src/renderer/vault/templates'; export * from './src/renderer/vault/extras'; export { graphOf, settle } from './src/renderer/vault/graphView'; export { rank, commandsIn } from './src/renderer/ui/commands'; export { renderNote, toggleTask } from './src/renderer/vault/reading';", resolveDir: root, loader: 'ts' }, outfile: bundle, bundle: true, platform: 'node', format: 'esm', logLevel: 'error' });
+  const F = await import(pathToFileURL(bundle).href);
+  const is = (name, got, want) => check(name, got === want, got === want ? '' : `${got}\n   wanted ${want}`);
+  is('a part of a page and words to find are read from a link too', JSON.stringify([F.placeOf('page=5&rect=940,132,16,516'), F.placeOf('search=Net area = 15%'), F.placeName('page=19&rect=48,92,938,497'), F.placeName('page=4&annotation=18R'), F.placeName('search=x y'), F.placeName('Results')]), '[{"page":5,"rect":[16,132,940,516]},{"search":"Net area = 15%"},"page 19","page 4","“x y”","Results"]');
+  is('a place in a PDF is read from its link', JSON.stringify([F.placeOf('page=3&selection=1,2,3,4'), F.placeOf('page=12'), F.placeName('page=3&selection=1,2,3,4')]), '[{"page":3,"spot":"1,2,3,4"},{"page":12},"page 3"]');
+  is('a quote can’t turn into a list or heading', F.quoteBlock('1. First\n\n# Not a heading', 'L'), '> 1\\. First\n>\n> \\# Not a heading (L)'.replace('1\\.', '\\1.'));
+  const n = (kind, text, label = kind) => ({ kind, text, label });
+  is('marks become blocks, comments a list, drawings nothing', F.marksBlock([n('texthl', 'a', 'Highlight'), n('comment', 'b'), n('text', 'c'), n('ink', ''), n('texthl', 'd', 'Strike-through')], () => 'L'), '> a (L)\n\n- **Comment:** b (L)\n- c (L)\n\n> ~~d~~ (L)');
+  const P = (text, eol = true, size = 10) => ({ text, eol, size });
+  is('sentences join lines and words cut by a hyphen, and stop at headings', F.sentencesOf([P('Big title', true, 20), P('One sen-'), P('tence here. And', false), P(' two', true), P('more words.')]).map(s => `${s.text}@${s.spot}`).join('|'), 'Big title@0,0,0,9|One sentence here.@1,0,2,11|And two more words.@2,12,4,11');
+  is('initials and heading numbers stay with what follows', F.sentencesOf([P('By A. Rahman and S. Karim.', true, 10), P('1. Results', true, 14), P('It rose. Then it fell.', true, 10)]).map(s => s.text).join('|'), 'By A. Rahman and S. Karim.|1. Results|It rose.|Then it fell.');
+  const day = new Date(2026, 0, 5, 9, 7);
+  is('templates fill in title, date and time', F.fillTemplate('{{title}} {{date}} {{time}} {{date:dddd D MMMM [at] HH}} {{other}}', 'T', day), 'T 2026-01-05 09:07 Monday 5 January at 09 {{other}}');
+  is('callouts are recognised', JSON.stringify([F.calloutOf('[!warning]- Mind'), F.calloutOf('[!note]'), F.calloutOf('[link]')].map(c => c && [c.look, c.title, c.fold, c.length])), '[["orange","Mind","-",12],["blue","Note","",7],null]');
+  is('comments are found, not in code', F.withoutComments('a %%x%% b `%%c%%`\n```\n%%d%%\n```\n%%\nlong\n%%e'), 'a  b `%%c%%`\n```\n%%d%%\n```\ne');
+  is('footnotes with more lines', F.footnoteText('x[^a]\n\n[^a]: one\n  two\nnot this', 'a'), 'one two');
+  is('the part under a heading', F.partOf('t\n## A\n1\n### B\n2\n## C\n3', 'a', [{ level: 2, text: 'A', line: 1 }, { level: 3, text: 'B', line: 3 }, { level: 2, text: 'C', line: 5 }]), '## A\n1\n### B\n2');
+  const html = F.renderNote('> [!tip]- **T** x\n> in\n\n> q\n\nA[^1] %%no%%\n\n[^1]: f', { exists: () => true });
+  check('the reading view draws them, and plain quotes stay quotes', /<details class="callout callout-teal"><summary class="callout-title"><span[^>]*><\/span><span><strong>T<\/strong> x<\/span><\/summary><p>in<\/p>/.test(html.replace(/\n/g, '')) && html.includes('<blockquote>') && html.includes('footnote-ref') && !html.includes('no%%'), html);
+  is('checklists are numbered without those in comments', F.toggleTask('%%\n- [ ] a\n%%\n- [ ] b', 0), '%%\n- [ ] a\n%%\n- [x] b');
+  const g = F.graphOf([{ rel: 'a', name: 'a', links: ['b', 'b', 'a'] }, { rel: 'b', name: 'b', links: ['a'] }, { rel: 'c', name: 'c', links: [] }]);
+  for (let i = 0; i < 300; i++) F.settle(g.dots, g.lines, 1);
+  const far = (i, j) => Math.hypot(g.dots[i].x - g.dots[j].x, g.dots[i].y - g.dots[j].y);
+  check('the graph has each link once, and linked notes end up closer', g.lines.length === 1 && far(0, 1) < far(0, 2) && far(0, 1) > 20 && far(0, 2) < 1000, `${g.lines.length} ${far(0, 1)} ${far(0, 2)}`);
+  const c = F.commandsIn([{ label: 'Pages', sub: () => [{ label: 'Merge PDFs…', action() {} }, { separator: true }, { label: 'Off', disabled: true, action() {} }] }, { label: 'Page colour', words: 'sepia', action() {} }]);
+  is('the command search reads menus inside menus', JSON.stringify(c.map(x => [x.path, x.label])), '[["Pages","Merge PDFs"],["","Page colour"]]');
+  check('names that begin with what was typed come first', F.rank(c[1], 'page') < F.rank(c[0], 'page') && F.rank(c[1], 'sep') >= 0 && F.rank(c[0], 'zzz') === -1);
 }
 
 fs.rmSync(work, { recursive: true, force: true });

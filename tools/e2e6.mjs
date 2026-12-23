@@ -134,6 +134,18 @@ await section('comments', async () => {
   await w.waitForTimeout(600);
   check('picking a comment in the notes list opens it', (await r.card())?.includes('Changed'), await r.card());
   await w.keyboard.press('Escape');
+  let quick = 0;
+  for (let i = 0; i < 4; i++) {
+    const side = w.locator('.titlebar button[title^="Pages and contents"]');
+    await side.click();
+    await w.waitForTimeout(350);
+    await side.click();
+    await w.locator('.sidebar').getByText('Changed').first().click();
+    await w.waitForTimeout(600);
+    if ((await r.card())?.includes('Changed')) quick++;
+    await w.keyboard.press('Escape');
+  }
+  check('also when it is picked the moment the list opens', quick === 4, `${quick} of 4`);
   await w.keyboard.press('Control+s');
   await w.waitForFunction(() => !window.__app.busy && !document.querySelector('.docstate').textContent);
   r.noErrors('comments');
@@ -325,6 +337,77 @@ await section('page', async () => {
   await w.mouse.click(503, 390);
   await w.waitForTimeout(200);
   check('on an infinite canvas a comment opens too, drawing or not', drawing?.includes('On canvas') && (await r.card())?.includes('On canvas'), `${drawing} | ${await r.card()}`);
+  await r.quit();
+});
+
+// ---------------------------------------------------------------- words where they are printed
+await section('words', async () => {
+  const file = path.join(work, 'words.pdf');
+  fs.copyFileSync(path.join(root, 'tools', 'fixtures', 'edit-word.pdf'), file);
+  const r = await pdf(file), w = r.win;
+  await w.waitForTimeout(500);
+  // The printed page tells: a word's box ends where its ink ends, and only paper follows.
+  const words = await w.evaluate(() => {
+    const canvas = document.querySelector('.page[data-page-number="1"] canvas'), c = canvas.getBoundingClientRect(), k = canvas.width / c.width;
+    const copy = Object.assign(document.createElement('canvas'), { width: canvas.width, height: canvas.height }), ctx = copy.getContext('2d');
+    ctx.drawImage(canvas, 0, 0);
+    const out = [];
+    for (const line of [...document.querySelectorAll('.page[data-page-number="1"] .textLayer span[style*="--font-height"]')].filter(s => s.textContent.length > 60)) {
+      const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT), at = [];
+      for (let n = texts.nextNode(); n; n = texts.nextNode()) for (let i = 0; i < n.length; i++) at.push([n, i]);
+      for (const m of line.textContent.matchAll(/[a-z]{3,}(?= )/g)) {
+        const q = document.createRange();
+        q.setStart(...at[m.index]);
+        q.setEnd(at[m.index + m[0].length - 1][0], at[m.index + m[0].length - 1][1] + 1);
+        const b = q.getBoundingClientRect(), inked = x => {
+          const d = ctx.getImageData(Math.round((x - c.left) * k), Math.round((b.top - c.top) * k), 1, Math.round(b.height * k)).data;
+          for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 380) return true;
+          return false;
+        };
+        let end = 0, start = 0;
+        while (end < 12 && !inked(b.right - end)) end += 0.5;
+        while (start < 12 && !inked(b.left + start)) start += 0.5;
+        out.push({ word: m[0], ok: !inked(b.right + 1.2) && !inked(b.left - 1.2) && end <= 2.5 && start <= 2.5, start, end });
+      }
+    }
+    return out;
+  });
+  const off = words.filter(x => !x.ok);
+  check('every word can be selected where it is printed', words.length > 80 && !off.length, `${words.length} words, off: ${off.slice(0, 5).map(x => `${x.word} ${x.start}/${x.end}`).join(', ') || 'none'}`);
+  const line = await w.locator('.textLayer span[style*="--font-height"]', { hasText: 'monsoon it rises fast and covers the low land near the banks. The river' }).first().boundingBox();
+  const spot = await w.evaluate(() => {
+    const el = [...document.querySelectorAll('.textLayer span[style*="--font-height"]')].find(s => s.textContent.startsWith('monsoon it rises')), t = [...el.querySelectorAll('*')].find(e => e.textContent.trim() === 'covers').getBoundingClientRect();
+    return [t.left + t.width / 3, t.top + t.height / 2];
+  });
+  const selected = () => w.evaluate(() => getSelection().toString());
+  await w.mouse.dblclick(...spot);
+  const word = await selected();
+  await w.mouse.click(...spot, { clickCount: 3 });
+  const whole = await selected();
+  check('double-click takes the word, triple-click the line', word.trim() === 'covers' && whole.trim() === 'monsoon it rises fast and covers the low land near the banks. The river carries water from the', JSON.stringify([word, whole]));
+  await w.evaluate(() => getSelection().removeAllRanges());
+  await drag(w, [[line.x + 1, spot[1]], [spot[0], spot[1]], [spot[0], spot[1] + line.height * 1.25]]);
+  const two = await selected();
+  check('words selected over two lines come out as they are read', /^monsoon it rises fast and covers the low land near the banks\. The river carries water from the\s?\n?hills to the sea/.test(two) && !/\n\S+ ?\n/.test(two), JSON.stringify(two));
+  await w.evaluate(() => getSelection().removeAllRanges());
+  await w.mouse.dblclick(...spot);
+  await w.keyboard.press('h');
+  await w.waitForTimeout(300);
+  const marked = await w.evaluate(async () => (await window.__app.notes()).map(n => n.text));
+  check('the notes list has the highlighted word, whole', marked.length === 1 && marked[0].trim() === 'covers', JSON.stringify(marked));
+  // Find writes its marks into the same lines.
+  const marks = () => w.evaluate(() => [...document.querySelectorAll('.textLayer .highlight')].map(m => { const x = document.createRange(); x.selectNodeContents(m); const b = x.getBoundingClientRect(); return [m.textContent, Math.round(b.left * 2), Math.round(b.right * 2)].join(); }));
+  const place = q => w.evaluate(q => [...document.querySelectorAll('.textLayer ink-w')].filter(e => e.textContent.trim() === q).map(e => { const x = document.createRange(); x.setStart(e.firstChild, 0); x.setEnd(e.firstChild, q.length); const b = x.getBoundingClientRect(); return [q, Math.round(b.left * 2), Math.round(b.right * 2)].join(); }), q);
+  const before = await place('monsoon');
+  await w.keyboard.press('Control+f');
+  await w.keyboard.type('monsoon');
+  await w.waitForTimeout(700);
+  const found = await marks();
+  await w.keyboard.press('Escape');
+  await w.waitForTimeout(400);
+  const after = await place('monsoon');
+  check('Find marks the words where they are, and leaves them there', before.length > 2 && found.join(' ') === before.join(' ') && after.join(' ') === before.join(' '), JSON.stringify([before, found, after]));
+  r.noErrors('selecting words');
   await r.quit();
 });
 

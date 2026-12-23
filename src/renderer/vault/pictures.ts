@@ -1,5 +1,6 @@
 // Pictures in a note: ![[photo.png]], ![[photo.png|300]] and ![text|300](photo.png). Pure text work,
 // shared by the editor and the reading view (unit-tested).
+import { placeOf } from '../quote';
 
 /** The width after the | of an embed ("300" or "300x200", like Obsidian), or null when it is a caption. */
 export function pictureWidth(s: string): number | null {
@@ -47,3 +48,22 @@ export function picturesInLine(line: string): { from: number; to: number }[] {
 }
 
 export const isWebPicture = (target: string) => /^(https:|data:image\/)/i.test(target);
+
+// ---- parts of a PDF: ![[paper.pdf#page=5&rect=16,132,940,516]] (drawn by pdfPicture.ts)
+
+/** Screen pixels a PDF point is wide at 100%. */
+export const PT = 96 / 72;
+
+export const isPdfTarget = (target: string) => /\.pdf(#|$)/i.test(target);
+
+/** "paper.pdf#page=5&rect=…" → the file and the place in it. */
+export function splitPdfTarget(target: string): { file: string; sub: string } {
+  const i = target.search(/\.pdf(#|$)/i) + 4;
+  return { file: target.slice(0, i), sub: target.slice(i + 1) };
+}
+
+/** How wide a part shows when the note gives no width: as wide as it is on paper. Null for a whole page. */
+export function pdfPictureWidth(sub: string): number | null {
+  const r = placeOf(sub).rect;
+  return r ? Math.max(40, Math.round((r[2] - r[0]) * PT)) : null;
+}

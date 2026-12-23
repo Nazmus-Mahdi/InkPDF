@@ -1,10 +1,10 @@
 // The window controller: title bar, start screen, document lifecycle, saving, printing,
 // search, zoom, drag and drop, and keyboard shortcuts.
-import { FabricImage, type FabricObject } from 'fabric';
+import { FabricImage, type FabricObject, Textbox } from 'fabric';
 import type { InkApi } from '../main/preload';
 import { Annotations } from './canvas/annotations';
 import type { PageLayer } from './canvas/layer';
-import { HIGHLIGHT_COLORS, loadToolSettings, resetToolSettings, toolSettings, saveToolSettings } from './canvas/settings';
+import { HIGHLIGHT_COLORS, LINE_COLORS, lineColor, loadToolSettings, resetToolSettings, toolSettings, saveToolSettings } from './canvas/settings';
 import type { ToolName } from './canvas/tool';
 import { makeGraph } from './math/graph';
 import { Presenter } from './ui/present';
@@ -16,11 +16,11 @@ import { customStamps, forgetStamp, makeStamp, rememberStamp, stampName, STAMPS,
 import { stampDialog } from './ui/stampDialog';
 import { dropUnreachable, readInk, writeInk, type CanvasMeta } from './pdf/pdfio';
 import { rotateObjects } from './canvas/rotateObjects';
-import { rotatePage as rotatePageInDoc } from './pdf/templates';
+import { addSpace, rotatePage as rotatePageInDoc } from './pdf/templates';
 import { appendPage, CELL, displayedSize, drawTemplate, insertPage, makePagesPdf, setUserUnit, sizeFromChoice, type NewDocSpec } from './pdf/templates';
 import { duplicatePage as duplicatePageInDoc } from './pdf/templates';
 import { uid } from './core/util';
-import { insertPageDialog, newDocDialog } from './ui/pageDialogs';
+import { spaceDialog, insertPageDialog, newDocDialog } from './ui/pageDialogs';
 import { compressPdf, type CompressLevel } from './pdf/compress';
 import { pdfjsLib } from './pdf/pdfjs';
 import { addInvisibleText, ocrFont, placeWords, recognize, type PlacedWord } from './pdf/ocr';
@@ -34,6 +34,15 @@ import { TabBar } from './ui/tabbar';
 import { clear, h, icon } from './ui/dom';
 import { equationDialog, graphDialog } from './ui/mathDialogs';
 import { collectNotes, notesToMarkdown, type Note, type PageText } from './notes';
+import { selectedPlace, showPlace, showRect } from './pdf/places';
+import { pngOf } from './pdf/png';
+import { markBlock, marksBlock, placeOf, quoteBlock } from './quote';
+import { cleanText } from './ui/cleanCopy';
+import { commandsIn, searchCommands, type Command } from './ui/commands';
+import { AutoScroll } from './ui/autoScroll';
+import { MiniBar } from './ui/miniBar';
+import { LaserBar } from './ui/laserBar';
+import { ReadAloud } from './ui/readAloud';
 import { closeMenu, promptDialog, showDialog, showMenu, toast, type MenuItem } from './ui/overlay';
 import { placeFor, rememberPlace } from './ui/places';
 import { Rail } from './ui/rail';
@@ -53,7 +62,7 @@ import { NoteCard } from './ui/noteCard';
 import { HandwritingIndex, type HwHit } from './ui/handwriting';
 import { makeVoice } from './canvas/tools/voice';
 import { forgetSignature, savedSignature, signatureDialog } from './ui/signature';
-import { selectedTextRects } from './canvas/textHighlight';
+import { selectedTextRects, type MarkStyle } from './canvas/textHighlight';
 import { Ruler } from './ui/ruler';
 
 declare global {
@@ -117,6 +126,10 @@ export class App {
   private editText!: EditText;
   private busy = false;
   private textBar!: TextBar;
+  private bar!: MiniBar;
+  private reader!: ReadAloud;
+  private scroller!: AutoScroll;
+  private laserBar!: LaserBar;
   /** Opens on a click on a comment or a text highlight. */
   private card!: NoteCard;
   /** Popup that shows where a link in the PDF points (citations, figures) while you hover it. */
@@ -184,7 +197,14 @@ export class App {
     this.applyPageColor();
     this.ruler = new Ruler(this.el.stage);
     measureHook.scale = () => this.measureScale();
-    this.textBar = new TextBar(this.el.stage, () => this.el.container, () => !!this.doc && !this.canvas && !this.ann.annotating, c => void this.highlightText(c));
+    this.bar = new MiniBar(this.el.stage);
+    this.reader = new ReadAloud(this.bar, () => this.nothingToRead());
+    this.scroller = new AutoScroll(this.bar);
+    this.laserBar = new LaserBar(this.bar, {
+      ann: () => this.ann, off: () => this.setAnnotating(false),
+      options: () => (this.rail.optionsOpen ? this.rail.closeFlyout() : this.rail.openFlyout('laser', this.el.annotBtn)),
+    });
+    this.textBar = new TextBar(this.el.stage, () => this.el.container, () => !!this.doc && !this.canvas && !this.ann.annotating, (c, style) => void this.highlightText(c, style), () => void this.quoteToNote());
     this.audioBar = new AudioBar(this.el.stage);
     this.card = new NoteCard(this.root);
     this.refPreview = new RefPreview(() => (this.doc && !this.canvas ? this.view : null), () => !this.ann.annotating);
@@ -252,7 +272,7 @@ export class App {
     this.el.annotBtn = h('button', { type: 'button', class: 'annot-btn', title: 'Annotate (A)', 'aria-pressed': 'false', onclick: () => this.toggleAnnotate() }, icon('annotate', 17), h('span', {}, 'Annotate'));
     this.el.saveBtn = tb('save', 'Save (Ctrl+S)', () => void this.save(), 'doc-only');
     this.el.more = tb('more', 'More options', () => this.moreMenu());
-    this.el.notesBtn = h('button', { type: 'button', class: 'notes-btn', title: 'Notes (Ctrl+Shift+O)', 'aria-pressed': 'false', onclick: () => this.notesButton() }, icon('notebook', 17), h('span', {}, 'Notes'));
+    this.el.notesBtn = h('button', { type: 'button', class: 'notes-btn', title: 'Notes (Ctrl+Shift+O)', 'aria-pressed': 'false', onclick: () => void this.notesButton() }, icon('notebook', 17), h('span', {}, 'Notes'));
 
     this.el.titlebar = h('header', { class: 'titlebar' },
       h('div', { class: 'tb-left' }, logo, this.el.sideBtn, h('div', { class: 'title' }, this.el.name, this.el.state)),
@@ -318,6 +338,8 @@ export class App {
       select: id => this.selectTab(id),
       close: id => void this.closeTab(this.tabs.find(t => t.id === id)),
       closeOthers: id => void this.closeOtherTabs(id),
+      reopen: () => void this.reopenTab(),
+      canReopen: () => this.closed.length > 0,
       showInFolder: id => {
         const p = this.tabs.find(t => t.id === id)?.doc?.path;
         if (p) void api.showInFolder(p);
@@ -325,7 +347,8 @@ export class App {
       open: () => void this.openDialog(),
     });
     this.nv = new NotesView({
-      openPdf: (p, page) => void this.openPdfAt(p, page),
+      openPdf: (p, sub) => void this.openPdfAt(p, sub),
+      draggedQuote: () => this.quoteOfSelection()?.() ?? '',
       activePdf: () => this.activePdf(),
       leave: () => this.leaveNotes(),
       dirtyChanged: () => {
@@ -357,11 +380,11 @@ export class App {
     clear(this.el.recent);
     if (vaults.length) {
       const vl = h('div', { class: 'recent-list' });
-      for (const v of vaults.slice(0, 4)) {
-        const row = h('div', { class: 'recent-row', role: 'button', tabindex: '0', title: v.path },
+      for (const v of vaults.slice(0, 6)) {
+        const row = h('div', { class: 'recent-row vault', role: 'button', tabindex: '0', title: v.path },
           h('div', { class: 'file-ico notes' }, icon('notebook', 18)),
           h('div', { class: 'rr-text' }, h('span', { class: 'rr-name' }, v.name), h('span', { class: 'rr-dir' }, v.dir)),
-          h('span', { class: 'rr-when' }, ago(v.opened)),
+          v.obsidian ? h('span', { class: 'rr-when obs', title: 'One of your Obsidian vaults. It opens where it is; nothing is copied.' }, 'Obsidian') : h('span', { class: 'rr-when' }, ago(v.opened)),
         );
         const open = () => void this.openRecentVault(v.path);
         row.addEventListener('click', open);
@@ -375,10 +398,18 @@ export class App {
         });
         vl.append(row);
       }
-      this.el.recent.append(h('div', { class: 'recent-head' }, 'Recent notes'), vl);
+      this.el.recent.append(h('div', { class: 'recent-head' }, 'Your notes'), vl);
     }
     if (!list.length) return;
     const ul = h('div', { class: 'recent-list' });
+    // Several PDFs were open together: one click brings them all back.
+    const again = this.lastOpen.filter(p => list.some((r: { path: string }) => r.path === p));
+    if (again.length > 1) {
+      const all = async () => { for (const p of again) await this.openPath(p); };
+      ul.append(h('button', { type: 'button', class: 'recent-row again', title: again.map(p => p.split(/[\\/]/).pop()).join('\n'), onclick: () => void all() },
+        h('div', { class: 'file-ico' }, icon('newWindow', 18)),
+        h('div', { class: 'rr-text' }, h('span', { class: 'rr-name' }, `Open the ${again.length} PDFs from last time`), h('span', { class: 'rr-dir' }, again.map(p => p.split(/[\\/]/).pop()!.replace(/\.pdf$/i, '')).join(', ')))));
+    }
     for (const r of list) {
       const row = h('div', { class: 'recent-row', role: 'button', tabindex: '0', title: r.path },
         h('div', { class: 'file-ico' }, icon('file', 18)),
@@ -405,10 +436,13 @@ export class App {
   // ================================================================== notes mode
 
   /** The title-bar Notes button: shows the notes, or asks for a notes folder the first time. */
-  private notesButton() {
+  private async notesButton() {
     if (this.nv.active) return this.leaveNotes();
     if (this.nv.vault) return this.enterNotes();
+    const vaults = await api.vault.recent();
     showMenu(this.el.notesBtn, [
+      ...vaults.slice(0, 8).map((v): MenuItem => ({ label: v.name, icon: 'notebook', hint: v.obsidian ? 'Obsidian' : undefined, action: () => void this.openRecentVault(v.path) })),
+      ...(vaults.length ? [{ separator: true } as MenuItem] : []),
       { label: 'Open notes…', icon: 'folderOpen', action: () => void this.openNotesDialog() },
       { label: 'Create notes…', icon: 'newNote', action: () => void this.createNotes() },
     ]);
@@ -470,10 +504,18 @@ export class App {
   }
 
   /** A note's link to a PDF: opens it (or its tab) at a page. */
-  private async openPdfAt(p: string, page?: number) {
+  private async openPdfAt(p: string, sub = '') {
     this.leaveNotes();
     await this.openPath(p);
-    if (page && this.doc && !this.canvas && this.doc.path.toLowerCase() === p.toLowerCase()) this.view.page = Math.min(Math.max(1, page), this.view.pageCount);
+    const { page, spot, rect, search } = placeOf(sub);
+    if (!this.doc || this.canvas || this.doc.path.toLowerCase() !== p.toLowerCase()) return;
+    if (!page && search) return this.findWords(search);
+    if (!page) return;
+    this.view.page = Math.min(Math.max(1, page), this.view.pageCount);
+    // A link to exact words, or to a part of the page, shows it for a moment.
+    if (page > this.view.pageCount) return;
+    if (spot) await showPlace(this.view, page, spot);
+    else if (rect) await showRect(this.view, page, rect);
   }
 
   /** The PDF being read (active tab first), for a note's "Link to the PDF page". */
@@ -503,6 +545,8 @@ export class App {
     view.keepFit(() => !!tab.doc && !tab.canvas && !pane.hidden && !this.pres?.on);
     sidebar.onJumpToNote = n => void this.jumpToNote(n);
     sidebar.onExportNotes = () => void this.exportNotes();
+    sidebar.onNotesToNote = () => void this.marksToNote();
+    container.addEventListener('dragstart', e => { if (selectedTextRects(window.getSelection()).size) e.dataTransfer?.setData('application/x-ink-quote', '1'); });
     this.textBar.watch(container);
     const rail = new Rail(pane, ann, {
       equation: () => void this.insertEquation(),
@@ -520,6 +564,7 @@ export class App {
         this.useTool(t);
       },
       measureScale: how => void this.setMeasureScale(how),
+      laserChanged: () => this.laserBar.repaint(),
     });
     const quick = rail.quickButtons(['pen', 'highlighter', 'eraser']);
     const tab: DocTab = { id: this.nextTabId++, pane, container, view, ann, rail, sidebar, quick, doc: null, dirty: false, canvas: null, rev: 0 };
@@ -559,6 +604,7 @@ export class App {
     if (prev && prev !== tab) this.showActive();
     this.renderTabs();
     this.syncSplitBtn();
+    this.laserBar.sync();
   }
 
   /** Brings the title bar up to date with the active tab after a switch. */
@@ -626,7 +672,9 @@ export class App {
 
   /** Tells the main process which files this window has open and whether any has unsaved changes. */
   private syncWindow() {
-    api.setFiles(this.tabs.map(t => t.doc?.path ?? '').filter(Boolean));
+    const files = this.tabs.map(t => t.doc?.path ?? '').filter(Boolean);
+    api.setFiles(files);
+    if (files.length) localStorage.setItem('ink.open', JSON.stringify(files));
     api.setDirty(this.tabs.some(t => t.dirty) || !!this.nv?.unsaved);
   }
 
@@ -655,6 +703,19 @@ export class App {
     return true;
   }
 
+  /** Files of tabs closed in this window, the last one at the end. */
+  private closed: string[] = [];
+
+  /** Ctrl+Shift+T: opens the tab that was closed last, on the page it was on. */
+  private async reopenTab() {
+    const p = this.closed.pop();
+    if (p) await this.openPath(p);
+    else toast('No closed tab to open again');
+  }
+
+  /** The PDFs that were open together last time, for the start screen. Read before this window writes its own. */
+  private lastOpen: string[] = (() => { try { return JSON.parse(localStorage.getItem('ink.open') ?? '[]'); } catch { return []; } })();
+
   private async closeOtherTabs(id: number) {
     for (const t of [...this.tabs]) {
       if (t.id === id) continue;
@@ -665,6 +726,7 @@ export class App {
 
   /** Removes a tab without asking. */
   private discardTab(tab: DocTab) {
+    if (tab.doc?.path) this.closed = [...this.closed.filter(p => p !== tab.doc!.path), tab.doc.path].slice(-20);
     if (this.rec?.tab === tab) this.rec.r.cancel(), (this.rec = null), this.audioBar.hide();
     if (this.player.clip && tab.doc?.audio.includes(this.player.clip)) this.closePlayer();
     this.splits.get(tab)?.close();
@@ -736,6 +798,8 @@ export class App {
   /** Opens a PDF in a new tab (or in this tab while it shows the start screen). */
   async openPath(p: string) {
     if (this.busy) return;
+    // Opened from Explorer or dropped while notes are on screen: it must not open behind them.
+    this.leaveNotes();
     const same = this.tabs.find(t => t.doc?.path && t.doc.path.toLowerCase() === p.toLowerCase());
     if (same) {
       // Already open: show that tab.
@@ -935,6 +999,7 @@ export class App {
    * the theme and Recent files are kept.
    */
   private resetModes() {
+    this.bar.close();
     if (this.pres?.on) void this.pres.stop();
     if (this.zb?.on) void this.zb.set(false);
     if (this.ruler.visible) this.ruler.toggle(false);
@@ -970,6 +1035,7 @@ export class App {
 
   async newDocument(spec: NewDocSpec) {
     if (this.busy) return;
+    this.leaveNotes();
     const prev = this.tab;
     const fresh = !!this.doc;
     this.busy = true;
@@ -1783,9 +1849,9 @@ export class App {
   }
 
   /** Highlights the selected text (reading mode). Returns false when no page text is selected. */
-  async highlightText(color?: string) {
+  async highlightText(color?: string, style: MarkStyle = 'highlight') {
     if (!this.doc || this.canvas) return false;
-    const n = await this.ann.highlightSelection(color);
+    const n = await this.ann.highlightSelection(color ?? (style === 'highlight' ? undefined : lineColor(toolSettings.highlighter.color)), undefined, style);
     this.textBar.hide();
     return n > 0;
   }
@@ -1817,6 +1883,9 @@ export class App {
   async jumpToNote(n: Note) {
     const doc = this.view.doc;
     if (!doc || this.canvas || n.page >= this.view.pageCount) return;
+    // The list may have opened just now: the page changing its size would close the card again.
+    await this.view.settled();
+    if (doc !== this.view.doc) return;
     const page = await doc.getPage(n.page + 1);
     const vp1 = page.getViewport({ scale: 1 });
     const [ux0, uy0] = vp1.convertToPdfPoint(n.box.x0, n.box.y0);
@@ -2078,7 +2147,7 @@ export class App {
         const marks = layer.renderArea(k, { left, top, width, height });
         ctx.drawImage(marks, 0, 0, out.width, out.height);
       }
-      const blob = await new Promise<Blob | null>(res => out.toBlob(res, 'image/png'));
+      const blob = await pngOf(out);
       const ok = blob && (await api.copyImage(new Uint8Array(await blob.arrayBuffer())));
       toast(ok ? 'Copied as a picture. Paste it anywhere with Ctrl+V.' : 'Could not copy the picture.');
     } catch {
@@ -2236,7 +2305,7 @@ export class App {
       this.el.findbar.classList.toggle('notfound', state === 1 && !!this.el.findInput.value);
     });
     tab.container.addEventListener('scroll', () => { tab.rail.positionSelbar(); this.card.hide(); }, { passive: true });
-    bus.on('scalechanging', () => this.card.hide());
+    bus.on('scalechanging', () => { this.card.hide(); if (active()) this.reader.remark(); });
   }
 
   private wireAnnotations(tab: DocTab) {
@@ -2247,6 +2316,7 @@ export class App {
       clearTimeout(notesTimer);
       notesTimer = setTimeout(() => tab.sidebar.refreshNotes(), 250) as unknown as number;
     });
+    for (const what of ['mode', 'tool']) tab.ann.on(what, () => { if (tab === this.tab) this.laserBar.sync(); });
     tab.ann.on('edit', ({ layer, obj }: { layer: PageLayer; obj: FabricObject }) => void this.editObject(layer, obj));
     tab.ann.on('capture', ({ layer, rect }: { layer: PageLayer; rect: Box }) => void this.copyArea(layer, rect));
     tab.ann.on('context', (c: { layer: PageLayer; obj: FabricObject | null; at: { x: number; y: number }; x: number; y: number }) => void this.drawContext(tab, c));
@@ -2259,6 +2329,21 @@ export class App {
     tab.ann.audioTap = o => this.playObject(o, tab);
     tab.ann.iconTap = (layer, o) => this.openIcon(tab, layer, o);
     tab.ann.markTap = (layer, o, at) => this.openHighlight(layer, o, at);
+    tab.ann.editTap = (layer, o) => {
+      if (this.pres?.on) return;
+      this.useTool('select');
+      layer.canvas.setActiveObject(o);
+      layer.canvas.requestRenderAll();
+      this.ann.onSelection(layer);
+      if (o.kind === 'text') {
+        // At the end of the text, to go on writing.
+        const box = o as Textbox;
+        box.enterEditing();
+        box.setSelectionStart(box.text.length);
+        box.setSelectionEnd(box.text.length);
+      }
+      else if (o.kind === 'equation' || o.kind === 'graph') void this.editObject(layer, o);
+    };
   }
 
   /** A click on a comment shows its text; on a voice note it plays or pauses. `edit` is off in the second view. */
@@ -2296,8 +2381,12 @@ export class App {
         { label: 'Copy', icon: 'copy', hint: 'Ctrl+C', action: use(() => document.execCommand('copy')) },
         { label: 'Copy without line breaks', hint: 'Ctrl+Shift+C', action: use(() => void this.textBar.copy(false)) },
         { label: 'Copy as a quote', icon: 'quote', action: use(() => void this.textBar.copy(true)) },
+        { label: 'Add to a note', icon: 'newNote', hint: 'Q', action: use(() => void this.quoteToNote()) },
+        { label: 'Read aloud from here', icon: 'speaker', action: use(() => this.readAloud()) },
         { separator: true },
         { label: 'Highlight', icon: 'highlighter', hint: 'H', action: use(() => void this.highlightText()) },
+        { label: 'Underline', icon: 'underline', hint: 'U', action: use(() => void this.highlightText(undefined, 'underline')) },
+        { label: 'Strike through', icon: 'strike', hint: 'X', action: use(() => void this.highlightText(undefined, 'strike')) },
       ]);
     }
     const link = t.closest('.annotationLayer a[href]') as HTMLAnchorElement | null;
@@ -2381,7 +2470,8 @@ export class App {
     if (this.pres?.on) return;
     this.card.highlight({
       id: String(o.id),
-      colors: HIGHLIGHT_COLORS,
+      name: o.mark === 'underline' ? 'Underline' : o.mark === 'strike' ? 'Strike-through' : 'Highlight',
+      colors: o.mark ? LINE_COLORS : HIGHLIGHT_COLORS,
       color: String(o.fill),
       at: { left: at.x - 20, right: at.x + 20, top: at.y - 12, bottom: at.y + 12 },
       recolor: c => {
@@ -2390,7 +2480,8 @@ export class App {
         layer.canvas.requestRenderAll();
         layer.commit();
       },
-      remove: () => this.removeObject(layer, o, 'Highlight removed'),
+      note: () => void this.marksToNote(n => n.id === o.id),
+      remove: () => this.removeObject(layer, o, o.mark === 'underline' ? 'Underline removed' : o.mark === 'strike' ? 'Strike-through removed' : 'Highlight removed'),
     });
   }
 
@@ -2660,14 +2751,82 @@ export class App {
     this.syncSplitBtn();
   }
 
+  /** The notes folder used last, or one the user picks. */
+  private async ensureVault(): Promise<boolean> {
+    if (this.nv.vault) return true;
+    let v = null;
+    for (const r of await api.vault.recent()) if ((v = await api.vault.openRecent(r.path))) break;
+    v ??= await api.vault.pick();
+    return !!v && (await this.nv.open(v));
+  }
+
+  // ================================================================== from a PDF to a note
+
+  /** The selected words as a quote with a link back to them; made later, when the note is known. */
+  private quoteOfSelection(): (() => string) | null {
+    const sel = window.getSelection(), t = this.tab, rects = selectedTextRects(sel);
+    if (!t.doc?.path || t.canvas || !rects.size) return null;
+    const pages = [...rects.keys()].map(i => i + 1).sort((a, b) => a - b), text = cleanText(sel!.toString()), at = selectedPlace(t.view, sel);
+    const doc = { path: t.doc.path, name: t.doc.name }, page = at?.page ?? pages[0];
+    return () => quoteBlock(text, this.nv.pdfLink(doc, `page=${page}${at ? '&selection=' + at.spot : ''}`, this.sourceLabel(doc.name, page, pages.at(-1)!)));
+  }
+
+  /** "p. 3" in the note of this PDF; with the PDF's name in others. */
+  private sourceLabel(name: string, page: number, last = page) {
+    const base = name.replace(/\.pdf$/i, ''), p = last > page ? `pp. ${page}–${last}` : `p. ${page}`;
+    return this.noteFor(this.tab.doc?.path ?? '') === this.nv.openPath ? p : `${base}, ${p}`;
+  }
+
+  /** Q, or "Add to a note" in the bar over selected words. */
+  private async quoteToNote() {
+    const quote = this.quoteOfSelection();
+    if (!quote) return void this.needsFile();
+    if (!(await this.noteBeside())) return;
+    this.nv.insertBlock(quote());
+    window.getSelection()?.removeAllRanges();
+    this.textBar.hide();
+  }
+
+  /** All highlights, comments and text boxes in a note, each with a link back. `only` picks some of them. */
+  private async marksToNote(only?: (n: Note) => boolean) {
+    if (!this.doc?.path || this.canvas) return void this.needsFile();
+    this.ann.finishEditing();
+    const doc = { path: this.doc.path, name: this.doc.name }, notes = (await this.notes()).filter(n => !only || only(n));
+    if (!notes.some(n => markBlock(n, ''))) return void toast('There is nothing with words here yet: highlight something first', 4000);
+    if (!(await this.noteBeside())) return;
+    this.nv.insertBlock(marksBlock(notes, n => this.nv.pdfLink(doc, `page=${n.page + 1}${n.spot ? '&selection=' + n.spot : ''}`, this.sourceLabel(doc.name, n.page + 1))));
+    const n = notes.filter(x => markBlock(x, '')).length;
+    if (n > 1) toast(`${n} notes added`);
+  }
+
+  private needsFile() {
+    if (this.doc && !this.doc.path) toast('Save this PDF first, so the note can link to it', 5000, { label: 'Save', run: () => void this.save() });
+  }
+
+  private noteFor(pdf: string): string {
+    try { return JSON.parse(localStorage.getItem('ink.noteFor') ?? '{}')[pdf.toLowerCase()] ?? ''; } catch { return ''; }
+  }
+
+  /** Shows a note beside the PDF being read: the one there is, the one used for this PDF before, or one the user picks. */
+  private async noteBeside(): Promise<boolean> {
+    const t = this.tab, now = this.splits.get(t);
+    if (now?.note && this.nv.embedded && this.nv.openPath) return true;
+    if (!(await this.ensureVault())) return false;
+    const pdf = t.doc!.path, before = this.noteFor(pdf), name = t.doc!.name.replace(/\.pdf$/i, '');
+    const ok = before && this.nv.has(before) ? await this.nv.openNote(before) : await this.nv.pickNote({ label: `New note “${name}”`, name });
+    if (!ok || !this.nv.openPath || this.tab !== t) return false;
+    const list = (() => { try { return JSON.parse(localStorage.getItem('ink.noteFor') ?? '{}'); } catch { return {}; } })();
+    delete list[pdf.toLowerCase()];
+    localStorage.setItem('ink.noteFor', JSON.stringify(Object.fromEntries([...Object.entries(list).slice(-299), [pdf.toLowerCase(), this.nv.openPath]])));
+    if (!this.splits.has(t)) await this.toggleSplit();
+    this.splits.get(t)!.holdNote();
+    this.placeNote();
+    return true;
+  }
+
   /** The split's "A note…": the notes folder used last (or a pick), then which note. */
   private async pickSplitNote(into: HTMLElement): Promise<boolean> {
-    if (!this.nv.vault) {
-      let v = null;
-      for (const r of await api.vault.recent()) if ((v = await api.vault.openRecent(r.path))) break;
-      v ??= await api.vault.pick();
-      if (!v || !(await this.nv.open(v))) return false;
-    }
+    if (!(await this.ensureVault())) return false;
     if (!(await this.nv.pickNote())) return false;
     this.nv.attach(into);
     requestAnimationFrame(() => this.nv.focusEditor());
@@ -2693,11 +2852,12 @@ export class App {
     else this.nv.dock();
   }
 
-  /** The note went out of view. Its unsaved text is kept, but say so. */
+  /** The notes went out of view. Unsaved text is kept, but say so. */
   private noteLeft() {
     this.placeNote();
-    if (!this.nv.unsaved || this.nv.embedded) return;
-    toast(`“${this.nv.noteTitle.replace(/^● /, '')}” still has unsaved changes`, 6000, { label: 'Save', run: () => void this.nv.save() });
+    const names = this.nv.unsavedNames;
+    if (!names.length || this.nv.embedded) return;
+    toast(names.length === 1 ? `“${names[0]}” still has unsaved changes` : `${names.length} notes still have unsaved changes`, 6000, { label: names.length === 1 ? 'Save' : 'Save all', run: () => void this.nv.saveAll() });
   }
 
   /** A tab as something the right half of split view can show. */
@@ -2723,10 +2883,15 @@ export class App {
   }
 
   private moreMenu() {
+    showMenu(this.el.more, this.moreItems());
+  }
+
+  private moreItems(): MenuItem[] {
     const has = !!this.doc;
-    const sub = (label: string, icon: string, list: () => MenuItem[], disabled = false): MenuItem =>
-      ({ label, icon, hint: '›', disabled, action: () => showMenu(this.el.more, list()) });
-    const items: MenuItem[] = [
+    const sub = (label: string, icon: string, list: () => MenuItem[], disabled = false): MenuItem => ({ label, icon, disabled, sub: list });
+    return [
+      { label: 'Search commands…', icon: 'search', hint: 'Ctrl+Shift+P', action: () => void this.searchCommands() },
+      { separator: true },
       { label: 'Open…', icon: 'folderOpen', hint: 'Ctrl+O', action: () => void this.openDialog() },
       { label: 'New PDF…', icon: 'newPdf', hint: 'Ctrl+Shift+N', action: () => void this.newDocDialog() },
       { label: 'New window', icon: 'newWindow', hint: 'Ctrl+N', action: () => api.newWindow() },
@@ -2734,12 +2899,12 @@ export class App {
       { separator: true },
       { label: 'Save', icon: 'save', hint: 'Ctrl+S', disabled: !has, action: () => void this.save() },
       { label: 'Save a copy…', hint: 'Ctrl+Shift+S', disabled: !has, action: () => void this.saveAs() },
-      ...(this.canvas ? [] : [{ label: 'Save a smaller copy…', icon: 'export', disabled: !has, action: () => void this.saveSmallerCopy() }]),
+      ...(this.canvas ? [] : [{ label: 'Save a smaller copy…', icon: 'export', words: 'compress reduce size', disabled: !has, action: () => void this.saveSmallerCopy() }]),
       { label: 'Print…', icon: 'print', hint: 'Ctrl+P', disabled: !has, action: () => void this.print() },
       { label: 'Show in folder', icon: 'folderOpen', disabled: !has || !this.doc?.path, action: () => void api.showInFolder(this.doc!.path) },
       { separator: true },
       ...(this.canvas ? [
-        { label: 'Background', icon: 'canvas', hint: '›', action: () => this.canvasBgMenu() },
+        { label: 'Background', icon: 'canvas', sub: () => this.canvasBgMenu() },
       ] : [
         sub('Pages', 'pageAdd', () => this.pagesMenu(), !has),
         sub('Add to page', 'stamp', () => [
@@ -2749,8 +2914,10 @@ export class App {
         sub('Notes', 'annotate', () => [
           { label: 'Notes list', icon: 'annotate', action: () => this.showNotes() },
           { label: 'Export notes…', icon: 'export', action: () => void this.exportNotes() },
+          { label: 'Put my highlights in a note…', icon: 'newNote', action: () => void this.marksToNote() },
           { label: this.rec ? 'Stop recording audio notes' : 'Record audio notes', icon: this.rec ? 'stop' : 'mic', hint: 'Ctrl+Shift+R', action: () => void this.toggleRecording() },
           ...(this.lectures().length ? [{ label: 'Play the recording', icon: 'play', action: () => void this.playClip(this.lectures()[this.lectures().length - 1], 0) }] : []),
+          { label: 'Test myself on my highlights', icon: 'cover', words: 'quiz study cover recall flashcards hide', checked: this.ann.quiz ? true : undefined, action: () => this.toggleQuiz() },
           { label: this.inkHidden ? 'Show my annotations' : 'Hide my annotations', icon: this.inkHidden ? 'eye' : 'eyeOff', action: () => this.toggleInk() },
         ], !has),
       ]),
@@ -2759,26 +2926,53 @@ export class App {
       { label: 'Keyboard shortcuts', icon: 'keyboard', hint: 'F1', action: () => this.showShortcuts() },
       { label: 'About Ink PDF', icon: 'info', action: () => this.about() },
       { separator: true },
-      { label: 'Exit', icon: 'close', hint: 'Alt+F4', action: () => api.quit() },
+      { label: 'Exit', icon: 'close', hint: 'Alt+F4', words: 'quit close app', action: () => api.quit() },
     ];
-    showMenu(this.el.more, items);
+  }
+
+  /** Every command there is now, in one list to search (Ctrl+Shift+P). */
+  private searchCommands() {
+    if (document.querySelector('dialog[open]')) return;
+    const notes = this.nv.active || this.nv.embedded, pdf = !!this.doc && !this.nv.active;
+    const tool = (label: string, icon: string, hint: string, name: ToolName, words = ''): Command => ({ label, path: 'Tools', icon, hint, words, run: () => { this.useTool(name); this.rail.showFull(); } });
+    const go = (label: string, icon: string, hint: string, run: () => void, words = ''): Command => ({ label, path: '', icon, hint, words, run });
+    const list: Command[] = [
+      ...(notes ? this.nv.commands() : []),
+      ...(pdf ? [
+        tool('Pen', 'pen', 'P', 'pen', 'draw write ink'), tool('Highlighter', 'highlighter', 'H', 'highlighter', 'marker'), tool('Eraser', 'eraser', 'E', 'eraser', 'rubber delete'),
+        tool('Select and move', 'select', 'V', 'select', 'lasso pointer'), tool('Shapes', 'shape', 'S', 'shape', 'rectangle circle arrow line dashed'), tool('Text box', 'text', 'T', 'text', 'type write'),
+        tool('Comment', 'comment', 'N', 'comment', 'sticky note annotation'), tool('Voice note', 'mic', 'O', 'voice', 'audio record'), tool('Measure', 'measure', 'M', 'measure', 'distance area scale'),
+        tool('Laser pointer', 'laser', 'K', 'laser', 'present'), tool('Copy an area as a picture', 'snip', 'C', 'snip', 'screenshot snapshot crop'),
+        go('Equation', 'equation', 'Ctrl+E', () => void this.insertEquation(), 'math latex formula'), go('Graph', 'graph', 'Ctrl+Shift+G', () => void this.insertGraph(), 'plot function chart'),
+        go('Picture', 'image', 'Ctrl+V', () => void this.insertImage(), 'image photo insert'),
+        go('Find', 'search', 'Ctrl+F', () => this.openFind(), 'search text'), go('Go to page', 'file', 'Ctrl+G', () => { this.el.pageIn.focus(); this.el.pageIn.select(); }, 'jump'),
+        go('Pages and contents', 'sidebar', '', () => this.el.sideBtn.click(), 'sidebar thumbnails outline bookmarks'),
+        go('Fit to width', 'fitWidth', 'Ctrl+0', () => this.view.setScale('page-width'), 'zoom'), go('Fit to page', 'fitPage', '', () => this.view.setScale('page-fit'), 'zoom'),
+        ...(this.closed.length ? [go('Open the last closed tab again', 'undo', 'Ctrl+Shift+T', () => void this.reopenTab(), 'reopen restore')] : []),
+        go('Two-page view', 'twoPage', '', () => { this.view.spread = this.view.spread ? 0 : 1; }, 'spread book'),
+      ] : []),
+      ...commandsIn(this.moreItems().filter(i => !i.label?.startsWith('Search commands'))),
+      go(this.nv.active ? 'Back to the PDFs' : 'Notes', 'notebook', 'Ctrl+Shift+O', () => this.el.notesBtn.click(), 'obsidian vault'),
+    ];
+    return searchCommands(list);
   }
 
   private pagesMenu(): MenuItem[] {
     const p = this.view.page;
     return [
-      { label: 'Edit the PDF’s text', icon: 'textEdit', hint: 'Ctrl+Shift+E', checked: this.editText.on ? true : undefined, action: () => this.toggleEditText() },
+      { label: 'Edit the PDF’s text', icon: 'textEdit', words: 'change correct words', hint: 'Ctrl+Shift+E', checked: this.editText.on ? true : undefined, action: () => this.toggleEditText() },
       { separator: true },
-      { label: 'Insert page…', icon: 'pageAdd', action: () => void this.insertPageFlow() },
+      { label: 'Insert page…', icon: 'pageAdd', words: 'add blank new page', action: () => void this.insertPageFlow() },
       { label: 'Duplicate this page', icon: 'copy', action: () => void this.duplicatePage(p) },
       { label: 'Delete this page', icon: 'pageRemove', disabled: this.view.pageCount <= 1, action: () => void this.deletePage(p) },
       { separator: true },
-      { label: 'Add pages from PDF…', icon: 'newPdf', action: () => void this.addPagesFromPdf() },
-      { label: 'Extract pages…', icon: 'file', action: () => void this.extractPagesFlow() },
-      { label: 'Save pages as pictures…', icon: 'image', action: () => void this.pagePicturesFlow() },
+      { label: 'Add writing space…', icon: 'panelRight', words: 'margin notes room extend larger', action: () => void this.addSpaceFlow() },
+      { label: 'Add pages from PDF…', icon: 'newPdf', words: 'merge combine join append', action: () => void this.addPagesFromPdf() },
+      { label: 'Extract pages…', icon: 'file', words: 'split separate cut', action: () => void this.extractPagesFlow() },
+      { label: 'Save pages as pictures…', icon: 'image', words: 'export png jpg image', action: () => void this.pagePicturesFlow() },
       { separator: true },
       { label: 'Add page numbers…', icon: 'pageNumbers', action: () => void this.pageNumbersFlow() },
-      { label: 'Make scanned pages searchable', icon: 'ocr', action: () => void this.makeSearchable() },
+      { label: 'Make scanned pages searchable', icon: 'ocr', words: 'ocr recognize text scan', action: () => void this.makeSearchable() },
       { label: this.pageBookmarked() ? 'Remove bookmark' : 'Bookmark this page', icon: 'bookmark', hint: 'Ctrl+D', action: () => void this.toggleBookmark() },
     ];
   }
@@ -2789,63 +2983,65 @@ export class App {
       { label: 'Split view', icon: 'split', hint: 'Ctrl+\\', checked: this.splits.has(this.tab) ? true : undefined, action: () => void this.toggleSplit() },
       { label: 'Zoom box', icon: 'zoombox', hint: 'Z', disabled: !pdf, action: () => void this.toggleZoomBox() },
       { label: 'Ruler', icon: 'ruler', hint: 'R', checked: this.ruler.visible ? true : undefined, disabled: !has, action: () => this.toggleRuler() },
-      { label: 'Reading focus', icon: 'focus', hint: 'F', disabled: !has, action: () => this.focusMenu() },
+      { label: 'Reading focus', icon: 'focus', words: 'line guide dim', hint: 'F', disabled: !has, sub: () => this.focusMenu() },
+      { label: 'Read aloud', icon: 'speaker', words: 'speak voice listen text to speech', disabled: !pdf, checked: this.reader.on ? true : undefined, action: () => this.readAloud() },
+      { label: 'Auto-scroll', icon: 'scrollDown', words: 'automatic teleprompter', disabled: !pdf, checked: this.scroller.on ? true : undefined, action: () => this.autoScroll() },
       { label: 'Preview links on hover', icon: 'eye', checked: this.refPreview.on ? true : undefined, action: () => this.refPreview.set(!this.refPreview.on) },
       ...(this.canvas ? [] : [
-        { label: 'Rotate clockwise', icon: 'rotateRight', disabled: !has, action: () => this.view.rotate(90) },
+        { label: 'Rotate clockwise', icon: 'rotateRight', words: 'turn', disabled: !has, action: () => this.view.rotate(90) },
         { label: 'Rotate counterclockwise', icon: 'rotateLeft', disabled: !has, action: () => this.view.rotate(-90) },
       ]),
       { separator: true },
       { label: 'Full screen', icon: 'fullscreen', hint: 'F11', action: () => this.toggleFullScreen() },
       { label: 'Present', icon: 'present', hint: 'F5', disabled: !pdf, action: () => this.present() },
       { separator: true },
-      { label: 'Theme', icon: 'theme', hint: '›', action: () => this.themeMenu() },
-      { label: 'Page colour', icon: 'file', hint: '›', action: () => this.pageColorMenu() },
+      { label: 'Theme', icon: 'theme', sub: () => this.themeMenu() },
+      { label: 'Page colour', icon: 'file', sub: () => this.pageColorMenu() },
     ];
   }
 
-  private canvasBgMenu() {
+  private canvasBgMenu(): MenuItem[] {
     const cur = this.canvas?.bg;
     const items: [CanvasBg, string][] = [['blank', 'Blank'], ['dotted', 'Dotted'], ['grid', 'Grid']];
-    showMenu(this.el.more, items.map(([id, label]) => ({ label, checked: cur === id ? true : undefined, action: () => this.setCanvasBg(id) })));
+    return items.map(([id, label]) => ({ label, checked: cur === id ? true : undefined, action: () => this.setCanvasBg(id) }));
   }
 
-  private focusMenu() {
+  private focusMenu(): MenuItem[] {
     const f = this.focusLine;
     const item = (n: FocusSize, label: string) => ({ label, checked: f.on && f.size === n ? true : undefined, action: () => f.set(true, n) });
-    showMenu(this.el.more, [
+    return [
       { label: 'Off', checked: f.on ? undefined : true, action: () => f.set(false) },
       item(1, 'One line'),
       item(3, 'Three lines'),
       item(5, 'Five lines'),
-    ]);
+    ];
   }
 
-  private themeMenu() {
+  private themeMenu(): MenuItem[] {
     const cur = localStorage.getItem('ink.theme') ?? 'system';
     const set = (t: string) => {
       localStorage.setItem('ink.theme', t);
       void api.setTheme(t);
     };
-    showMenu(this.el.more, [
+    return [
       { label: 'Use system setting', checked: cur === 'system' ? true : undefined, action: () => set('system') },
       { label: 'Light', checked: cur === 'light' ? true : undefined, action: () => set('light') },
-      { label: 'Dark', checked: cur === 'dark' ? true : undefined, action: () => set('dark') },
-    ]);
+      { label: 'Dark', checked: cur === 'dark' ? true : undefined, words: 'night black', action: () => set('dark') },
+    ];
   }
 
   /**
    * Page colour on screen: normal, dark (pages shown inverted, colours kept), or dark only
    * while the app theme is dark. Only the view changes: saving and printing are not affected.
    */
-  private pageColorMenu() {
+  private pageColorMenu(): MenuItem[] {
     const cur = this.pageColorNow;
-    showMenu(this.el.more, [
+    return [
       { label: 'Normal', checked: cur === 'normal' ? true : undefined, action: () => this.setPageColor('normal') },
-      { label: 'Dark pages', checked: cur === 'dark' ? true : undefined, action: () => this.setPageColor('dark') },
+      { label: 'Dark pages', checked: cur === 'dark' ? true : undefined, words: 'night mode invert', action: () => this.setPageColor('dark') },
       { label: 'Dark with a dark theme', checked: cur === 'auto' ? true : undefined, action: () => this.setPageColor('auto') },
-      { label: 'Warm paper', checked: cur === 'warm' ? true : undefined, action: () => this.setPageColor('warm') },
-    ]);
+      { label: 'Warm paper', checked: cur === 'warm' ? true : undefined, words: 'sepia cream', action: () => this.setPageColor('warm') },
+    ];
   }
 
   /** For tests: the live tool options. */
@@ -2866,6 +3062,44 @@ export class App {
     this.root.classList.toggle('pages-dark', c === 'dark');
     this.root.classList.toggle('pages-auto', c === 'auto');
     this.root.classList.toggle('pages-warm', c === 'warm');
+  }
+
+  // ================================================================== reading aloud, scrolling, testing yourself
+
+  private readAloud() {
+    if (this.doc && !this.canvas) void this.reader.start(this.view);
+  }
+
+  private nothingToRead() {
+    toast('There are no words to read here. If this is a scan, make it searchable first.', 7000, { label: 'Make searchable', run: () => void this.makeSearchable() });
+  }
+
+  private autoScroll() {
+    if (this.doc && !this.canvas) this.scroller.toggle(this.el.container);
+  }
+
+  /** Covers every highlight on the page until it is clicked, to test yourself on what you marked. Screen only. */
+  toggleQuiz() {
+    const ann = this.ann;
+    if (ann.quiz) return this.bar.close();
+    const { all } = ann.quizCount();
+    if (!all) return void toast('Highlight what you want to learn first. Then this covers it, and you click to check yourself.', 6000);
+    this.setAnnotating(false);
+    ann.setQuiz(true);
+    const label = h('span', { class: 'mb-label' }), count = () => { const c = ann.quizCount(); label.textContent = c.seen ? `${c.seen} of ${c.all} uncovered` : `${c.all === 1 ? '1 highlight' : `${c.all} highlights`} covered. Click one to check yourself`; };
+    count();
+    const off = ann.on('quiz', count);
+    this.bar.open('Test yourself', [label, h('div', { class: 'vsep' }), h('button', { type: 'button', class: 'mb-btn text', title: 'Cover them all again', onclick: () => { ann.setQuiz(true); count(); } }, icon('cover', 16), h('span', {}, 'Cover all'))],
+      () => { off(); ann.setQuiz(false); });
+  }
+
+  /** Room for writing beside or under the pages. */
+  private async addSpaceFlow() {
+    if (!this.doc || this.canvas || this.busy) return;
+    const s = await spaceDialog(this.view.page, this.view.pageCount), at = this.view.page - 1;
+    if (!s) return;
+    await this.changePages(doc => { for (let i = 0; i < doc.getPageCount(); i++) if (s.all || i === at) addSpace(doc, i, s); }, i => i, at, 'Writing space added');
+    this.view.setScale('page-width');
   }
 
   private about() {
@@ -2893,7 +3127,7 @@ export class App {
       ['Reading', [
         ['Ctrl+O', 'Open'], ['Ctrl+Shift+N', 'New PDF (pages or infinite canvas)'], ['Ctrl+S', 'Save'], ['Ctrl+Shift+S', 'Save a copy'], ['Ctrl+P', 'Print'], ['R', 'Ruler (strokes along its edge are straight)'],
         ['Ctrl+F · F3', 'Find · next match'], ['Ctrl + wheel · Ctrl+= / −', 'Zoom'], ['Ctrl+0', 'Fit to width'],
-        ['Ctrl+Shift+E', 'Edit the PDF’s own text'], ['Page Up / Down · Home / End', 'Move through pages'], ['← · →', 'Previous page · next page'], ['Ctrl+G', 'Go to page'], ['Ctrl+D', 'Bookmark this page (again removes it)'], ['H', 'Highlight selected text'],
+        ['Ctrl+Shift+E', 'Edit the PDF’s own text'], ['Page Up / Down · Home / End', 'Move through pages'], ['← · →', 'Previous page · next page'], ['Ctrl+G', 'Go to page'], ['Ctrl+D', 'Bookmark this page (again removes it)'], ['H · U · X', 'Highlight, underline or strike through selected text'], ['Q', 'Add selected text to a note, with a link back'],
       ]],
       ['Tabs', [
         ['Ctrl+O', 'Open a PDF in a new tab'], ['Ctrl+Tab · Ctrl+Shift+Tab', 'Next tab · previous tab'], ['Ctrl+W', 'Close tab'],
@@ -2910,6 +3144,12 @@ export class App {
       ['View', [
         ['F', 'Reading focus: dim all but a few lines'],
       ]],
+      ['Everywhere', [['Ctrl+Shift+P', 'Search all commands'], ['Ctrl+Shift+T', 'Open the last closed tab again'], ['Ctrl+Shift+O', 'Notes, and back'], ['F1', 'This list']]],
+      ['Notes', [
+        ['/', 'Add a heading, table, box, equation, drawing…'], ['[[', 'Link to a note'], ['Ctrl+N', 'New note'], ['Ctrl+O', 'Find a note'], ['Ctrl+P', 'Search commands'], ['Ctrl+Shift+F', 'Search all notes'],
+        ['Ctrl+F · Ctrl+H', 'Find · replace in the note'], ['Ctrl+B · I · K', 'Bold · italic · web link'], ['Ctrl+Shift+H', 'Highlight'], ['Ctrl+E', 'Reading view'], ['Ctrl+Shift+D', 'Drawing box'],
+        ['Ctrl+Shift+L', 'Link to the PDF page you are reading'], ['Tab · Shift+Tab', 'List item in · out'], ['Alt+↑ · Alt+↓', 'Move the line'], ['Alt+← · Alt+→', 'Back · forward'],
+      ]],
     ];
     const body = h('div', { class: 'keys-wrap' }, ...groups.map(([title, rows]) => h('section', {},
       h('h3', {}, title),
@@ -2919,6 +3159,13 @@ export class App {
   }
 
   // ================================================================== find
+
+  /** Finds words in the PDF, as if they were typed in Find. */
+  private findWords(q: string) {
+    window.getSelection()?.removeAllRanges();
+    this.el.findInput.value = q;
+    this.openFind();
+  }
 
   openFind() {
     if (!this.doc) return;
@@ -3102,7 +3349,13 @@ export class App {
     });
     window.addEventListener('drop', async e => {
       e.preventDefault();
-      if (this.nv.active) return;
+      if (this.nv.active) {
+        // In notes: a PDF dropped on the note is linked there; dropped anywhere else it opens.
+        const list = [...(e.dataTransfer?.files ?? [])].filter(f => /\.pdf$/i.test(f.name)).map(f => ({ path: api.pathForFile(f), name: f.name })).filter(f => f.path);
+        if (list.length && (e.target as HTMLElement).closest?.('.nv-editor') && this.nv.openPath) this.nv.insertBlock(list.map(f => this.nv.pdfLink(f, '', '', true)).join('\n'));
+        else for (const f of list) await this.queueOpen(f.path);
+        return;
+      }
       depth = 0;
       this.el.drop.hidden = true;
       const files = [...(e.dataTransfer?.files ?? [])];
@@ -3159,9 +3412,13 @@ export class App {
       return;
     }
     if (!down) return;
+    if (e.code === 'Space' && !typing && !t.closest('button, select') && (this.reader.on || this.scroller.on) && !this.nv.active) return run(() => (this.reader.on ? this.reader.toggle() : this.scroller.pause()));
 
     // Notes mode has its own keys; the PDF behind it must not react (Ctrl+S, Ctrl+W, P…).
-    if (ctrl && e.shiftKey && k === 'o') return run(() => (this.nv.active ? this.leaveNotes() : this.notesButton()));
+    if (ctrl && e.shiftKey && k === 'o') return run(() => (this.nv.active ? this.leaveNotes() : void this.notesButton()));
+    if (ctrl && e.shiftKey && k === 'p') return run(() => void this.searchCommands());
+    // In notes also Ctrl+P, as in Obsidian (printing is for PDFs).
+    if (ctrl && k === 'p' && (this.nv.active || (this.nv.embedded && t.closest('.split-note')))) return run(() => void this.searchCommands());
     if (this.nv.active) {
       if (this.nv.onKey(e)) return;
       if (e.key === 'F1') return run(() => this.showShortcuts());
@@ -3184,6 +3441,7 @@ export class App {
     if (ctrl && k === 'o') return run(() => void this.openDialog());
     if (ctrl && e.shiftKey && k === 'n') return run(() => void this.newDocDialog());
     if (ctrl && k === 'n') return run(() => api.newWindow());
+    if (ctrl && e.shiftKey && k === 't') return run(() => void this.reopenTab());
     if (e.key === 'F1') return run(() => this.showShortcuts());
     if (e.key === 'F11') return run(() => this.toggleFullScreen());
     if (e.key === 'Escape' && !typing && this.root.classList.contains('fullscreen') && !this.pres?.on && !this.ann.annotating) return run(() => this.toggleFullScreen());
@@ -3214,6 +3472,7 @@ export class App {
     if (k === 'escape') {
       closeMenu();
       if (!this.el.findbar.hidden) return run(() => this.closeFind());
+      if (this.bar.on && !this.ann.annotating) return run(() => this.bar.close());
       // The options of a tool close first; the tool stays on.
       if (!this.rail.flyout.hidden) return run(() => this.rail.closeFlyout());
       if (this.ann.annotating) {
@@ -3252,6 +3511,8 @@ export class App {
     if (k === 'r' && !e.shiftKey) return run(() => this.toggleRuler());
     // H with text selected while reading highlights that text; otherwise it picks the highlighter.
     if (k === 'h' && !this.ann.annotating && !this.canvas && selectedTextRects(window.getSelection()).size) return run(() => void this.highlightText());
+    if (k === 'q' && !e.shiftKey && !this.ann.annotating && !this.canvas && selectedTextRects(window.getSelection()).size) return run(() => void this.quoteToNote());
+    if ((k === 'u' || k === 'x') && !e.shiftKey && !this.ann.annotating && !this.canvas && selectedTextRects(window.getSelection()).size) return run(() => void this.highlightText(undefined, k === 'u' ? 'underline' : 'strike'));
     const tools: Record<string, ToolName> = { v: 'select', p: 'pen', h: 'highlighter', e: 'eraser', s: 'shape', t: 'text', k: 'laser', c: 'snip', n: 'comment', m: 'measure', o: 'voice' };
     if (tools[k] && e.repeat) return run(() => {}); // the key is held down
     // The key of the tool that is on turns it off, like a click on its button.

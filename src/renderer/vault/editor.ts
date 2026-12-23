@@ -1,22 +1,27 @@
 // Notes mode: the Markdown editor (CodeMirror 6, which Obsidian uses too) with a live preview:
 // headings, bold, links and lists look finished, and their Markdown marks show again only on the
 // line you're editing. [[Wiki links]] are clickable, ![[pictures]] show, `[[` suggests notes.
-import { EditorState, Prec, RangeSetBuilder, type Extension } from '@codemirror/state';
+import { EditorSelection, EditorState, Prec, RangeSetBuilder, type Extension } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, keymap, ViewPlugin, type ViewUpdate, WidgetType, drawSelection, highlightActiveLine, placeholder } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@codemirror/commands';
 import { markdown, markdownLanguage, insertNewlineContinueMarkupCommand, deleteMarkupBackward } from '@codemirror/lang-markdown';
 import { HighlightStyle, syntaxHighlighting, syntaxTree, indentOnInput, bracketMatching } from '@codemirror/language';
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
-import { search, searchKeymap, highlightSelectionMatches } from '@codemirror/search';
+import { openSearchPanel, search, searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import { tags as t } from '@lezer/highlight';
 import type { MarkdownConfig } from '@lezer/markdown';
 import { insertPictures, tagPairs, wrap } from './format';
 import { MathWidget, mathBlocks } from './mathEditor';
+import { calloutOf, commentsIn, footnoteText } from './extras';
 import { findMath } from './mathText';
-import { isWebPicture, picturesInLine, pictureTarget, pictureWidth, splitAlt, withWidth } from './pictures';
+import { placeName } from '../quote';
+import { icon } from '../ui/dom';
+import { isPdfTarget, isWebPicture, pdfPictureWidth, picturesInLine, pictureTarget, pictureWidth, splitAlt, withWidth } from './pictures';
 import type { DrawingDoc } from './drawing';
 import { DrawingPad } from './drawingPad';
 import { inTable, tables } from './tableEditor';
+import { htmlToMarkdown } from './pasteHtml';
+import { slashIcons, slashMenu, type SlashAction } from './slash';
 
 /** YAML front matter (--- … --- at the very top) is one block, so its closing --- isn't read as a heading underline. */
 const frontMatter: MarkdownConfig = {
@@ -54,8 +59,13 @@ export interface EditorHost {
   drawing(target: string): Promise<DrawingDoc | null>;
   /** The text changed. */
   changed(text: string): void;
+  draggedQuote(): string;
+  /** Something picked in the / menu that needs more than text. */
+  slash(what: SlashAction): void;
   /** The selection changed (for the word count). */
   selected(): void;
+  /** Another note's content, for ![[Note]]; null when there is no such note. */
+  noteContent(target: string, sub: string): Promise<HTMLElement | null>;
   /** A picture was pasted; returns the text to insert (an embed), or null. */
   pasteImage(file: File): Promise<string | null>;
 }
@@ -129,14 +139,44 @@ class LinkChip extends WidgetType {
   ignoreEvent() { return false; }
 }
 
+/** The icon in front of a callout's title, and its kind's name when it has no title. */
+class CalloutHead extends WidgetType {
+  constructor(readonly icon: string, readonly name: string) { super(); }
+  eq(o: CalloutHead) { return o.icon === this.icon && o.name === this.name; }
+  toDOM() {
+    const s = document.createElement('span');
+    s.className = 'callout-ic';
+    s.append(icon(this.icon, 15), this.name);
+    return s;
+  }
+  ignoreEvent() { return false; }
+}
+
+/** ![[Note]] on a line of its own: the note, to read here and change there. */
+class NoteEmbed extends WidgetType {
+  constructor(readonly target: string, readonly sub: string, readonly host: EditorHost) { super(); }
+  eq(o: NoteEmbed) { return o.target === this.target && o.sub === this.sub; }
+  toDOM(view: EditorView) {
+    const box = document.createElement('span');
+    box.className = 'md-note markdown';
+    void this.host.noteContent(this.target, this.sub).then(el => {
+      if (el) box.append(el);
+      else { box.classList.add('missing'); box.textContent = `Can’t find ${this.target}${this.sub ? ' › ' + this.sub : ''}`; }
+      view.requestMeasure();
+    });
+    return box;
+  }
+  ignoreEvent(e: Event) { return !(e.target as HTMLElement).closest?.('.md-wikilink, .md-mdlink'); }
+}
+
 type SyntaxNode = ReturnType<typeof syntaxTree>['topNode'];
 
 /** The size of each picture shown before, so its place is kept while it loads again. */
 const sizes = new Map<string, [number, number]>();
 
 class Picture extends WidgetType {
-  constructor(readonly target: string, readonly host: EditorHost, readonly alt = '', readonly width: number | null = null) { super(); }
-  eq(o: Picture) { return o.target === this.target && o.width === this.width && o.alt === this.alt; }
+  constructor(readonly target: string, readonly host: EditorHost, readonly alt = '', readonly width: number | null = null, readonly pdf: { target: string; sub: string } | null = null) { super(); }
+  eq(o: Picture) { return o.target === this.target && o.width === this.width && o.alt === this.alt && !o.pdf === !this.pdf; }
   toDOM(view: EditorView) {
     const wrap = document.createElement('span');
     wrap.className = 'md-embed';
@@ -167,6 +207,10 @@ class Picture extends WidgetType {
       box.className = 'md-pic';
       box.append(img, sizeHandle(view, wrap, img));
       wrap.append(box);
+      if (this.pdf) {
+        wrap.classList.add('md-pdfpic');
+        wrap.append(new LinkChip(this.alt, this.pdf.target, this.pdf.sub, false).toDOM());
+      }
     };
     if (!/\.svg$/i.test(this.target)) picture();
     else void this.host.drawing(this.target).then(doc => {
@@ -236,6 +280,8 @@ const pads = new WeakMap<HTMLElement, DrawingPad | null>();
 const WIKI = /(!?)\[\[([^\[\]\n|#]*)(?:#([^\[\]\n|]*))?(?:\|([^\[\]\n]*))?\]\]/g;
 const TAG = /(^|[\s(,;])(#[\p{L}\p{N}_\-/]*[\p{L}_\-/][\p{L}\p{N}_\-/]*)/gu;
 const IMG = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
+/** What a part of a PDF is called under its picture. */
+const pdfName = (target: string, sub: string) => target.split('/').pop()!.replace(/\.pdf$/i, '') + (sub ? ', ' + placeName(sub) : '');
 
 function livePreview(host: EditorHost, exists: () => (target: string) => boolean): Extension {
   const build = (view: EditorView): DecorationSet => {
@@ -264,6 +310,9 @@ function livePreview(host: EditorHost, exists: () => (target: string) => boolean
     const codeRanges: [number, number][] = [];
     const tableRanges: [number, number][] = [];
     const known = exists();
+    // The whole text, only when something needs it (large notes).
+    let all: string | null = null;
+    const whole = () => (all ??= state.doc.toString());
 
     for (const { from, to } of view.visibleRanges) {
       syntaxTree(state).iterate({
@@ -308,6 +357,14 @@ function livePreview(host: EditorHost, exists: () => (target: string) => boolean
             add(line.from, line.from, Decoration.line({ class: 'md-hline md-hline' + n.slice(-1) }));
           }
           if (n === 'Blockquote') {
+            const head = state.doc.lineAt(node.from), lead = /^\s*>\s?/.exec(head.text)?.[0].length ?? 0, c = lead ? calloutOf(head.text.slice(lead)) : null;
+            if (c && node.node.parent?.name !== 'Blockquote') {
+              const last = state.doc.lineAt(node.to).number, at = head.from + lead;
+              for (let l = head.number; l <= last; l++) add(state.doc.line(l).from, state.doc.line(l).from, Decoration.line({ class: `md-callout callout-${c.look}${l === head.number ? ' first' : ''}${l === last ? ' last' : ''}` }));
+              if (!onActive(at)) add(at, at + c.length, Decoration.replace({ widget: new CalloutHead(c.icon, at + c.length >= head.to ? c.title : '') }));
+              if (head.to > at + c.length) add(at + c.length, head.to, Decoration.mark({ class: 'callout-name' }));
+              return;
+            }
             for (let l = state.doc.lineAt(node.from).number; l <= state.doc.lineAt(node.to).number; l++) {
               const line = state.doc.line(l);
               add(line.from, line.from, Decoration.line({ class: 'md-quoteline' }));
@@ -387,12 +444,38 @@ function livePreview(host: EditorHost, exists: () => (target: string) => boolean
           } else if (!onActive(a)) add(a, b, Decoration.replace({ widget: w }));
           continue;
         }
+        // A page of a PDF, or a part of one.
+        if (m[1] === '!' && isPdfTarget(target) && known(target)) {
+          const width = pictureWidth(alias), name = width === null && alias ? alias : pdfName(target, sub);
+          if (focused && state.selection.ranges.some(r => r.from <= b && r.to >= a)) add(a, b, Decoration.mark({ class: 'md-wikiraw' }));
+          picture(a, b, new Picture(target + (sub ? '#' + sub : ''), host, name, width ?? pdfPictureWidth(sub) ?? 640, { target, sub }));
+          continue;
+        }
         if (editing) {
           add(a, b, Decoration.mark({ class: 'md-wikiraw' }));
           continue;
         }
-        const shown = alias || (target ? target.split('/').pop()! : '') + (sub ? (target ? ' › ' : '') + sub.replace(/^page=/, 'page ') : '');
+        if (m[1] === '!' && target && !/\.[a-z0-9]{2,5}$/i.test(target.replace(/\.md$/i, '')) && known(target)) {
+          const line = state.doc.lineAt(a);
+          if (!line.text.replace(m[0], '').trim()) {
+            if (!onActive(a)) add(a, b, Decoration.replace({ widget: new NoteEmbed(target, sub, host) }));
+            continue;
+          }
+        }
+        const shown = alias || (target ? target.split('/').pop()! : '') + (sub ? (target ? ' › ' : '') + placeName(sub) : '');
         add(a, b, Decoration.replace({ widget: new LinkChip(shown || target, target, sub, !!target && !known(target)) }));
+      }
+      // Footnotes: a small number that shows its text when pointed at, and its text at the end of the note.
+      for (const m of text.matchAll(/\[\^([^\]\s]+)\](:?)/g)) {
+        const a = from + m.index!, b = a + m[0].length;
+        if (inCode(a)) continue;
+        const def = m[2] && a === state.doc.lineAt(a).from;
+        if (def) add(a, b, Decoration.mark({ class: 'md-fndef', attributes: { 'data-fn': m[1], title: 'Back to where it is used' } }));
+        else {
+          const end = m[2] ? b - 1 : b, hidden = !onActive(a);
+          if (hidden) { add(a, a + 2, Decoration.replace({})); add(end - 1, end, Decoration.replace({})); }
+          add(hidden ? a + 2 : a, hidden ? end - 1 : end, Decoration.mark({ class: 'md-fnref', attributes: { 'data-fn': m[1], title: footnoteText(whole(), m[1]) || 'This footnote has no text yet' } }));
+        }
       }
       // $E = mc^2$, and $$…$$ within one line.
       for (const m of findMath(text)) {
@@ -430,6 +513,11 @@ function livePreview(host: EditorHost, exists: () => (target: string) => boolean
         add(a, b, Decoration.mark({ class: 'md-tag', attributes: { 'data-tag': m[2] } }));
       }
     }
+    // %%comments%% are for you: pale here, and left out of the reading view and of PDFs.
+    for (const [a, b] of commentsIn(whole())) for (let l = state.doc.lineAt(a).number; l <= state.doc.lineAt(b).number; l++) {
+      const line = state.doc.line(l), x = Math.max(a, line.from), y = Math.min(b, line.to);
+      if (y > x) add(x, y, Decoration.mark({ class: 'md-comment' }));
+    }
     // Ranges must be added in order; overlapping replaces are dropped (a link inside a wiki link).
     items.sort((x, y) => x.from - y.from || x.deco.startSide - y.deco.startSide);
     const b = new RangeSetBuilder<Decoration>();
@@ -464,6 +552,18 @@ function livePreview(host: EditorHost, exists: () => (target: string) => boolean
             e.preventDefault();
             host.openLink(chip.dataset.target ?? '', chip.dataset.sub ?? '', e.ctrlKey || e.metaKey);
             return true;
+          }
+          // A footnote's number goes to its text, and back.
+          const fn = el.closest<HTMLElement>('.md-fnref, .md-fndef');
+          if (fn && (fn.classList.contains('md-fndef') ? e.ctrlKey || e.metaKey : true)) {
+            const doc = view.state.doc.toString(), id = `[^${fn.dataset.fn}]`, there = fn.classList.contains('md-fndef') ? doc.indexOf(id) : doc.search(new RegExp(`^${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:`, 'm'));
+            if (there >= 0) {
+              e.preventDefault();
+              const pos = view.state.doc.lineAt(there).to;
+              view.dispatch({ selection: EditorSelection.cursor(fn.classList.contains('md-fndef') ? there + id.length : pos), scrollIntoView: true });
+              view.focus();
+              return true;
+            }
           }
           const md = el.closest('.md-mdlink') as HTMLElement | null;
           if (md && md.dataset.href) {
@@ -537,6 +637,26 @@ function linkCompletion(host: EditorHost) {
   };
 }
 
+/** The words of the find bar. */
+const PHRASES = {
+  Find: 'Find', Replace: 'Replace with', next: 'Next', previous: 'Previous', all: 'Select all', 'match case': 'Match case', regexp: 'Pattern', 'by word': 'Whole words', replace: 'Replace', 'replace all': 'Replace all', close: 'Close',
+};
+
+/** Tab: a list item or selected lines go in; in running text it is a tab where the cursor is, not a moved line. */
+const tab = (view: EditorView) => {
+  const r = view.state.selection.main, line = view.state.doc.lineAt(r.head);
+  if (!r.empty || /^\s*([-*+]|\d+[.)]|>)\s/.test(line.text)) return indentMore(view);
+  view.dispatch(view.state.replaceSelection('\t'), { userEvent: 'input', scrollIntoView: true });
+  return true;
+};
+
+/** Ctrl+K: [words](address), with the cursor where the address goes (or the words, when none are selected). */
+const webLink = (view: EditorView) => {
+  const r = view.state.selection.main, text = view.state.sliceDoc(r.from, r.to), web = /^https?:\/\/\S+$/.test(text);
+  view.dispatch({ changes: { from: r.from, to: r.to, insert: web ? `[](${text})` : `[${text}]()` }, selection: { anchor: r.from + (web || !text ? 1 : text.length + 3) }, userEvent: 'input' });
+  return true;
+};
+
 /** Ctrl+B, Ctrl+I: the same as the toolbar's buttons. */
 const toggleWrap = (mark: string) => (view: EditorView) => {
   wrap(view, mark);
@@ -567,6 +687,18 @@ export function createEditor(parent: HTMLElement, host: EditorHost, exists: () =
   return { view, open: (text: string) => view.setState(fresh(text)) };
 }
 
+/** Formatted text becomes Markdown. In code, in a table and over a selected word (an address makes a link) it stays plain. */
+function pasteFormatted(e: ClipboardEvent, view: EditorView): boolean {
+  const html = e.clipboardData?.getData('text/html') ?? '', plain = e.clipboardData?.getData('text/plain') ?? '', { state } = view, r = state.selection.main;
+  if (!html || inTable(view) || /^https?:\/\/\S+$/.test(plain.trim())) return false;
+  for (let n = syntaxTree(state).resolveInner(r.from, -1); n.parent; n = n.parent) if (/Code/.test(n.name)) return false;
+  const md = htmlToMarkdown(html, plain);
+  if (!md) return false;
+  e.preventDefault();
+  view.dispatch(state.replaceSelection(md), { userEvent: 'input.paste', scrollIntoView: true });
+  return true;
+}
+
 export function extensions(host: EditorHost, exists: () => (target: string) => boolean): Extension[] {
   return [
     history(),
@@ -581,7 +713,14 @@ export function extensions(host: EditorHost, exists: () => (target: string) => b
     markdown({ base: markdownLanguage, addKeymap: false, extensions: [frontMatter] }),
     syntaxHighlighting(hl),
     placeholder('Start writing…'),
-    autocompletion({ override: [linkCompletion(host)], icons: false }),
+    autocompletion({ override: [linkCompletion(host), slashMenu(what => host.slash(what))], icons: false, addToOptions: [slashIcons], tooltipClass: () => 'nv-complete' }),
+    EditorState.phrases.of(PHRASES),
+    // A sign typed over selected words goes around them (as in Obsidian), instead of in their place.
+    EditorView.inputHandler.of((view, _from, _to, text) => {
+      if (!/^[*_`~=$]$/.test(text) || view.composing || view.state.selection.ranges.some(r => r.empty)) return false;
+      view.dispatch(view.state.changeByRange(r => ({ changes: [{ from: r.from, insert: text }, { from: r.to, insert: text }], range: EditorSelection.range(r.from + 1, r.to + 1) })), { userEvent: 'input.type' });
+      return true;
+    }),
     livePreview(host, exists),
     tables(host, exists),
     mathBlocks(),
@@ -594,8 +733,10 @@ export function extensions(host: EditorHost, exists: () => (target: string) => b
       { key: 'Mod-Shift-l', run: () => true },
       { key: 'Mod-b', run: toggleWrap('**') },
       { key: 'Mod-i', run: toggleWrap('*') },
+      { key: 'Mod-k', run: webLink },
+      { key: 'Mod-h', run: view => { openSearchPanel(view); (view.dom.querySelector('.cm-search [name=replace]') as HTMLInputElement | null)?.select(); return true; } },
     ])),
-    keymap.of([...closeBracketsKeymap, ...completionKeymap, ...searchKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
+    keymap.of([...closeBracketsKeymap, ...completionKeymap, ...searchKeymap, ...defaultKeymap, ...historyKeymap, { key: 'Tab', run: tab, shift: indentLess }]),
     EditorView.updateListener.of(u => {
       if (u.docChanged) host.changed(u.state.doc.toString());
       if (u.docChanged || u.selectionSet) host.selected();
@@ -603,12 +744,22 @@ export function extensions(host: EditorHost, exists: () => (target: string) => b
     EditorView.domEventHandlers({
       paste(e, view) {
         const files = picturesIn(e.clipboardData);
-        if (!files.length) return false;
+        if (!files.length) return pasteFormatted(e, view);
         e.preventDefault();
         void addPictures(view, host, files);
         return true;
       },
       drop(e, view) {
+        // Words dragged here from the PDF beside the note come as a quote with a link back.
+        const quote = e.dataTransfer?.types.includes('application/x-ink-quote') ? host.draggedQuote() : '';
+        if (quote) {
+          e.preventDefault();
+          const at = view.state.doc.lineAt(view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.doc.length);
+          const insert = (at.text.trim() ? '\n\n' : '') + quote + '\n';
+          view.dispatch({ changes: { from: at.to, insert }, selection: { anchor: at.to + insert.length } });
+          view.focus();
+          return true;
+        }
         const files = picturesIn(e.dataTransfer);
         if (!files.length) return false;
         e.preventDefault();

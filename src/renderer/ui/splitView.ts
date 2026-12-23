@@ -201,9 +201,10 @@ export class SplitView {
       this.ann.reset(pages);
       this.mirrored = new Map(Object.entries(pages).map(([k, v]) => [Number(k), JSON.stringify(v)]));
       await this.view.open(bytes, src.password());
+      if (!this.open) return;
       this.view.setScale('page-width');
       // Fit again once the half has its final width (the picker was there a moment ago).
-      requestAnimationFrame(() => this.view.setScale('page-width'));
+      requestAnimationFrame(() => { if (this.open) this.view.setScale('page-width'); });
       this.view.page = Math.min(Math.max(1, page), this.view.pageCount);
     };
     this.loading = (this.loading ?? Promise.resolve()).then(run, run);

@@ -5,7 +5,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { withActualText } from './lib/pdfWorker.mjs';
+import { pdfText } from './lib/pdfText.mjs';
+import { patchWorker } from './lib/pdfWorker.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
@@ -35,7 +36,7 @@ for (const n of [20, 25, 30, 35, 40]) copy(path.join(root, 'build', `logo-${n}.p
 
 // pdf.js worker and data files
 const pdfjs = path.join(nm, 'pdfjs-dist');
-const worker = withActualText(fs.readFileSync(path.join(pdfjs, 'build', 'pdf.worker.mjs'), 'utf8'));
+const worker = patchWorker(fs.readFileSync(path.join(pdfjs, 'build', 'pdf.worker.mjs'), 'utf8'));
 fs.mkdirSync(path.join(dist, 'vendor', 'pdfjs'), { recursive: true });
 fs.writeFileSync(path.join(dist, 'vendor', 'pdfjs', 'pdf.worker.min.mjs'), dev ? worker : (await esbuild.transform(worker, { minify: true, format: 'esm', target: 'chrome140', legalComments: 'none' })).code);
 copy(path.join(pdfjs, 'web', 'images'), path.join(dist, 'vendor', 'pdfjs', 'images'), f => path.basename(f).startsWith('annotation-'));
@@ -89,6 +90,7 @@ await Promise.all([
     format: 'esm',
     target: 'chrome140',
     loader: { '.svg': 'dataurl', '.png': 'dataurl', '.gif': 'dataurl' },
+    plugins: [pdfText],
     alias: { westures: path.join(r, 'stubs', 'westures.js') },
   }),
 ]);

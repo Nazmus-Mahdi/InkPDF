@@ -2,6 +2,8 @@
 import { pdfjsLib, PDF_DATA } from './pdfjs';
 import { EventBus, LinkTarget, PDFFindController, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs';
 import 'pdfjs-dist/web/pdf_viewer.css';
+import { selectedPlace } from './places';
+import { fitAgain } from './textFit';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { Jumps } from '../ui/jumps';
 
@@ -38,6 +40,9 @@ export class DocViewer {
     this.jumps = new Jumps(this);
     this.linkService.setHistory(this.jumps);
     container.addEventListener('wheel', e => this.onWheel(e), { passive: false });
+    // Find writes its marks into the lines of text.
+    this.eventBus.on('textlayerrendered', ({ source }: any) => fitAgain(source.div));
+    this.eventBus.on('updatetextlayermatches', ({ pageIndex }: any) => fitAgain((pageIndex >= 0 && this.pageView(pageIndex)?.div) || container));
   }
 
   /** Opens a document. Throws pdfjsLib.PasswordException when a password is needed. */
@@ -53,7 +58,8 @@ export class DocViewer {
     this.viewer.setDocument(doc);
     this.linkService.setDocument(doc, null);
     await ready;
-    this.viewer.currentScaleValue = 'auto';
+    // Split view can be closed while it loads: there is nothing to scroll then.
+    if (this.container.isConnected) this.viewer.currentScaleValue = 'auto';
     return doc;
   }
 
@@ -118,11 +124,23 @@ export class DocViewer {
       hgt = c.offsetHeight;
       if (first) return;
       clearTimeout(timer);
+      this.fitting = true;
       timer = setTimeout(() => {
+        this.fitting = false;
         const v = this.scaleValue;
         if (this.doc && c.offsetWidth && when() && v && !Number.isFinite(Number(v))) this.setScale(v as ScaleValue);
       }, 60) as unknown as number;
     }).observe(this.container);
+  }
+
+  private fitting = false;
+
+  /** Waits until the page has its size again, after a sidebar or another half was opened beside it. */
+  async settled() {
+    const frame = () => new Promise(r => requestAnimationFrame(r));
+    await frame();
+    await frame();
+    while (this.fitting) await frame();
   }
 
   get spread() {
@@ -131,6 +149,11 @@ export class DocViewer {
 
   set spread(mode: number) {
     this.viewer.spreadMode = mode;
+  }
+
+  /** Where the selected words are, for links to them and for reading aloud from there. */
+  selectedPlace() {
+    return selectedPlace(this, window.getSelection());
   }
 
   pageView(i: number): any {

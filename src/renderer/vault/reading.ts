@@ -1,12 +1,43 @@
 // Notes mode: Reading view. Markdown to HTML with markdown-it (raw HTML off, so a note can't run
 // anything), plus Obsidian's [[wiki links]], ![[embeds]], #tags and - [ ] checklists.
 import MarkdownIt from 'markdown-it';
+import footnotes from 'markdown-it-footnote';
 import { frontMatter } from './model';
 import { safeTag } from './format';
+import { placeName } from '../quote';
+import { calloutOf, commentsIn, withoutComments } from './extras';
 import { findMath, findMathBlocks } from './mathText';
-import { isWebPicture, pictureTarget, pictureWidth, splitAlt } from './pictures';
+import { isPdfTarget, isWebPicture, pdfPictureWidth, pictureTarget, pictureWidth, splitAlt } from './pictures';
 
-const md = new MarkdownIt({ html: false, linkify: true, breaks: true, typographer: false });
+const md = new MarkdownIt({ html: false, linkify: true, breaks: true, typographer: false }).use(footnotes);
+
+// > [!note] Title: a coloured box. With - or + after it, the box folds.
+md.core.ruler.push('callouts', state => {
+  const t = state.tokens;
+  for (let i = 0; i < t.length; i++) {
+    if (t[i].type !== 'blockquote_open' || t[i + 2]?.type !== 'inline') continue;
+    const inline = t[i + 2], first = inline.content.split('\n')[0], c = calloutOf(first);
+    if (!c) continue;
+    let depth = 0, end = i;
+    for (; end < t.length; end++) if ((depth += t[end].type === 'blockquote_open' ? 1 : t[end].type === 'blockquote_close' ? -1 : 0) === 0) break;
+    const box = c.fold ? 'details' : 'div', kids = inline.children ?? [], br = kids.findIndex(k => k.type === 'softbreak' || k.type === 'hardbreak');
+    const title = new state.Token('inline', '', 0), rest = br < 0 ? [] : kids.slice(br + 1);
+    // The title keeps its bold, links and equations; only the marker goes.
+    title.children = (br < 0 ? kids : kids.slice(0, br)).slice();
+    let cut = c.length;
+    while (cut > 0 && title.children[0]?.type === 'text') {
+      const s = title.children[0].content;
+      if (s.length <= cut) { cut -= s.length; title.children.shift(); } else { title.children[0].content = s.slice(cut); cut = 0; }
+    }
+    if (!title.children.length) { const w = new state.Token('text', '', 0); w.content = c.title; title.children = [w]; }
+    title.content = c.title;
+    const html = (s: string) => { const k = new state.Token('html_block', '', 0); k.content = s; return k; };
+    const head = [html(`<${box} class="callout callout-${c.look}"${c.fold === '+' ? ' open' : ''}><${c.fold ? 'summary' : 'div'} class="callout-title"><span class="callout-ic" data-icon="${c.icon}"></span><span>`), title, html(`</span></${c.fold ? 'summary' : 'div'}>`)];
+    t[end] = html(`</${box}>\n`);
+    if (rest.length) { inline.children = rest; inline.content = inline.content.slice(first.length + 1); t.splice(i, 1, ...head); }
+    else t.splice(i, 4, ...head);
+  }
+});
 
 const esc = (v: string | number) => String(v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
@@ -106,7 +137,14 @@ md.renderer.rules.wikilink = (tokens, i) => {
     const width = pictureWidth(alias);
     return embedHtml(target, width === null ? alias : '', width);
   }
-  const shown = alias || (target ? target.split('/').pop()! : '') + (sub ? (target ? ' › ' : '') + sub.replace(/^page=/, 'page ') : '');
+  // ![[paper.pdf#page=5&rect=…|p. 5]]: that part of the page, with a link to it below.
+  if (embed && isPdfTarget(target)) {
+    const width = pictureWidth(alias), name = width === null && alias ? alias : target.split('/').pop()!.replace(/\.pdf$/i, '') + (sub ? ', ' + placeName(sub) : '');
+    return `<span class="md-embed md-pdfpic"><img data-embed="${esc(target + (sub ? '#' + sub : ''))}" alt="${esc(name)}" width="${width ?? pdfPictureWidth(sub) ?? 640}"><a class="md-wikilink" data-target="${esc(target)}" data-sub="${esc(sub)}">${esc(name)}</a></span>`;
+  }
+  // ![[Note]] shows the note itself; the view puts it in (fillEmbeds).
+  if (embed && target && !/\.[a-z0-9]{2,5}$/i.test(target.replace(/\.md$/i, ''))) return `<span class="md-note" data-note="${esc(target)}" data-sub="${esc(sub)}"></span>`;
+  const shown = alias || (target ? target.split('/').pop()! : '') + (sub ? (target ? ' › ' : '') + placeName(sub) : '');
   const missing = !!target && !host.exists(target);
   return `<a class="md-wikilink${missing ? ' missing' : ''}" data-target="${esc(target)}" data-sub="${esc(sub)}">${esc(shown || target)}</a>`;
 };
@@ -150,7 +188,7 @@ export function renderNote(text: string, h: RenderHost): string {
   host = h;
   const fm = frontMatter(text);
   const body = fm ? text.slice(fm.end) : text;
-  let html = (fm ? properties(fm.body) : '') + md.render(body);
+  let html = (fm ? properties(fm.body) : '') + md.render(withoutComments(body), {});
   // - [ ] / - [x] checklists
   let n = 0;
   html = html.replace(/<li>\s*(<p>)?\[([ xX])\]\s?/g, (_m, p, x) => `<li class="task${x.trim() ? ' done' : ''}">${p ?? ''}<input type="checkbox" class="md-check" data-task="${n++}"${x.trim() ? ' checked' : ''}> `);
@@ -159,9 +197,11 @@ export function renderNote(text: string, h: RenderHost): string {
 
 /** Ticks or unticks the nth checklist item (as numbered by renderNote) in the Markdown. */
 export function toggleTask(text: string, n: number): string {
-  let i = 0, fence = false;
-  const lines = text.split('\n');
-  for (let l = 0; l < lines.length; l++) {
+  let i = 0, fence = false, at = 0;
+  const lines = text.split('\n'), hidden = commentsIn(text);
+  for (let l = 0; l < lines.length; at += lines[l].length + 1, l++) {
+    // A checklist inside a %%comment%% isn't in the reading view.
+    if (hidden.some(([a, b]) => at >= a && at < b)) continue;
     if (/^\s*(```|~~~)/.test(lines[l])) fence = !fence;
     if (fence) continue;
     const m = /^(\s*(?:[-*+]|\d+[.)])\s+)\[([ xX])\]/.exec(lines[l]);

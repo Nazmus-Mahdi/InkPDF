@@ -2,7 +2,8 @@
 //
 // Saving adds standard PDF annotations, so any PDF reader shows them and can move or delete them:
 //   pen / highlighter    -> Ink annotation, vector appearance (highlighter uses a Multiply blend)
-//   highlight on text    -> Highlight annotation (QuadPoints per line), Multiply blend
+//   highlight on text    -> Highlight annotation (QuadPoints per line), Multiply blend; underlined and
+//                           struck-through words -> Underline / StrikeOut
 //   rectangle / ellipse  -> Square / Circle (Polygon or Ink when rotated), vector appearance
 //   line / arrow         -> Line annotation (arrow head as line ending), vector appearance
 //   triangle             -> Polygon annotation, vector appearance
@@ -12,13 +13,15 @@
 // Every annotation written by this app carries a private /InkPDF key, and the catalog holds
 // /InkPDFData: the full editable objects. On open, those annotations are removed again and
 // the objects are restored as editable items. Annotations from other apps are never touched.
+import { pngOf } from './png';
 import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFRef, PDFStream, PDFString, type PDFObject, type PDFPage } from '@cantoo/pdf-lib';
 import { stripInkOutline, writeInkOutline, type Bookmark } from './bookmarks';
 import { Ellipse, FabricImage, Path, Rect, Textbox, Triangle, util, type FabricObject } from 'fabric';
 import { PDFHexString, StandardFonts, type PDFFont } from '@cantoo/pdf-lib';
 import { apply, invert, mul, type Mat } from '../canvas/layer';
-import { highlightQuads } from '../canvas/textHighlight';
+import { highlightQuads, markQuads } from '../canvas/textHighlight';
 import { stampName } from '../canvas/stamps';
+import { lineEnds } from '../canvas/tools/shapes';
 
 const MARK = 'InkPDF';
 const DATA = 'InkPDFData';
@@ -329,16 +332,17 @@ async function buildAnnotation(doc: PDFDocument, page: PDFPage, o: FabricObject,
   if (o.kind === 'texthl' && o instanceof Path) {
     const off = o.pathOffset;
     // Corners TL, TR, BR, BL as the user sees the page, in user space.
-    const quads = highlightQuads(o.path as any[]).map(q => q.map(([x, y]) => apply(objM, x - off.x, y - off.y)));
+    const user = (list: [number, number][][]) => list.map(q => q.map(([x, y]) => apply(objM, x - off.x, y - off.y)));
+    const quads = user(markQuads(o)), drawn = o.mark ? user(highlightQuads(o.path as any[])) : quads;
     const fill = parseColor(o.fill as string);
     if (!quads.length || !fill) return null;
-    const box = pad(bounds(quads.flat()), 0.5);
+    const box = pad(bounds([...quads, ...drawn].flat()), 0.5);
     const multiply = o.globalCompositeOperation === 'multiply';
     const gs = ctx.obj({ Type: 'ExtGState', ca: opacity, CA: opacity, BM: multiply ? 'Multiply' : 'Normal' });
-    const content = `/GS0 gs ${rgbOp(fill, 'rg')} ${quads.map(q => polyOps(q, true).ops).join(' ')} f`;
+    const content = `/GS0 gs ${rgbOp(fill, 'rg')} ${drawn.map(q => polyOps(q, true).ops).join(' ')} f`;
     return ctx.obj({
       ...common,
-      Subtype: 'Highlight',
+      Subtype: o.mark === 'underline' ? 'Underline' : o.mark === 'strike' ? 'StrikeOut' : 'Highlight',
       Rect: box.map(r3),
       // Readers expect each box as top-left, top-right, bottom-left, bottom-right.
       QuadPoints: quads.flatMap(([tl, tr, br, bl]) => [...tl, ...tr, ...bl, ...br]).map(r3),
@@ -431,9 +435,11 @@ async function buildAnnotation(doc: PDFDocument, page: PDFPage, o: FabricObject,
         extra.Vertices = p.pts.flat().map(r3);
       } else {
         subtype = 'Line';
-        const [a, b] = [p.pts[0], p.pts[1]];
+        const cmds = o.path as any[], [a, b] = lineEnds(cmds).map(([x, y]) => apply(objM, x - off.x, y - off.y));
         extra.L = [...a, ...b].map(r3);
-        if (p.subpaths > 1) extra.LE = ['None', 'OpenArrow'];
+        // The head at the start is drawn before the one at the end: M, L to the first point, L.
+        const first = cmds.slice(0, -3).at(-2);
+        if (p.subpaths > 1) extra.LE = [first && cmds.slice(0, -3).at(-1)?.[0] === 'L' && cmds.slice(0, -3).at(-3)?.[0] === 'M' ? 'OpenArrow' : 'None', 'OpenArrow'];
       }
     }
     if (!sub || !sub.ops || (!stroke && !fill)) return null;
@@ -441,7 +447,8 @@ async function buildAnnotation(doc: PDFDocument, page: PDFPage, o: FabricObject,
     const closed = subtype !== 'Line';
     const fillAlpha = fill?.a ?? 1;
     const gs = ctx.obj({ Type: 'ExtGState', CA: opacity, ca: opacity * fillAlpha });
-    let content = `/GS0 gs 1 J 1 j ${r3(sw)} w`;
+    const dash = (o.strokeDashArray ?? []).map(r3);
+    let content = `/GS0 gs 1 J 1 j ${r3(sw)} w${dash.length ? ` [${dash.join(' ')}] 0 d` : ''}`;
     if (stroke) content += ` ${rgbOp(stroke, 'RG')}`;
     if (fill && closed) content += ` ${rgbOp(fill, 'rg')}`;
     content += ` ${sub.ops} ${fill && closed ? (stroke ? 'B' : 'f') : 'S'}`;
@@ -454,7 +461,7 @@ async function buildAnnotation(doc: PDFDocument, page: PDFPage, o: FabricObject,
       C: (stroke ?? fill)!.rgb.map(r3),
       ...(fill && closed && subtype !== 'Ink' ? { IC: fill.rgb.map(r3) } : {}),
       CA: opacity,
-      BS: { Type: 'Border', W: r3(sw), S: 'S' },
+      BS: dash.length ? { Type: 'Border', W: r3(sw), S: 'D', D: dash } : { Type: 'Border', W: r3(sw), S: 'S' },
       ...extra,
       AP: { N: formXObject(doc, box, content, { ExtGState: { GS0: gs } }) },
     });
@@ -508,7 +515,7 @@ async function imageAppearance(doc: PDFDocument, o: FabricObject, toUser: Mat, o
   const native = o instanceof FabricImage && !vector ? Math.max(1, 1 / Math.min(Math.abs(o.scaleX || 1), Math.abs(o.scaleY || 1))) : Infinity;
   const k = Math.min(RASTER, native, Math.sqrt(MAX_RASTER_PX / Math.max(1, r.width * r.height)));
   const el = o.toCanvasElement({ multiplier: k, enableRetinaScaling: false } as any);
-  const blob = await new Promise<Blob | null>(res => el.toBlob(res, 'image/png'));
+  const blob = await pngOf(el);
   if (!blob) return null;
   const img = await doc.embedPng(new Uint8Array(await blob.arrayBuffer()));
   const w = el.width / k, h = el.height / k;

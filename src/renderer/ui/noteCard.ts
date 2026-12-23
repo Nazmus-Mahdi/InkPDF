@@ -81,16 +81,17 @@ export class NoteCard {
     this.place(o.at);
   }
 
-  /** A text highlight: change its colour or take it away. */
-  highlight(o: { id: string; colors: string[]; color: string; at: CardAt; recolor: (c: string) => void; remove: () => void }) {
-    if (!this.begin(o.id, 'hlmarks', 'Highlight')) return;
+  /** A text highlight, or an underline or strike-through (`name`): change its colour or take it away. */
+  highlight(o: { id: string; name: string; colors: string[]; color: string; at: CardAt; recolor: (c: string) => void; remove: () => void; note?: () => void }) {
+    if (!this.begin(o.id, 'hlmarks', o.name)) return;
     for (const c of o.colors) {
       this.el.append(h('button', {
         type: 'button', class: 'sb' + (c.toLowerCase() === o.color.toLowerCase() ? ' on' : ''), title: 'Change the colour', 'aria-label': `Colour ${c}`, 'data-color': c,
         onclick: () => { this.hide(); o.recolor(c); },
       }, h('span', { class: 'cdot', style: { '--c': c } })));
     }
-    this.el.append(h('div', { class: 'vsep' }), h('button', { type: 'button', class: 'sb text danger', title: 'Remove this highlight', onclick: () => { this.hide(); o.remove(); } }, icon('trash', 16), h('span', {}, 'Remove')));
+    if (o.note) this.el.append(h('div', { class: 'vsep' }), h('button', { type: 'button', class: 'sb', title: 'Add to a note, with a link back', 'aria-label': 'Add to a note', onclick: () => { this.hide(); o.note!(); } }, icon('newNote', 16)));
+    this.el.append(h('div', { class: 'vsep' }), h('button', { type: 'button', class: 'sb text danger', title: `Remove this ${o.name.toLowerCase()}`, onclick: () => { this.hide(); o.remove(); } }, icon('trash', 16), h('span', {}, 'Remove')));
     this.place(o.at);
   }
 }

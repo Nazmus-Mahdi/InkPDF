@@ -10,7 +10,7 @@ Everything Ink PDF does, and how. The short version with pictures is in the [REA
 
 ## 1. Install
 
-1. Download `Ink-PDF-Setup-1.3.0.exe` from the repository's **Releases** page, or build it (section 5).
+1. Download `Ink-PDF-Setup-1.5.0.exe` from the repository's **Releases** page, or build it (section 5).
 2. Run it.
 3. Windows SmartScreen may warn, because the installer is not signed. Click **More info**, then **Run anyway**.
 4. Choose the install folder (the default is your user folder, so no admin rights are needed).
@@ -31,7 +31,7 @@ PDFs you open in Edge from the web are not affected.
 | Open where you left off | A PDF you open again goes to the page you were last on, and a toast says so (with **Go to page 1** if you want the start). Kept for your last 300 files, on this PC only |
 | Several PDFs in one window | When a PDF is open, the next one opens in a new tab (Open, New PDF, drag and drop, or a PDF opened from Explorer). Click a tab or press Ctrl+Tab / Ctrl+Shift+Tab to switch. Ctrl+W or the × closes a tab and asks first if it has unsaved changes. Middle-click or right-click a tab for more. The tab bar shows only while two or more PDFs are open |
 | Split view | The split button in the title bar, Ctrl+\ or More → View → Split view. The right half asks what to show: this PDF, another open PDF (or click its tab), or Open another PDF…. Its header changes it or closes it. Before 1.2 it always showed shows the same PDF again on the right, so a figure, a table or the references stay in view while you read on the left. Each side scrolls on its own. The right side shows your annotations and follows your changes, but you draw and edit on the left. Ctrl+\ again closes it |
-| New PDF | **New PDF** on the start screen, More → New PDF, or Ctrl+Shift+N. Pick **Pages** (A4, Letter, A5, Legal; portrait or landscape; blank, lined, grid or dotted; up to 500 pages) or **Infinite canvas** (blank, dotted or grid) |
+| New PDF | **New PDF** on the start screen, More → New PDF, or Ctrl+Shift+N. Pick **Pages** (A4, Letter, A5, Legal; portrait or landscape; blank, lined, grid, dotted, Cornell notes, millimetre, music or isometric; up to 500 pages) or **Infinite canvas** (blank, dotted or grid) |
 | Add or remove pages | More → Pages → Insert page… / Delete this page, or right-click a page in the sidebar. The new page matches the current page's size unless you pick another. A toast offers Undo |
 | Add a page while writing | **Add a page** under the last page adds one more with the same size and background, and the pen stays on. In a PDF made in Ink PDF the button is always there; in other PDFs it shows while you annotate |
 | Duplicate a page | More → Pages → Duplicate this page, or right-click a page in the sidebar → Duplicate page. The copy goes right after it, with its annotations. Handy for a filled-in template or a worksheet you want to try again. Links and form fields from the original are not copied. A toast offers Undo |
@@ -39,6 +39,17 @@ PDFs you open in Edge from the web are not affected.
 | Reorder pages | Open the sidebar and drag a page thumbnail to its new place (a blue line shows where it lands), or right-click it → Move page up / down. Annotations move with their page. A toast offers Undo |
 | Turn one page | Right-click a page in the sidebar → Turn page right / Turn page left, for a scan with a sideways page. Only that page turns, in the file itself, and its annotations turn with it. (The rotate button turns the view of every page and is not saved.) A toast offers Undo |
 | Find text | Ctrl+F, then Enter / Shift+Enter or F3 |
+| Search commands | Ctrl+Shift+P, or More → Search commands. Type what you want to do and press Enter. Words from other apps work too ("merge", "sepia", "screenshot"). What you used last comes first |
+| Add words to a note | Select text and press **Q**, or click the note button in the bar over it. The words go to a note beside the PDF as a quote with a link. A click on the link jumps back and shows exactly those words for a moment. The first time Ink PDF asks which note, and offers a new one named after the PDF; after that it remembers. You can also drag selected words into the note, or use the button on a highlight's card |
+| All highlights in a note | More → Notes → **Put my highlights in a note…**, or **To a note…** in the Notes list. Highlights, underlined words, comments, text boxes and equations, each with a link back |
+| Underline, strike through | Select text, then **U** or **X**, or the buttons in the bar. Click the words later to change the colour or remove the line. Saved as the PDF's own Underline and StrikeOut |
+| Test yourself on your highlights | More → Notes → **Test myself on my highlights**. Every highlight is covered; click one to check yourself. **Cover all** starts again, Esc ends it. Screen only: nothing is saved |
+| Read aloud | More → View → **Read aloud**, or right-click selected words → Read aloud from here. It uses the voices of Windows, offline, marks the sentence, and goes on to the next pages. Space pauses, Esc ends. Speed and voice are in the bar |
+| Auto-scroll | More → View → **Auto-scroll**. − and + change the speed, Space pauses, Esc ends |
+| Writing space | More → Pages → **Add writing space…**: room on the right of or below the pages (a third, a half or a whole page), blank, lined, grid or dotted, on all pages or one. What you drew stays in place. A toast offers Undo |
+| Open closed tabs again | Ctrl+Shift+T, or right-click a tab. The start screen offers **Open the PDFs from last time** when several were open |
+| Change something you added | Double-click a text box, shape, picture, equation or graph, also while reading |
+| Move something to another page | With Select, drag it past the edge of the page and let go over the next one |
 | Find your handwriting | Find also looks through what you wrote with the pen. The find bar shows **N in your writing**: click it to go to each match, marked with a yellow box (with no match in the printed text, Enter goes through them and the first one is shown at once). It reads your writing offline; only pages whose writing changed are read again. Neat printed letters read best; joined-up cursive is harder |
 | Preview a reference | Hold the pointer on a link inside the PDF (a citation like [12], "Figure 3", an equation or section number) and a small window shows the place it points to, with a blue mark at the line. Click to go there as before. View → Preview links on hover turns it off |
 | Make a scan searchable | When a scanned PDF opens, a message offers **Make searchable** (also More → Pages → Make scanned pages searchable). Ink PDF reads the words on every page without text and adds them as invisible text over the picture, so Find, selecting, highlighting and copying work, in other readers too after saving. Offline, English. A toast offers Undo |
@@ -101,9 +112,9 @@ More → Pages → **Edit the PDF's text** (Ctrl+Shift+E). Every line you can ch
 | Pen | P | Pressure from pen input; colour and thickness. **Circle to select**: draw a loop around your notes and tap the **Select** button that appears, to move, recolour or delete them without changing tools (ignore it and the loop stays as ink; switch off in the pen options). **Hold to make shapes**: draw a line, rectangle, circle or triangle, then keep the pen still for a moment; it turns into a clean shape (switch off in the pen options). **Scribble to erase**: scrub back and forth over what you wrote and it is erased; the scribble is not kept, Undo brings the ink back, and a scribble on empty paper stays as ink (switch off in the pen options). **Favourites**: keys 1 to 9 pick a saved pen (colour and thickness); in the pen options, **+** saves the current pen and right-click removes one |
 | Highlighter | H | Multiply blend, so text stays readable. Hold the pen still at the end of a stroke to straighten it |
 | Eraser | E | Partial (cuts strokes) or whole-object |
-| Shapes | S | Rectangle, ellipse, triangle, line, arrow; optional fill. **Snap to corners** (on by default): ends jump to nearby corners and line ends; a blue ring shows the target |
+| Shapes | S | Rectangle, ellipse, triangle, line, arrow, arrow at both ends; solid, dashed or dotted; optional fill. **Snap to corners** (on by default): ends jump to nearby corners and line ends; a blue ring shows the target |
 | Text | T | Click to place a text box |
-| Laser pointer | K | For presenting or screen sharing: a glowing dot, and a trail that fades by itself. Nothing is added to the page. Four colours in its options |
+| Laser pointer | K | For presenting or teaching: a glowing dot, and a line of light that fades by itself. Nothing is added to the page. While it is on, a small bar has the colours and the time (0.5 to 10 seconds); its options also have the thickness and **Wait until I stop drawing**, which keeps everything until you are done. Your laser stays as you set it |
 | Copy area as picture | C | Drag a box over a page: it goes to the clipboard as a sharp picture (220 dpi) with your annotations. Paste it in Word, OneNote, an email or a chat. Switch off **Include my annotations** for the page alone |
 | Equation | Ctrl+E | LaTeX with live preview |
 | Graph | Ctrl+Shift+G | Plots functions with math.js |
@@ -131,14 +142,29 @@ Notes live in a **notes folder** (Obsidian calls it a vault): a normal folder of
 | Task | How |
 |---|---|
 | Start | On the start screen, **Open notes** picks a folder (an Obsidian vault works), **Create notes** makes a new one with a Welcome note. Recent notes folders are listed there too. The **Notes** button in the title bar switches between your PDFs and your notes (Ctrl+Shift+O) |
+| From Obsidian | Vaults you have in Obsidian are listed too, marked **Obsidian**. They open where they are: nothing is copied, and Obsidian can go on using them. Its settings for new notes, pictures, daily notes and templates are followed, and the first time the notes open in its tabs open here as well. Plugins don't run. Ink PDF doesn't sync: if a plugin synced the vault to Dropbox or OneDrive, open the vault's folder there, and the Dropbox or OneDrive app keeps it in sync |
+| Change folder | The name at the bottom of the file list shows all your notes folders |
+| Tabs | Every note can have its tab. A click in the list uses the tab you are in, unless its note has changes: then the other note gets a tab of its own. Ctrl+click or the middle mouse button always opens a new tab; so does **+** (Ctrl+T) for the next note. Ctrl+W closes, Ctrl+Shift+T opens the last closed one again, Ctrl+Tab goes on to the next. Drag tabs to order them. A dot marks a note that isn't saved |
+| Parts of a PDF | `![[paper.pdf#page=5&rect=16,132,940,516]]` shows that part of page 5 as a picture with a link below; without `rect` it shows the page. The Obsidian plugin PDF++ writes these |
+| Other files | Code and text files can be read, sound and video played. Word, Excel, PowerPoint and similar files have **Open**, which uses their own program |
 | New note | Ctrl+N, or the first button above the file list. Type its name, press Enter, write |
 | Saving | Like PDFs, a note is saved only when you press **Ctrl+S** or the Save button above the note. A note with changes shows **Not saved** and a dot in the file list. Opening another note, another notes folder or closing the window asks whether to save it first |
 | Folders | New folder button; right-click a folder for **New note here**; drag notes and folders onto a folder to move them |
+| Add anything | Type **/** at the start of a line or after a space, then a few letters: headings, lists, table, boxes, equation, picture, drawing, link, template, date, footnote, code. Enter adds it, Esc leaves the / |
+| Boxes (callouts) | `> [!note] Title`, then lines that start with `>`. Kinds: note, tip, important, warning, question, example, success, danger and more, as in Obsidian. `> [!tip]-` starts folded in the reading view |
+| Footnotes | `[^1]` in the text and `[^1]: words` at the end, or / → Footnote. Point at the number to read it, click it to go there |
+| Comments for yourself | `%%text%%` shows pale while writing, and not at all in the reading view and in PDFs |
+| A note inside a note | `![[Note]]` or `![[Note#Heading]]` on a line of its own shows that note there |
+| Preview a link | Rest the pointer on a link to a note |
+| Graph | The graph button above the file list, or the folder's menu. Drag to move, scroll to zoom, point at a note to see its neighbours, click to open it. **Only around this note** leaves out the rest |
+| Templates | Notes in a folder called **Templates**. / → Template puts one in, with `{{title}}`, `{{date}}`, `{{time}}` or `{{date:DD MMMM YYYY}}` filled in. One called **Daily** is used for today's note |
+| Paste from the web or Word | Headings, bold, links, lists, tables and code stay. Ctrl+Shift+V pastes the plain words |
+| Unused pictures | The folder's menu (bottom left) → **Find unused pictures…**. You see them first; the ticked ones go to the Recycle Bin |
 | Rename | Click the note's name at the top, or right-click → Rename (F2). Links to it in other notes are updated |
 | Delete | Right-click → Delete (Del). It goes to the Recycle Bin |
 | Links | Type `[[` and pick a note. `[[Note|other text]]` shows other text, `[[Note#Heading]]` goes to a heading. Click a link to open it; a link to a note that doesn't exist yet creates it |
 | PDF pages | `[[paper.pdf#page=3]]` opens that PDF at page 3. While a PDF is open, Ctrl+Shift+L (or the link button) in a note adds a link to the page you are reading |
-| Formatting toolbar | Above the note: heading level, bold (Ctrl+B), italic (Ctrl+I), strikethrough, highlighter (Ctrl+Shift+H; the arrow beside it picks a colour), text colour, text size, bulleted / numbered / check lists, quote, code, link to a note, insert a picture, clear formatting. Colour and size are saved as small HTML tags that Obsidian shows too |
+| Formatting toolbar | Above the note: heading level, undo and redo, bold (Ctrl+B), italic (Ctrl+I), underline (Ctrl+U), strikethrough, highlighter (Ctrl+Shift+H; the arrow beside it picks a colour), text colour, text size, bulleted / numbered / check lists, quote, code, link to a note, insert a picture, clear formatting. Colour and size are saved as small HTML tags that Obsidian shows too |
 | Live preview | Headings, bold, lists, checkboxes, links and pictures look finished; the Markdown marks show on the line you are editing. Ctrl+E switches to reading view and back |
 | Pictures | Paste or drop pictures into a note: they show at once, on a line of their own, and are saved next to the note as `![[name.png]]`. `![[name.png\|300]]` shows one 300 px wide. `![text](picture.png)` and pictures from the web (https) show too. With the cursor at a picture you see its text, to change or delete it |
 | Size of a picture | Point at the picture and drag the round handle at its corner. The width is written into the note (`![[name.png\|300]]`), so Obsidian shows the same size. Double-click the handle for full size |
@@ -171,7 +197,7 @@ Notes live in a **notes folder** (Obsidian calls it a vault): a normal folder of
 - Equations, graphs and images are saved as image stamps. Other readers show them sharp (600 dpi; pictures keep their own resolution if it is lower) but cannot edit them.
 - If you change an Ink PDF annotation in another app, Ink PDF restores its own copy the next time you save in Ink PDF.
 - Password-protected PDFs open, but are saved without the password.
-- There is no Read Aloud.
+- Read aloud needs a Windows voice for the language: English is there, others can be added in Windows' settings.
 - Text recognition (scans and handwriting) reads English only, and works best on clear print.
 - Very large canvas drawings (over about 5 m a side) use the PDF UserUnit setting; a few old readers ignore it and show them smaller.
 

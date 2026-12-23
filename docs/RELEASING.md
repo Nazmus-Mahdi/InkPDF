@@ -28,7 +28,7 @@ The owner tests on their Windows PC first, then asks Claude Code on that PC to "
    npm run typecheck
    npm run test:unit
    ```
-   (`npm test` runs the full end-to-end tests too; it takes about 15 minutes and opens app windows.)
+   (`npm test` runs the full end-to-end tests too; it takes about 10 minutes, and its windows stay off the screen.)
 4. Build the installer:
    ```powershell
    npm run dist
