@@ -1,4 +1,5 @@
 import {
+  SlidersHorizontal,
   createElement,
   type IconNode,
   ArrowDownToLine,
@@ -155,6 +156,7 @@ import {
 
 const ICONS: Record<string, IconNode> = {
   newPdf: FilePlus,
+  options: SlidersHorizontal,
   pageAdd: FilePlus,
   pageRemove: FileMinus,
   canvas: InfinityIcon,

@@ -11,8 +11,33 @@ New:
 - **Merge and split notes.** Links to moved notes are updated.
 - **Export a note as PDF** (A4, real text, pictures, headings as contents).
 - **Icons and colours** for folders and notes in the list (they show in Ink PDF only).
+- **Click again to turn off.** A tool turns on with a click (or its key) and off with another; no Esc needed. Its options are behind the small arrow beside it, or a right-click or double-click. The same goes for Find, the menus and the notes toolbar, where a button is lit while it is on: a click on **B** in bold words takes the bold off.
+- **Right-click while a tool is on:** copy, duplicate, lock, delete or reorder what is there, paste, or turn the tool off. The arrow keys move what is selected.
+- **The highlighter button highlights selected words** straight away.
+- The side panels in notes can be made wider or narrower.
+- **Add a page** under the last page: one more with the same size and lines, without leaving the pen. It shows all the time in PDFs made in Ink PDF, and while annotating in others.
+- **Page thumbnails show your writing**, highlights and pictures, and follow every change.
+- **Equations in notes.** `$E = mc^2$` in a sentence and `$$…$$` on its own are drawn, in the editor, the reading view, tables and exported PDFs. The Σ button in the toolbar writes one for you.
+- **Size a picture in a note** by dragging its corner; double-click the corner for full size.
+- **A− and A+** change the size of a text box on a PDF. The pen's eraser end erases, on a PDF and in a note's drawing box.
+- The page fits again when the window changes size (half a screen, sidebar open), unless you picked a zoom yourself.
+- **Right-click menus.** On a page: add a comment or voice note there, copy or highlight the selected words, open or copy a link. In notes and text boxes: Cut, Copy, Paste.
+- **Click a highlight** while reading to change its colour or remove it.
+- ← and → turn the page while reading.
+- Ink PDF starts sooner: its compiled code is kept between starts.
 
 Fixed:
+- **Comments open with one click**, while reading and with every tool, in a small card with Edit and Delete. Before, a click did nothing while reading, and with the Comment tool it added another one.
+- **Voice notes play with one click**, also right after you add one (that click used to start a new recording). Another click pauses. Pages extracted to a new PDF, or added from another one, keep their voice notes.
+- **Pictures show in a note as soon as you paste them**, instead of their file name. `![text](picture)`, linked pictures and pictures from the web show while editing too, and `|300` sets a width. Words copied from Word or Excel paste as words, not as a picture.
+- **Ctrl+B and Ctrl+I in a note** broke the editor: what you typed afterwards was lost.
+- **Undo right after opening a note** could bring in the text of the note before it.
+- **Web links in notes** open in the browser; a click did nothing or said "Can't find". Addresses written out are links too.
+- A click under a note's text, or beside it, goes on writing there. A click on an empty part of a page lets go of selected words.
+- Undo still reaches your earlier writing after you add, move, copy or delete a page, or edit the PDF's text.
+- Bold and colours over several lines, a colour together with a highlight, and Clear formatting on coloured words work.
+- Comments made in Acrobat and other readers showed a broken picture instead of their icon.
+- Clicking away from a text box started another one. A new blank PDF was called a scan. The options of Comment and Voice note were empty. Enter in a question closed it instead of answering.
 - **Bangla and other joined scripts copy and search correctly** in PDFs that carry their real text, such as exported notes. Letters came out in the wrong order or were missing.
 
 ## 1.2.0

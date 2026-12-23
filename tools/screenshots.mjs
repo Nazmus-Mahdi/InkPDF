@@ -10,6 +10,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
+// The windows stay off the screen and never take the focus. INK_PDF_SHOW=1 shows them.
+process.env.INK_PDF_OFFSCREEN ??= '1';
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = path.join(root, 'docs', 'images');
 fs.mkdirSync(outDir, { recursive: true });

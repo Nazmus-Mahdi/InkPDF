@@ -1,7 +1,7 @@
 // Highlights over selected PDF text. The user selects text in reading mode (pdf.js text layer);
 // each selected line becomes one rectangle. All rectangles on a page form one Fabric path of
 // kind 'texthl', which is saved as a standard PDF Highlight annotation (see pdfio.ts).
-import { Path, type Canvas, type FabricObject } from 'fabric';
+import { Path, Point, util, type Canvas, type FabricObject } from 'fabric';
 
 /** A rectangle in scene units (y down): left, top, right, bottom. */
 export interface Box {
@@ -137,6 +137,16 @@ export function togglePeek(canvas: Canvas, o: FabricObject) {
     });
   }
   canvas.requestRenderAll();
+}
+
+/** Whether a scene point is on one of the lines of a text highlight. */
+export function onHighlight(o: Path, p: { x: number; y: number }): boolean {
+  const q = util.transformPoint(new Point(p.x, p.y), util.invertTransform(o.calcTransformMatrix()));
+  const x = q.x + o.pathOffset.x, y = q.y + o.pathOffset.y;
+  return highlightQuads(o.path as any[][]).some(c => {
+    const xs = c.map(k => k[0]), ys = c.map(k => k[1]);
+    return x >= Math.min(...xs) && x <= Math.max(...xs) && y >= Math.min(...ys) && y <= Math.max(...ys);
+  });
 }
 
 /** The rectangles of a text highlight path, as [x, y] corners in the order TL, TR, BR, BL (path space). */

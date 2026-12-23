@@ -171,6 +171,7 @@ export class Presenter {
       return;
     }
     const t = e.target as HTMLElement;
+    if (t.closest('.over-icon')) return; // a comment or voice note opens instead
     if (t.closest('a, button, input, select, textarea, .annotationLayer section, .menu, dialog')) return;
     const d = this.down;
     if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return; // a drag, e.g. selecting text

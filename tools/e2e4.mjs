@@ -9,8 +9,12 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { removeWork } from './lib/cleanup.mjs';
+import { keepClipboard, putClipboardBack } from './lib/clipboard.mjs';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+
+// The windows stay off the screen and never take the focus. INK_PDF_SHOW=1 shows them.
+process.env.INK_PDF_OFFSCREEN ??= '1';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'test-output');
@@ -95,6 +99,7 @@ await app.evaluate(({ BrowserWindow }) => {
 });
 await w.setViewportSize({ width: 1280, height: 820 });
 await w.waitForFunction(() => window.__app, null, { timeout: 20000 });
+const savedClip = await keepClipboard(app);
 await w.waitForTimeout(500);
 await w.locator('.recent-row[title$="Course notes"]').click();
 await w.waitForSelector('.nv-row', { timeout: 10000 });
@@ -112,7 +117,8 @@ const page = await newWindow(() => app.evaluate(async ({ BrowserWindow, session 
   const ses = session.fromPartition('persist:clip-test');
   global.clipExt = (await ses.extensions.loadExtension(a.ext)).id;
   global.clipLinks = [];
-  const p = (global.clipPage = new BrowserWindow({ width: 1000, height: 700, webPreferences: { session: ses } }));
+  const p = (global.clipPage = new BrowserWindow({ width: 1000, height: 700, show: !!process.env.INK_PDF_SHOW, webPreferences: { session: ses } }));
+  p.show();
   p.webContents.on('will-navigate', (e, url) => { if (url.startsWith('inkpdf:')) { e.preventDefault(); global.clipLinks.push(url); } });
   void p.loadURL(a.url);
 }, { ext, url: site + '/' }));
@@ -120,7 +126,8 @@ const page = await newWindow(() => app.evaluate(async ({ BrowserWindow, session 
 /** Opens the popup for the page, as a click on the button does. */
 async function popup() {
   const p = await newWindow(() => app.evaluate(({ BrowserWindow, session }) => {
-    const b = (global.clipPopup = new BrowserWindow({ width: 360, height: 400, useContentSize: true, frame: false, webPreferences: { session: session.fromPartition('persist:clip-test') } }));
+    const b = (global.clipPopup = new BrowserWindow({ width: 360, height: 400, useContentSize: true, frame: false, show: !!process.env.INK_PDF_SHOW, webPreferences: { session: session.fromPartition('persist:clip-test') } }));
+    b.show();
     void b.loadURL(`chrome-extension://${global.clipExt}/popup.html`);
   }));
   const tab = await app.evaluate(() => global.clipPage.webContents.id);
@@ -222,6 +229,8 @@ if (windowsCi) {
   await app.evaluate(({ app: a }, m) => a.removeAsDefaultProtocolClient('inkpdf', process.execPath, [m]), main);
 }
 
+await putClipboardBack(app, savedClip);
+
 // ---------------------------------------------------------------- the saved note in the app
 await w.keyboard.press('Control+s');
 await waitFor(() => (read(path.join(vault, 'Welcome.md')) ?? '').includes('half a thought'));
@@ -231,7 +240,8 @@ await w.keyboard.press('Control+e');
 await w.waitForTimeout(700);
 await w.screenshot({ path: path.join(shots, 'clipper-note.png') });
 check('the clipped note opens in reading view with its details', await w.locator('.nv-reading .md-props').count() === 1 && await w.locator('.nv-reading h2').count() === 2);
-check('no errors in the app', errors.filter(e => !/map\.png|Content Security Policy/.test(e)).length === 0, errors.join(' | ').slice(0, 300));
+// The test page's picture is on http; notes load pictures over https only, which the test server doesn't have.
+check('no errors in the app', errors.filter(e => !/map\.png|Content Security Policy|ERR_SSL_PROTOCOL_ERROR/.test(e)).length === 0, errors.join(' | ').slice(0, 300));
 
 fs.writeFileSync(path.join(out, 'e2e4-results.json'), JSON.stringify(results, null, 1));
 server.closeAllConnections();

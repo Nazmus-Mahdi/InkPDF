@@ -43,6 +43,9 @@ export class TextBar {
       if (e.button !== 0) return;
       this.dragging = true;
       this.hide();
+      // A click on an empty part of the page lets go of the selected text, as everywhere else. (Only the
+      // page's words can be selected here, so the browser doesn't do it by itself.)
+      if (!e.shiftKey && !(e.target as HTMLElement).closest('.textLayer span, .textLayer br, a, input, textarea, select')) window.getSelection()?.removeAllRanges();
     });
   }
 

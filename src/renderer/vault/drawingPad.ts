@@ -119,8 +119,10 @@ export class DrawingPad {
   }
 
   private down(e: PointerEvent) {
-    if (e.button !== 0) return;
     const pen = e.pointerType === 'pen';
+    // The pen's other end erases, whatever is picked.
+    const flipped = pen && (e.button === 5 || !!(e.buttons & 32));
+    if (e.button !== 0 && !flipped) return;
     if (!this.el.classList.contains('editing')) {
       this.edit(true);
       // A mouse or finger only opens the tools; a pen starts writing at once.
@@ -130,7 +132,7 @@ export class DrawingPad {
     this.sheet.setPointerCapture(e.pointerId);
     const p = this.at(e);
     this.last = [p[0], p[1]];
-    if (tool.kind === 'eraser') {
+    if (tool.kind === 'eraser' || flipped) {
       this.erased = new Set();
       this.erase(p[0], p[1]);
       return;
@@ -219,8 +221,8 @@ export class DrawingPad {
     const sep = () => h('span', { class: 'nf-sep' });
     const pick = (fn: () => void) => () => { fn(); this.syncBar(); };
     const colors = COLORS.map(([name, c]) => h('button', { type: 'button', class: 'dp-color', title: name + ' pen', 'aria-label': name + ' pen', style: { '--c': c }, onclick: pick(() => { tool.kind = 'pen'; tool.color = c; }) }));
-    const hl = b('highlighter', 'Highlighter', pick(() => { tool.kind = 'highlighter'; }));
-    const er = b('eraser', 'Eraser (removes whole strokes)', pick(() => { tool.kind = 'eraser'; }));
+    const hl = b('highlighter', 'Highlighter', pick(() => { tool.kind = tool.kind === 'highlighter' ? 'pen' : 'highlighter'; }));
+    const er = b('eraser', 'Eraser (removes whole strokes)', pick(() => { tool.kind = tool.kind === 'eraser' ? 'pen' : 'eraser'; }));
     const widths = WIDTHS.map(([name, w]) => h('button', { type: 'button', class: 'nb dp-width', title: name, 'aria-label': name, style: { '--w': w * 1.4 + 'px' }, onclick: pick(() => { tool.width = w; if (tool.kind === 'eraser') tool.kind = 'pen'; }) }, h('span', {})));
     const undo = b('undo', 'Undo (Ctrl+Z)', () => this.doc.undo()), redo = b('redo', 'Redo (Ctrl+Y)', () => this.doc.redo());
     const papers = PAPERS.map(([p, title, ic]) => b(ic, title, () => this.doc.change(d => { d.paper = p; })));

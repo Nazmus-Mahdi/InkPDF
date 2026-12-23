@@ -30,7 +30,8 @@ export class DocViewer {
       annotationMode: pdfjsLib.AnnotationMode.ENABLE_FORMS,
       annotationEditorMode: pdfjsLib.AnnotationEditorType.DISABLE,
       removePageBorders: false,
-      imageResourcesPath: '',
+      // The icons of comments made in other readers (annotation-note.svg…).
+      imageResourcesPath: 'vendor/pdfjs/images/',
       enablePrintAutoRotate: false,
     } as any);
     this.linkService.setViewer(this.viewer);
@@ -100,6 +101,28 @@ export class DocViewer {
 
   rotate(delta: number) {
     this.viewer.pagesRotation = (this.viewer.pagesRotation + delta + 360) % 360;
+  }
+
+  /**
+   * Fits the pages again when the space for them changes (the window is put at half a screen, the sidebar
+   * opens). A zoom you picked yourself stays.
+   */
+  keepFit(when: () => boolean) {
+    let w = 0, hgt = 0, timer = 0;
+    new ResizeObserver(() => {
+      const c = this.container;
+      // The outer size: a scrollbar that comes or goes must not start this again.
+      if (!c.offsetWidth || (c.offsetWidth === w && c.offsetHeight === hgt)) return;
+      const first = !w;
+      w = c.offsetWidth;
+      hgt = c.offsetHeight;
+      if (first) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const v = this.scaleValue;
+        if (this.doc && c.offsetWidth && when() && v && !Number.isFinite(Number(v))) this.setScale(v as ScaleValue);
+      }, 60) as unknown as number;
+    }).observe(this.container);
   }
 
   get spread() {

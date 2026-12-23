@@ -8,14 +8,17 @@ import { saveErrorMessage, writeAtomic } from './fileio';
 import { CLIP_SCHEME, clipArg, clipText, isClip, parseClipLink } from './clip';
 import { saveClip, wireVault } from './vault';
 import { notePage, wireNotePdf } from './notePdf';
+import { keepOffscreen } from './offscreen';
 
 declare const __DEV__: boolean;
 
 const SCHEME = 'app';
 const TITLEBAR_H = 44;
 
+// codeCache: the compiled script is kept between starts, so the app starts sooner (tools/build.mjs puts a
+// hash in the script's address, so an update never uses the old one).
 protocol.registerSchemesAsPrivileged([
-  { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
+  { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, codeCache: true } },
 ]);
 
 // A copy run from the source (development, tests) has its own ID. With the same one, Windows takes the
@@ -26,6 +29,8 @@ if (process.env.INK_PDF_FAKE_MIC) {
   app.commandLine.appendSwitch('use-fake-device-for-media-stream');
   app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
 }
+// Tests don't put windows on the screen (set INK_PDF_SHOW to watch one).
+if (process.env.INK_PDF_OFFSCREEN && !process.env.INK_PDF_SHOW) keepOffscreen();
 // Tests run with their own settings folder.
 if (process.env.INK_PDF_USER_DATA) app.setPath('userData', process.env.INK_PDF_USER_DATA);
 
@@ -139,6 +144,19 @@ function createWindow(file: string | null, newDoc: unknown = null): BrowserWindo
       win.webContents.toggleDevTools();
       e.preventDefault();
     }
+  });
+
+  // Right-click: Cut, Copy and Paste in anything you type in, Copy on other selected text. The pages of a
+  // PDF have their own menu (App.pageContext).
+  win.webContents.on('context-menu', (_e, p) => {
+    const items: Electron.MenuItemConstructorOptions[] = [];
+    if (p.isEditable) {
+      items.push({ role: 'cut', enabled: p.editFlags.canCut }, { role: 'copy', enabled: p.editFlags.canCopy }, { role: 'paste', enabled: p.editFlags.canPaste });
+      // In a note, only the lines on screen would be selected: Ctrl+A does it right there.
+      if (p.formControlType !== 'none') items.push({ type: 'separator' }, { role: 'selectAll' });
+    } else if (p.selectionText.trim()) items.push({ role: 'copy' });
+    if (p.mediaType === 'image' && p.hasImageContents) items.push(...(items.length ? [{ type: 'separator' as const }] : []), { label: 'Copy picture', click: () => win.webContents.copyImageAt(p.x, p.y) });
+    if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
   });
 
   win.once('ready-to-show', () => win.show());

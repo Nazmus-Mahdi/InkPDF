@@ -1,7 +1,7 @@
 // Page backgrounds (blank, lined, grid, dotted) drawn as real PDF content, and the page
 // operations built on them: new documents, inserted pages, deleted pages.
 // Grid and dots use a PDF tiling pattern, so a page of any size costs a few hundred bytes.
-import { PDFDict, PDFDocument, PDFName, PDFNumber, type PDFPage, type PDFPageLeaf } from '@cantoo/pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFStream, type PDFPage, type PDFPageLeaf } from '@cantoo/pdf-lib';
 
 export type Template = 'blank' | 'lined' | 'grid' | 'dotted';
 
@@ -176,6 +176,25 @@ export function duplicatePage(doc: PDFDocument, from: number) {
   node.setParent(parent);
   (doc as any).pageCount = undefined;
   (doc as any).pageCache.invalidate();
+}
+
+/** Whether a page is only a background (blank, lined, grid, dotted): no letters, no pictures, little to draw. */
+export function isBackground(doc: PDFDocument, index: number): boolean {
+  const page = doc.getPage(index), res = page.node.Resources();
+  for (const key of ['Font', 'XObject']) {
+    const d = res?.lookup(PDFName.of(key));
+    if (d instanceof PDFDict && d.keys().length) return false;
+  }
+  const c = page.node.Contents();
+  const parts = c instanceof PDFArray ? Array.from({ length: c.size() }, (_, i) => c.lookup(i)) : c ? [c] : [];
+  return parts.reduce((n, s) => n + (s instanceof PDFStream ? s.getContentsSize() : 0), 0) < 20000;
+}
+
+/** Adds a page at the end: the last page's background again, or a blank page of its size. */
+export function appendPage(doc: PDFDocument) {
+  const last = doc.getPageCount() - 1;
+  if (isBackground(doc, last)) duplicatePage(doc, last);
+  else insertPage(doc, { at: last + 1, template: 'blank', size: displayedSize(doc, last) });
 }
 
 /** Size of a page as it is displayed (rotation applied, crop box). */

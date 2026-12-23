@@ -2,7 +2,7 @@
 // Everything is written as Markdown Obsidian understands: # headings, **bold**, *italic*, ~~strike~~,
 // ==highlight==, lists, > quotes, `code`, and for colour and size the inline HTML Obsidian shows:
 // <span style="color:…">, <span style="font-size:…">, <mark style="background:…">.
-import { EditorSelection, type ChangeSpec } from '@codemirror/state';
+import { EditorSelection, type ChangeSpec, type EditorState } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 
 /** CSS properties a note may set on <span>/<mark>, and the values allowed (no url(), no expressions). */
@@ -35,6 +35,25 @@ export function safeTag(src: string): { html: string; length: number } | null {
   return { html: style ? `<${tag} style="${style.replace(/"/g, '')}">` : `<${tag}>`, length: m[0].length };
 }
 
+export interface TagPair { tag: string; style: string; from: number; open: number; close: number; to: number }
+
+/** Matched pairs of these tags in a text, also one inside another, each within one line. `open` and `close` are where the words start and end. */
+export function tagPairs(text: string): TagPair[] {
+  const out: TagPair[] = [];
+  let stack: TagPair[] = [];
+  for (const m of text.matchAll(/<(span|mark)(?:\s+style\s*=\s*"([^"<>\n]*)")?\s*>|<(u|sub|sup)\s*>|<\/(span|mark|u|sub|sup)\s*>|\n/gi)) {
+    const at = m.index!, end = at + m[0].length;
+    if (m[0] === '\n') stack = [];
+    else if (m[4]) {
+      const i = stack.findLastIndex(p => p.tag === m[4].toLowerCase());
+      if (i < 0) continue;
+      out.push({ ...stack[i], close: at, to: end });
+      stack.length = i;
+    } else stack.push({ tag: (m[1] ?? m[3]).toLowerCase(), style: m[2] ? cleanStyle(m[2]) : '', from: at, open: end, close: 0, to: 0 });
+  }
+  return out;
+}
+
 /** Toolbar choices. Colours read well on white and dark pages; the highlighter ones are Obsidian-like. */
 export const TEXT_COLORS: [string, string][] = [
   ['Red', '#e03131'], ['Orange', '#e8590c'], ['Yellow', '#e6a700'], ['Green', '#2f9e44'],
@@ -45,19 +64,106 @@ export const HIGHLIGHTS: [string, string][] = [
 ];
 export const SIZES: [string, string | null][] = [['Small', '0.85em'], ['Normal', null], ['Large', '1.3em'], ['Huge', '1.7em']];
 
+/** Whether text ends (or starts) with a mark. The * of italic isn't the half of a bold **. */
+function marked(text: string, mark: string, atEnd: boolean): boolean {
+  if (!(atEnd ? text.endsWith(mark) : text.startsWith(mark))) return false;
+  if (mark !== '*') return true;
+  return (atEnd ? /\**$/ : /^\**/).exec(text)![0].length % 2 === 1;
+}
+
+/**
+ * A selection over several lines, as the words of each line: Markdown marks and colours don't reach over
+ * a line end. List marks, # and > at the start of a line stay outside. Null for a selection in one line.
+ */
+function wordsPerLine(state: EditorState, r: { from: number; to: number }): { from: number; to: number }[] | null {
+  const first = state.doc.lineAt(r.from).number, last = state.doc.lineAt(r.to).number;
+  if (first === last) return null;
+  const out: { from: number; to: number }[] = [];
+  for (let n = first; n <= last; n++) {
+    const l = state.doc.line(n);
+    const mark = /^\s*(?:(?:[-*+] \[[ xX]\] |[-*+] |\d+[.)] |> |#{1,6} )\s*)*/.exec(l.text)![0].length;
+    let from = Math.max(r.from, l.from + mark), to = Math.min(r.to, l.to);
+    while (from < to && /\s/.test(state.sliceDoc(from, from + 1))) from++;
+    while (to > from && /\s/.test(state.sliceDoc(to - 1, to))) to--;
+    if (to > from) out.push({ from, to });
+  }
+  return out;
+}
+
+const PAIRS: Record<string, RegExp> = { '**': /\*\*(?!\s)(.+?)(?<!\s)\*\*/g, '*': /\*(?![\s*])([^*]*?)(?<!\s)\*/g, '~~': /~~(?!\s)(.+?)(?<!\s)~~/g, '==': /==(?!\s)(.+?)(?<!\s)==/g, '`': /`([^`]+)`/g };
+
+/** The words between a pair of marks around a place in a line (`from` and `to` include the marks), or null. */
+export function markedAt(line: string, col: number, mark: string): { from: number; to: number } | null {
+  // The stars of bold aren't italic: they are left out of the search for single ones.
+  if (mark === '*') for (const m of line.matchAll(PAIRS['**'])) line = line.slice(0, m.index) + '\0\0' + line.slice(m.index! + 2, m.index! + m[0].length - 2) + '\0\0' + line.slice(m.index! + m[0].length);
+  for (const m of line.matchAll(PAIRS[mark] ?? /$^/g)) if (col >= m.index! && col <= m.index! + m[0].length) return { from: m.index!, to: m.index! + m[0].length };
+  return null;
+}
+
+const isWord = (c: string) => /[\p{L}\p{M}\p{N}]/u.test(c);
+
+/**
+ * Bold, italic… without a selection, as in Word: in marked words it takes the marks off; in the middle of
+ * a word it marks the word. Null when there is neither, and marks to type between are put in.
+ */
+function wrapHere(state: EditorState, head: number, mark: string) {
+  const line = state.doc.lineAt(head), col = head - line.from, n = mark.length;
+  const span = markedAt(line.text, col, mark);
+  if (span) {
+    if (col <= span.from || col >= span.to) return null;
+    const a = line.from + span.from, b = line.from + span.to;
+    return { changes: [{ from: a, to: a + n }, { from: b - n, to: b }], range: EditorSelection.cursor(Math.max(a, Math.min(head - n, b - 2 * n))) };
+  }
+  let i = col, j = col;
+  while (i > 0 && isWord(line.text[i - 1])) i--;
+  while (j < line.text.length && isWord(line.text[j])) j++;
+  if (i === col || j === col) return null;
+  return { changes: [{ from: line.from + i, insert: mark }, { from: line.from + j, insert: mark }], range: EditorSelection.cursor(head + n) };
+}
+
+/** Part of marked words is selected: only that part loses the marks. */
+function unwrapPart(state: EditorState, r: { from: number; to: number }, mark: string) {
+  const line = state.doc.lineAt(r.from), n = mark.length;
+  const span = markedAt(line.text, r.from - line.from, mark);
+  if (!span) return null;
+  const a = line.from + span.from + n, b = line.from + span.to - n;
+  if (r.from < a || r.to > b || (r.from === a && r.to === b)) return null;
+  // The marks stand right at the words, never at a space.
+  const keep = (s: string) => (s.trim() ? /^\s*/.exec(s)![0] + mark + s.trim() + mark + /\s*$/.exec(s)![0] : s);
+  const left = keep(state.sliceDoc(a, r.from)), mid = state.sliceDoc(r.from, r.to), right = keep(state.sliceDoc(r.to, b));
+  return { changes: { from: a - n, to: b + n, insert: left + mid + right }, range: EditorSelection.range(a - n + left.length, a - n + left.length + mid.length) };
+}
+
 /** Wraps each selection in `before`/`after`, or unwraps it when it already is wrapped. */
 export function wrap(view: EditorView, before: string, after = before) {
   const { state } = view;
   view.dispatch(state.changeByRange(r => {
-    const outside = state.sliceDoc(r.from - before.length, r.from) === before && state.sliceDoc(r.to, r.to + after.length) === after;
+    const parts = wordsPerLine(state, r);
+    if (parts) {
+      const wrapped = (p: { from: number; to: number }) => p.to - p.from >= before.length + after.length && marked(state.sliceDoc(p.from, p.to), before, false) && marked(state.sliceDoc(p.from, p.to), after, true);
+      const off = parts.every(wrapped), size = before.length + after.length;
+      const todo = off ? parts : parts.filter(p => !wrapped(p));
+      return {
+        changes: todo.flatMap((p): { from: number; to?: number; insert?: string }[] => (off ? [{ from: p.from, to: p.from + before.length }, { from: p.to - after.length, to: p.to }] : [{ from: p.from, insert: before }, { from: p.to, insert: after }])),
+        range: EditorSelection.range(r.from, r.to + (off ? -size : size) * todo.length),
+      };
+    }
+    const left = state.sliceDoc(Math.max(0, r.from - before.length - 2), r.from), right = state.sliceDoc(r.to, r.to + after.length + 2);
+    const outside = marked(left, before, true) && marked(right, after, false);
+    // Typing at the end of a bold part, Ctrl+B again: go on after it in normal text.
+    if (r.empty && !outside && marked(right, after, false) && state.sliceDoc(state.doc.lineAt(r.from).from, r.from).includes(before)) return { range: EditorSelection.cursor(r.to + after.length) };
     if (outside) {
       return {
         changes: [{ from: r.from - before.length, to: r.from }, { from: r.to, to: r.to + after.length }],
         range: EditorSelection.range(r.from - before.length, r.to - before.length),
       };
     }
+    if (!outside && before === after) {
+      const here = r.empty ? wrapHere(state, r.head, before) : unwrapPart(state, r, before);
+      if (here) return here;
+    }
     const text = state.sliceDoc(r.from, r.to);
-    if (text.startsWith(before) && text.endsWith(after) && text.length >= before.length + after.length) {
+    if (marked(text, before, false) && marked(text, after, true) && text.length >= before.length + after.length) {
       return { changes: { from: r.from, to: r.to, insert: text.slice(before.length, text.length - after.length) }, range: EditorSelection.range(r.from, r.to - before.length - after.length) };
     }
     return { changes: { from: r.from, to: r.to, insert: before + text + after }, range: EditorSelection.range(r.from + before.length, r.to + before.length) };
@@ -114,6 +220,14 @@ export function wrapStyle(view: EditorView, tag: 'span' | 'mark', prop: 'color' 
   const close = `</${tag}>`;
   const same = new RegExp(`^<${tag} style="${prop}:\\s*[^"]*">([\\s\\S]*)</${tag}>$`);
   view.dispatch(state.changeByRange(r => {
+    const parts = wordsPerLine(state, r);
+    if (parts) {
+      const changes = parts.map(p => {
+        const text = state.sliceDoc(p.from, p.to), inner = same.exec(text)?.[1] ?? text;
+        return { from: p.from, to: p.to, insert: value ? open(value) + inner + close : inner };
+      });
+      return { changes, range: EditorSelection.range(r.from, r.to + changes.reduce((s, c) => s + c.insert.length - (c.to - c.from), 0)) };
+    }
     let from = r.from, to = r.to;
     // A selection just inside an existing wrapper of this kind: take the wrapper too.
     const before = state.sliceDoc(Math.max(0, from - 60), from), after = state.sliceDoc(to, to + close.length);
@@ -132,24 +246,80 @@ export function wrapStyle(view: EditorView, tag: 'span' | 'mark', prop: 'color' 
   view.focus();
 }
 
+/** What the toolbar's buttons would turn off here: the marks around the cursor and the kind of line. */
+export function formatAt(state: EditorState): Set<string> {
+  const r = state.selection.main, line = state.doc.lineAt(r.from), col = r.from - line.from, on = new Set<string>();
+  // At the start of a selection its own first letter counts, not the space before it.
+  const at = r.empty ? col : Math.min(col + 1, line.length);
+  for (const [name, mark] of [['bold', '**'], ['italic', '*'], ['strike', '~~'], ['highlight', '=='], ['code', '`']]) {
+    const s = markedAt(line.text, at, mark);
+    if (s && at > s.from && at < s.to) on.add(name);
+  }
+  const t = line.text;
+  if (/^#{1,6}\s/.test(t)) on.add('heading');
+  if (/^\s*[-*+] \[[ xX]\] /.test(t)) on.add('task');
+  else if (/^\s*[-*+] /.test(t)) on.add('bullet');
+  else if (/^\s*\d+[.)] /.test(t)) on.add('number');
+  else if (/^\s*> /.test(t)) on.add('quote');
+  return on;
+}
+
 /** Removes Markdown marks and colour/size HTML from the selection. */
 export function clearFormatting(view: EditorView) {
   const { state } = view;
   view.dispatch(state.changeByRange(r => {
-    const text = state.sliceDoc(r.from, r.to);
-    const clean = text
-      .replace(/<\/?(span|mark|u|sub|sup)(\s+style="[^"]*")?\s*>/gi, '')
-      .replace(/(\*\*|__|==|~~)(.+?)\1/g, '$2')
-      .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1$2')
-      .replace(/(^|[^_\w])_([^_\n]+)_/g, '$1$2')
-      .replace(/`([^`\n]+)`/g, '$1');
-    return { changes: { from: r.from, to: r.to, insert: clean }, range: EditorSelection.range(r.from, r.from + clean.length) };
+    // The marks are hidden, so a selection usually ends just inside them: take them along.
+    let { from, to } = r;
+    for (let more = !r.empty; more;) {
+      more = false;
+      const left = state.sliceDoc(Math.max(0, from - 90), from), right = state.sliceDoc(to, to + 10);
+      const open = /<(span|mark|u|sub|sup)(?:\s+style="[^"]*")?\s*>$/i.exec(left), close = /^<\/(span|mark|u|sub|sup)\s*>/i.exec(right);
+      if (open && close && open[1].toLowerCase() === close[1].toLowerCase()) {
+        from -= open[0].length;
+        to += close[0].length;
+        more = true;
+        continue;
+      }
+      const m = ['**', '==', '~~', '__', '*', '`'].find(m => left.endsWith(m) && right.startsWith(m));
+      if (m) {
+        from -= m.length;
+        to += m.length;
+        more = true;
+      }
+    }
+    let clean = state.sliceDoc(from, to);
+    for (let was = ''; was !== clean;) {
+      was = clean;
+      clean = clean
+        .replace(/<\/?(span|mark|u|sub|sup)(\s+style="[^"]*")?\s*>/gi, '')
+        .replace(/(\*\*|__|==|~~)(.+?)\1/g, '$2')
+        .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1$2')
+        .replace(/(^|[^_\w])_([^_\n]+)_/g, '$1$2')
+        .replace(/`([^`\n]+)`/g, '$1');
+    }
+    return { changes: { from, to, insert: clean }, range: EditorSelection.range(from, from + clean.length) };
   }));
   view.focus();
 }
 
-/** Inserts text at the cursor (an image embed, a link) and puts the cursor after it. */
-export function insert(view: EditorView, text: string) {
-  view.dispatch(view.state.replaceSelection(text));
+/**
+ * Puts picture embeds into the note, each on a line of its own, with the cursor on the line after
+ * them: the pictures show at once (on the line being edited you would see their text). `at` is where
+ * they were dropped; without it they replace the selection. `inline` keeps them in the line (a table cell).
+ */
+export function insertPictures(view: EditorView, embeds: string[], at?: number, inline = false) {
+  const { state } = view, sel = state.selection.main;
+  const from = Math.min(at ?? sel.from, state.doc.length);
+  let to = at === undefined ? sel.to : from, insert = embeds.join(inline ? ' ' : '\n'), skip = 0;
+  if (!inline) {
+    const line = state.doc.lineAt(from), end = state.doc.lineAt(to), after = state.sliceDoc(to, end.to);
+    // An empty line, or an empty list item or quote, takes the picture as it is.
+    if (!/^\s*(?:[-*+>]|\d+[.)])?\s*$/.test(state.sliceDoc(line.from, from))) insert = '\n' + insert;
+    to += after.length - after.trimStart().length;
+    // An empty line that is there already is used for the cursor.
+    if (!after.trim() && end.number < state.doc.lines && !state.doc.line(end.number + 1).text.trim()) skip = 1;
+    else insert += '\n';
+  }
+  view.dispatch({ changes: { from, to, insert }, selection: EditorSelection.cursor(from + insert.length + skip), scrollIntoView: true, userEvent: 'input.paste' });
   view.focus();
 }

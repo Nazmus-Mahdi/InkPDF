@@ -3,6 +3,7 @@
 import { EditorSelection, EditorState, type Extension, Prec, StateEffect, StateField, type Text, type TransactionSpec } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, keymap, WidgetType } from '@codemirror/view';
 import { type Align, cellAt, cells, editTable, emptyTable, findTables, formatTable, isDelimiter, offsetIn, type TableBlock, tableAt, type TableEdit } from './tables';
+import { fillMath } from './math';
 import { renderNote } from './reading';
 import type { EditorHost } from './editor';
 
@@ -169,6 +170,7 @@ class TableWidget extends WidgetType {
     const el = document.createElement('div');
     el.className = 'md-tablewidget markdown';
     el.innerHTML = renderNote(this.text, { exists: this.known });
+    if (el.querySelector('.md-math')) void fillMath(el).then(() => view.requestMeasure());
     for (const img of el.querySelectorAll<HTMLImageElement>('img[data-embed]')) {
       img.addEventListener('load', () => view.requestMeasure());
       void this.host.imageUrl(img.dataset.embed!).then(u => { if (u) img.src = u; });
@@ -196,7 +198,7 @@ class TableWidget extends WidgetType {
   ignoreEvent() { return true; }
 }
 
-const setFocus = StateEffect.define<boolean>();
+export const setFocus = StateEffect.define<boolean>();
 
 function finished(host: EditorHost, exists: () => (t: string) => boolean): Extension {
   interface S { tables: [number, number][]; focused: boolean; deco: DecorationSet }

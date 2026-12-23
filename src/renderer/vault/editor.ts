@@ -10,10 +10,13 @@ import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, t
 import { search, searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import { tags as t } from '@lezer/highlight';
 import type { MarkdownConfig } from '@lezer/markdown';
-import { cleanStyle } from './format';
+import { insertPictures, tagPairs, wrap } from './format';
+import { MathWidget, mathBlocks } from './mathEditor';
+import { findMath } from './mathText';
+import { isWebPicture, picturesInLine, pictureTarget, pictureWidth, splitAlt, withWidth } from './pictures';
 import type { DrawingDoc } from './drawing';
 import { DrawingPad } from './drawingPad';
-import { tables } from './tableEditor';
+import { inTable, tables } from './tableEditor';
 
 /** YAML front matter (--- … --- at the very top) is one block, so its closing --- isn't read as a heading underline. */
 const frontMatter: MarkdownConfig = {
@@ -126,21 +129,44 @@ class LinkChip extends WidgetType {
   ignoreEvent() { return false; }
 }
 
+type SyntaxNode = ReturnType<typeof syntaxTree>['topNode'];
+
+/** The size of each picture shown before, so its place is kept while it loads again. */
+const sizes = new Map<string, [number, number]>();
+
 class Picture extends WidgetType {
-  constructor(readonly target: string, readonly host: EditorHost) { super(); }
-  eq(o: Picture) { return o.target === this.target; }
+  constructor(readonly target: string, readonly host: EditorHost, readonly alt = '', readonly width: number | null = null) { super(); }
+  eq(o: Picture) { return o.target === this.target && o.width === this.width && o.alt === this.alt; }
   toDOM(view: EditorView) {
     const wrap = document.createElement('span');
     wrap.className = 'md-embed';
     const picture = () => {
       const img = document.createElement('img');
-      img.alt = this.target;
-      img.addEventListener('load', () => view.requestMeasure());
-      void this.host.imageUrl(this.target).then(u => {
-        if (u) img.src = u;
-        else wrap.textContent = `Can't find ${this.target}`;
+      const name = this.alt || this.target;
+      img.alt = name;
+      img.title = this.alt;
+      img.decoding = 'sync';
+      const size = sizes.get(this.target);
+      if (size) img.style.aspectRatio = `${size[0]} / ${size[1]}`;
+      if (this.width) img.width = this.width;
+      else if (size) img.style.width = size[0] + 'px';
+      const failed = (why: string) => {
+        wrap.classList.add('failed');
+        wrap.textContent = `${why} ${name}`;
+        view.requestMeasure();
+      };
+      img.addEventListener('load', () => {
+        if (img.naturalWidth) sizes.set(this.target, [img.naturalWidth, img.naturalHeight]);
+        img.style.width = img.style.aspectRatio = '';
+        view.requestMeasure();
       });
-      wrap.append(img);
+      img.addEventListener('error', () => failed('Can’t show'));
+      if (isWebPicture(this.target)) img.src = this.target;
+      else void this.host.imageUrl(this.target).then(u => { if (u) img.src = u; else failed('Can’t find'); });
+      const box = document.createElement('span');
+      box.className = 'md-pic';
+      box.append(img, sizeHandle(view, wrap, img));
+      wrap.append(box);
     };
     if (!/\.svg$/i.test(this.target)) picture();
     else void this.host.drawing(this.target).then(doc => {
@@ -159,10 +185,51 @@ class Picture extends WidgetType {
     pads.set(dom, null);
   }
   ignoreEvent(e: Event) {
-    // The box handles its own pointer and keys.
-    return !!(e.target as HTMLElement).closest?.('.dp');
+    // The box handles its own pointer and keys; so does the corner that sizes a picture.
+    return !!(e.target as HTMLElement).closest?.('.dp, .md-size');
   }
 }
+/** The corner of a picture: drag it to set the width (written into the note), double-click for the full size. */
+function sizeHandle(view: EditorView, wrap: HTMLElement, img: HTMLImageElement): HTMLElement {
+  const el = document.createElement('span');
+  el.className = 'md-size';
+  el.title = 'Drag to resize. Double-click for full size.';
+  const write = (width: number | null) => {
+    const at = view.posAtDOM(wrap), line = view.state.doc.lineAt(at);
+    const p = picturesInLine(line.text).find(p => at - line.from >= p.from - 1 && at - line.from <= p.to);
+    if (!p) return;
+    const old = line.text.slice(p.from, p.to), next = withWidth(old, width);
+    if (next !== old) view.dispatch({ changes: { from: line.from + p.from, to: line.from + p.to, insert: next }, userEvent: 'input.resize' });
+  };
+  el.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    el.setPointerCapture(e.pointerId);
+    const x = e.clientX, w = img.getBoundingClientRect().width, max = wrap.getBoundingClientRect().width;
+    let now = w;
+    const move = (m: PointerEvent) => {
+      now = Math.max(40, Math.min(max, w + m.clientX - x));
+      img.style.width = now + 'px';
+      img.style.maxHeight = 'none';
+    };
+    const up = () => {
+      el.removeEventListener('pointermove', move);
+      if (Math.abs(now - w) >= 3) write(now);
+      else img.style.width = '';
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up, { once: true });
+    el.addEventListener('pointercancel', up, { once: true });
+  });
+  el.addEventListener('dblclick', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    write(null);
+  });
+  return el;
+}
+
 /** The drawing box inside each embed (null once the embed is gone). */
 const pads = new WeakMap<HTMLElement, DrawingPad | null>();
 
@@ -180,6 +247,18 @@ function livePreview(host: EditorHost, exists: () => (target: string) => boolean
     }
     const focused = view.hasFocus;
     const onActive = (pos: number) => focused && activeLines.has(state.doc.lineAt(pos).number);
+    /** A picture always shows. With the cursor at its text, the text shows too, above it. */
+    const picture = (from: number, to: number, w: Picture) => {
+      if (focused && state.selection.ranges.some(r => r.from <= to && r.to >= from)) add(to, to, Decoration.widget({ widget: w, side: 1 }));
+      else add(from, to, Decoration.replace({ widget: w }));
+    };
+    /** The picture of ![text](address), or null when it is written another way. */
+    const imageOf = (node: SyntaxNode): Picture | null => {
+      const url = node.getChild('URL'), marks = node.getChildren('LinkMark');
+      if (!url || marks.length < 2) return null;
+      const { alt, width } = splitAlt(state.doc.sliceString(marks[0].to, marks[1].from));
+      return new Picture(pictureTarget(state.doc.sliceString(url.from, url.to)), host, alt, width);
+    };
     const items: { from: number; to: number; deco: Decoration }[] = [];
     const add = (from: number, to: number, deco: Decoration) => items.push({ from, to, deco });
     const codeRanges: [number, number][] = [];
@@ -261,6 +340,22 @@ function livePreview(host: EditorHost, exists: () => (target: string) => boolean
             if (!onActive(node.from)) add(node.from, node.to, Decoration.replace({ widget: new Check(done, node.from) }));
           }
           if (n === 'HorizontalRule' && !onActive(node.from)) add(node.from, node.to, Decoration.replace({ widget: new Rule() }));
+          // An address written as it is: https://… or <https://…>.
+          if (n === 'URL' && node.node.parent?.name !== 'Link' && node.node.parent?.name !== 'Image' && !(focused && sel.from <= node.to && sel.to >= node.from)) {
+            const href = state.doc.sliceString(node.from, node.to);
+            if (isWebLink(href) || /^www\./i.test(href)) add(node.from, node.to, Decoration.mark({ class: 'md-mdlink', attributes: { 'data-href': isWebLink(href) ? href : 'https://' + href, title: 'Open in the browser' } }));
+          }
+          if (n === 'Image') {
+            const w = imageOf(node.node);
+            if (w) picture(node.from, node.to, w);
+            return false;
+          }
+          // [![text](picture)](address): a picture that is a link, as web pages have them.
+          const inner = n === 'Link' ? node.node.getChild('Image') : null, linked = inner && imageOf(inner);
+          if (linked && !state.doc.sliceString(node.from + 1, inner!.from).trim() && !state.doc.sliceString(inner!.to, node.node.getChildren('LinkMark')[1]?.from ?? inner!.to).trim()) {
+            picture(node.from, node.to, linked);
+            return false;
+          }
           if (n === 'Link' && !(sel.from >= node.from && sel.to <= node.to && focused)) {
             // [text](url): show only the text, as a link.
             const marks = node.node.getChildren('LinkMark');
@@ -284,7 +379,12 @@ function livePreview(host: EditorHost, exists: () => (target: string) => boolean
         const target = m[2].trim(), sub = (m[3] ?? '').trim(), alias = (m[4] ?? '').trim();
         const editing = focused && sel.from >= a && sel.to <= b;
         if (m[1] === '!' && IMG.test(target)) {
-          if (!onActive(a)) add(a, b, Decoration.replace({ widget: new Picture(target, host) }));
+          // A drawing's box isn't shown twice while you edit its text; other pictures stay in view.
+          const w = new Picture(target, host, pictureWidth(alias) === null ? alias : '', pictureWidth(alias));
+          if (!/\.svg$/i.test(target)) {
+            if (focused && state.selection.ranges.some(r => r.from <= b && r.to >= a)) add(a, b, Decoration.mark({ class: 'md-wikiraw' }));
+            picture(a, b, w);
+          } else if (!onActive(a)) add(a, b, Decoration.replace({ widget: w }));
           continue;
         }
         if (editing) {
@@ -293,6 +393,16 @@ function livePreview(host: EditorHost, exists: () => (target: string) => boolean
         }
         const shown = alias || (target ? target.split('/').pop()! : '') + (sub ? (target ? ' › ' : '') + sub.replace(/^page=/, 'page ') : '');
         add(a, b, Decoration.replace({ widget: new LinkChip(shown || target, target, sub, !!target && !known(target)) }));
+      }
+      // $E = mc^2$, and $$…$$ within one line.
+      for (const m of findMath(text)) {
+        const a = from + m.from, b = from + m.to;
+        if (inCode(a)) continue;
+        if (!(focused && state.selection.ranges.some(r => r.from <= b && r.to >= a))) add(a, b, Decoration.replace({ widget: new MathWidget(m.tex, m.display) }));
+        else {
+          add(a, b, Decoration.mark({ class: 'md-tex' }));
+          if (m.display) add(b, b, Decoration.widget({ widget: new MathWidget(m.tex, true, true), side: 1 }));
+        }
       }
       // ==highlight== and the colour/size HTML the toolbar writes: shown finished, marks hidden off the line being edited.
       for (const m of text.matchAll(/==([^=\n]+)==/g)) {
@@ -303,15 +413,14 @@ function livePreview(host: EditorHost, exists: () => (target: string) => boolean
         add(a + 2, b - 2, Decoration.mark({ class: 'md-hl' }));
         if (hideMarks) add(b - 2, b, Decoration.replace({}));
       }
-      for (const m of text.matchAll(/<(span|mark)(?:\s+style\s*=\s*"([^"<>\n]*)")?\s*>([^<\n]*)<\/\1\s*>/gi)) {
-        const a = from + m.index!, b = a + m[0].length;
+      // The tags stay hidden while you work on the words; with the cursor right at one of them they show, to remove them.
+      for (const p of tagPairs(text)) {
+        const a = from + p.from, open = from + p.open, close = from + p.close, b = from + p.to;
         if (inCode(a)) continue;
-        const openLen = m[0].indexOf('>') + 1, closeLen = m[1].length + 3;
-        const style = m[2] !== undefined ? cleanStyle(m[2]) : '';
-        const hideMarks = !onActive(a);
-        if (hideMarks) add(a, a + openLen, Decoration.replace({}));
-        add(a + openLen, b - closeLen, Decoration.mark({ class: m[1].toLowerCase() === 'mark' && !style ? 'md-hl' : 'md-styled', attributes: style ? { style } : {} }));
-        if (hideMarks) add(b - closeLen, b, Decoration.replace({}));
+        const at = sel.head, reveal = focused && sel.empty && ((at >= a && at <= open) || (at >= close && at <= b));
+        if (!reveal) add(a, open, Decoration.replace({}));
+        if (close > open) add(open, close, Decoration.mark({ class: p.tag === 'mark' && !p.style ? 'md-hl' : /^(u|sub|sup)$/.test(p.tag) ? 'md-' + p.tag : 'md-styled', attributes: p.style ? { style: p.style } : {} }));
+        if (!reveal) add(close, b, Decoration.replace({}));
       }
       const htmlTags = [...text.matchAll(/<\/?[a-z][^<>\n]*>/gi)].map(m => [from + m.index!, from + m.index! + m[0].length] as const);
       for (const m of text.matchAll(TAG)) {
@@ -327,7 +436,8 @@ function livePreview(host: EditorHost, exists: () => (target: string) => boolean
     let replacedTo = -1;
     for (const it of items) {
       const isReplace = (it.deco as any).point === true || it.deco.spec.widget !== undefined && !it.deco.spec.block;
-      if (it.from < replacedTo && it.to > it.from) continue;
+      // Inside hidden text nothing shows; a style that starts there and goes on past it does (a colour around a highlight).
+      if (it.from < replacedTo && it.to > it.from && (isReplace || it.to <= replacedTo)) continue;
       try {
         b.add(it.from, it.to, it.deco);
         if (isReplace && it.to > it.from) replacedTo = it.to;
@@ -359,6 +469,10 @@ function livePreview(host: EditorHost, exists: () => (target: string) => boolean
           if (md && md.dataset.href) {
             e.preventDefault();
             const href = md.dataset.href;
+            if (isWebLink(href)) {
+              openOnRelease(e, href);
+              return true;
+            }
             const hash = href.indexOf('#');
             let target = hash >= 0 ? href.slice(0, hash) : href;
             try { target = decodeURIComponent(target); } catch {}
@@ -393,6 +507,14 @@ function livePreview(host: EditorHost, exists: () => (target: string) => boolean
   );
 }
 
+/** A link that leaves the app: a web page or a mail address. */
+export const isWebLink = (href: string) => /^(https?|mailto):/i.test(href);
+
+/** Opens it in the browser (main's window-open handler does), once the press ends where it began. */
+function openOnRelease(e: MouseEvent, href: string) {
+  window.addEventListener('mouseup', u => { if (Math.hypot(u.clientX - e.clientX, u.clientY - e.clientY) < 5) window.open(href, '_blank'); }, { once: true });
+}
+
 /** `[[` suggests notes (and PDFs and pictures) by name. */
 function linkCompletion(host: EditorHost) {
   return (ctx: CompletionContext): CompletionResult | null => {
@@ -415,27 +537,34 @@ function linkCompletion(host: EditorHost) {
   };
 }
 
-/** Wraps the selection in a mark (Ctrl+B, Ctrl+I), or removes it when already there. */
-function toggleWrap(mark: string) {
-  return (view: EditorView) => {
-    view.dispatch(view.state.changeByRange(r => {
-      const s = view.state.sliceDoc(r.from, r.to);
-      const before = view.state.sliceDoc(r.from - mark.length, r.from), after = view.state.sliceDoc(r.to, r.to + mark.length);
-      if (before === mark && after === mark) {
-        return { changes: [{ from: r.from - mark.length, to: r.from }, { from: r.to, to: r.to + mark.length }], range: { anchor: r.from - mark.length, head: r.to - mark.length } as any };
-      }
-      return { changes: { from: r.from, to: r.to, insert: mark + s + mark }, range: { anchor: r.from + mark.length, head: r.to + mark.length } as any };
-    }));
-    return true;
-  };
+/** Ctrl+B, Ctrl+I: the same as the toolbar's buttons. */
+const toggleWrap = (mark: string) => (view: EditorView) => {
+  wrap(view, mark);
+  return true;
+};
+
+/** Pictures in a paste or drop. Word, Excel and web pages also send a picture of copied text: then the text is meant. */
+function picturesIn(d: DataTransfer | null): File[] {
+  if (!d || d.getData('text/plain').trim()) return [];
+  return [...d.files].filter(f => f.type.startsWith('image/'));
 }
 
+async function addPictures(view: EditorView, host: EditorHost, files: File[], at?: number) {
+  const doc = view.state.doc, embeds: string[] = [];
+  for (const f of files) {
+    const text = await host.pasteImage(f);
+    if (text) embeds.push(text);
+  }
+  if (!embeds.length) return;
+  // Something was typed while the picture was being saved: put it at the cursor then.
+  insertPictures(view, embeds, view.state.doc === doc ? at : undefined, inTable(view));
+}
+
+/** The editor, and a way to open another text in it with a fresh Undo history. */
 export function createEditor(parent: HTMLElement, host: EditorHost, exists: () => (target: string) => boolean) {
-  const view = new EditorView({
-    parent,
-    state: EditorState.create({ doc: '', extensions: extensions(host, exists) }),
-  });
-  return view;
+  const fresh = (doc: string) => EditorState.create({ doc, extensions: extensions(host, exists) });
+  const view = new EditorView({ parent, state: fresh('') });
+  return { view, open: (text: string) => view.setState(fresh(text)) };
 }
 
 export function extensions(host: EditorHost, exists: () => (target: string) => boolean): Extension[] {
@@ -455,6 +584,7 @@ export function extensions(host: EditorHost, exists: () => (target: string) => b
     autocompletion({ override: [linkCompletion(host)], icons: false }),
     livePreview(host, exists),
     tables(host, exists),
+    mathBlocks(),
     Prec.high(keymap.of([
       // Like Obsidian: Enter continues a list, and Enter on an empty item ends it.
       { key: 'Enter', run: insertNewlineContinueMarkupCommand({ nonTightLists: false }) },
@@ -472,22 +602,17 @@ export function extensions(host: EditorHost, exists: () => (target: string) => b
     }),
     EditorView.domEventHandlers({
       paste(e, view) {
-        const file = [...(e.clipboardData?.files ?? [])].find(f => f.type.startsWith('image/'));
-        if (!file) return false;
+        const files = picturesIn(e.clipboardData);
+        if (!files.length) return false;
         e.preventDefault();
-        void host.pasteImage(file).then(text => {
-          if (text) view.dispatch(view.state.replaceSelection(text));
-        });
+        void addPictures(view, host, files);
         return true;
       },
       drop(e, view) {
-        const file = [...(e.dataTransfer?.files ?? [])].find(f => f.type.startsWith('image/'));
-        if (!file) return false;
+        const files = picturesIn(e.dataTransfer);
+        if (!files.length) return false;
         e.preventDefault();
-        const pos = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.selection.main.head;
-        void host.pasteImage(file).then(text => {
-          if (text) view.dispatch({ changes: { from: pos, insert: text } });
-        });
+        void addPictures(view, host, files, view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? undefined);
         return true;
       },
     }),

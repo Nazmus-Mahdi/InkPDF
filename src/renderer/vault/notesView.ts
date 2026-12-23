@@ -6,11 +6,13 @@
 import { EditorView } from '@codemirror/view';
 import { EditorSelection } from '@codemirror/state';
 import { clear, h, icon } from '../ui/dom';
-import { confirmDialog, promptDialog, showDialog, showMenu, toast, type MenuItem } from '../ui/overlay';
-import { createEditor } from './editor';
+import { closedByPress, confirmDialog, onlyCloses, promptDialog, showDialog, showMenu, toast, type MenuItem } from '../ui/overlay';
+import { createEditor, isWebLink } from './editor';
 import { exportPage } from './exportHtml';
+import { equationDialog } from '../ui/mathDialogs';
+import { fillMath } from './math';
 import { renderNote, toggleTask } from './reading';
-import { clearFormatting, HIGHLIGHTS, insert, setHeading, setLinePrefix, SIZES, TEXT_COLORS, wrap, wrapStyle } from './format';
+import { clearFormatting, formatAt, HIGHLIGHTS, insertPictures, setHeading, setLinePrefix, SIZES, TEXT_COLORS, wrap, wrapStyle } from './format';
 import { changeTable, insertTable, inTable } from './tableEditor';
 import { countLabel, countWords } from './words';
 import { mergeText, movedText, nameFor, rebase, sectionAt } from './compose';
@@ -57,6 +59,8 @@ export class NotesView {
   private index = new Map<string, NoteInfo>();
   private cur: Current | null = null;
   private editor: EditorView;
+  /** Puts another note's text in the editor, with a new Undo history. */
+  private openInEditor: (text: string) => void;
   private mode: 'edit' | 'read' = 'edit';
   private back: string[] = [];
   private fwd: string[] = [];
@@ -160,7 +164,7 @@ export class NotesView {
     ui.main = h('section', { class: 'nv-main' },
       h('div', { class: 'nv-head' }, ui.backBtn, ui.fwdBtn, ui.crumbs, ui.status, ui.saveBtn, linkPdf, ui.modeBtn, more, ui.rightBtn),
       ui.format,
-      h('div', { class: 'nv-scroll' }, ui.doc, ui.empty),
+      h('div', { class: 'nv-scroll', onmousedown: (e: MouseEvent) => this.clickAround(e) }, ui.doc, ui.empty),
       ui.count,
     );
 
@@ -168,18 +172,72 @@ export class NotesView {
     ui.right = h('aside', { class: 'nv-right' });
 
     this.el = h('div', { class: 'notes-ws', hidden: true }, ui.left, ui.main, ui.right);
+    ui.left.append(this.grip('left', 264));
+    ui.main.append(this.grip('right', 280));
     this.el.classList.toggle('right-closed', !this.rightOpen);
-    this.editor = createEditor(ui.editorHost, {
+    const ed = createEditor(ui.editorHost, {
       openLink: (t, sub, newPane) => void this.openLink(t, sub, newPane),
       linkTargets: () => this.linkTargets(),
       imageUrl: t => this.imageUrl(t),
       changed: text => this.changed(text),
       pasteImage: f => this.pasteImage(f),
       drawing: t => this.drawing(t),
-      selected: () => this.queueCount(),
+      selected: () => { this.queueCount(); this.syncFormat(); },
     }, () => (t: string) => this.resolve(t) !== null);
+    this.editor = ed.view;
+    this.openInEditor = ed.open;
     this.editor.dom.addEventListener('ink-tag', e => this.searchFor('tag:' + (e as CustomEvent).detail));
     this.showDoc(false);
+  }
+
+  /** The edge of a side panel: drag it to make the panel wider or narrower (remembered), double-click for the usual width. */
+  private grip(side: 'left' | 'right', usual: number): HTMLElement {
+    const key = 'ink.notes.w.' + side, name = side === 'left' ? '--nv-l' : '--nv-r';
+    const set = (w: number | null) => {
+      if (w === null) this.el.style.removeProperty(name);
+      else this.el.style.setProperty(name, Math.round(Math.max(180, Math.min(560, w))) + 'px');
+    };
+    const saved = Number(localStorage.getItem(key));
+    if (saved) set(saved);
+    const g = h('div', { class: 'nv-grip ' + side, title: 'Drag to resize. Double-click for the usual width.' });
+    g.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      g.setPointerCapture(e.pointerId);
+      g.classList.add('on');
+      const x = e.clientX, from = (side === 'left' ? this.ui.left : this.ui.right).getBoundingClientRect().width || usual;
+      let now = 0;
+      const move = (m: PointerEvent) => set((now = from + (side === 'left' ? m.clientX - x : x - m.clientX)));
+      const up = () => {
+        g.removeEventListener('pointermove', move);
+        g.classList.remove('on');
+        if (now) localStorage.setItem(key, String(Math.max(180, Math.min(560, now))));
+        this.editor.requestMeasure();
+      };
+      g.addEventListener('pointermove', move);
+      g.addEventListener('pointerup', up, { once: true });
+      g.addEventListener('pointercancel', up, { once: true });
+    });
+    g.addEventListener('dblclick', () => {
+      localStorage.removeItem(key);
+      set(null);
+      this.editor.requestMeasure();
+    });
+    return g;
+  }
+
+  /** A click beside or under the text of the note goes on writing there, not only a click on the text. */
+  private clickAround(e: MouseEvent) {
+    const t = e.target as HTMLElement;
+    // Handled already: a table or picture that was clicked may be gone from the page by now.
+    if (e.defaultPrevented) return;
+    if (e.button !== 0 || !this.cur || this.mode !== 'edit' || t.closest('.cm-content, .cm-panels, .nv-title, button, input, .nv-picture')) return;
+    if (t.classList.contains('nv-scroll') && e.offsetX > t.clientWidth) return; // the scrollbar
+    e.preventDefault();
+    const v = this.editor, end = v.contentDOM.getBoundingClientRect().bottom;
+    const at = e.clientY >= end - 4 ? v.state.doc.length : v.posAtCoords({ x: e.clientX, y: e.clientY }, false);
+    v.focus();
+    v.dispatch({ selection: EditorSelection.cursor(at) });
   }
 
   get active() { return !this.el.hidden; }
@@ -283,7 +341,7 @@ export class NotesView {
         const now = lf((await vapi().read(c.path)).text);
         if (now !== c.saved) {
           c.saved = c.text = now;
-          this.setEditorText(now);
+          this.setEditorTextKeep(now);
           this.renderReading();
         }
       } catch {
@@ -385,10 +443,10 @@ export class NotesView {
   }
 
   private setEditorText(text: string) {
-    const v = this.editor;
-    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text }, selection: EditorSelection.cursor(0), scrollIntoView: true });
     // A new note's history starts here: Undo can't bring back the previous note.
-    v.setState(v.state);
+    this.openInEditor(text);
+    const scroll = this.ui.doc.parentElement;
+    if (scroll) scroll.scrollTop = 0;
   }
 
   private goToLine(line: number) {
@@ -561,6 +619,22 @@ export class NotesView {
     this.ui.status.classList.toggle('warn', t === 'Not saved');
   }
 
+  private formatQueued = false;
+  /** Lights the toolbar buttons that are on where the cursor is: another click turns them off. */
+  private syncFormat() {
+    if (this.formatQueued) return;
+    this.formatQueued = true;
+    requestAnimationFrame(() => {
+      this.formatQueued = false;
+      const on = this.cur && this.mode === 'edit' ? formatAt(this.editor.state) : new Set<string>();
+      for (const b of this.ui.format.querySelectorAll<HTMLElement>('[data-format]')) {
+        const is = on.has(b.dataset.format!);
+        b.classList.toggle('on', is);
+        b.setAttribute('aria-pressed', String(is));
+      }
+    });
+  }
+
   /** The formatting toolbar: shown while a note is open for editing. */
   private syncFormatBar() {
     this.ui.format.hidden = !this.cur || this.mode !== 'edit';
@@ -585,12 +659,13 @@ export class NotesView {
       ...[1, 2, 3, 4].map(n => ({ label: `Heading ${n}`, hint: '#'.repeat(n), action: () => setHeading(ed(), n) })),
     ]);
     const swatches = (title: string, list: [string, string][], pick: (v: string | null) => void, noneLabel: string) => (anchor: HTMLElement) => {
+      if (onlyCloses(anchor)) return;
       const pop = h('div', { class: 'nf-pop', role: 'dialog', 'aria-label': title },
         h('div', { class: 'nf-swatches' }, ...list.map(([name, v]) => h('button', { type: 'button', class: 'nf-swatch', title: name, 'aria-label': name, style: { '--c': v }, onclick: () => { close(); pick(v); } }))),
         h('button', { type: 'button', class: 'nf-none', onclick: () => { close(); pick(null); } }, noneLabel));
       const close = () => { pop.remove(); document.removeEventListener('pointerdown', off, true); };
       pop.addEventListener('mousedown', e => e.preventDefault());
-      const off = (e: Event) => { if (!pop.contains(e.target as Node) && e.target !== anchor) close(); };
+      const off = (e: Event) => { if (!pop.contains(e.target as Node)) { closedByPress(anchor, e); close(); } };
       document.body.append(pop);
       const r = anchor.getBoundingClientRect();
       pop.style.left = Math.min(r.left, innerWidth - pop.offsetWidth - 8) + 'px';
@@ -636,9 +711,13 @@ export class NotesView {
       sep(),
       tb('link', 'Link to a note ([[ ]])', () => this.linkSelection()),
       tb('fmtImage', 'Insert a picture', () => void this.insertPicture()),
+      tb('equation', 'Equation', () => void this.insertEquation()),
       tb('brush', 'Handwriting: a box to write or draw in (Ctrl+Shift+D)', () => this.addDrawing()),
       tb('fmtClear', 'Clear formatting', () => clearFormatting(ed())),
     );
+    for (const [title, name] of [['Heading', 'heading'], ['Bold', 'bold'], ['Italic', 'italic'], ['Strikethrough', 'strike'], ['Highlight (', 'highlight'], ['Bulleted', 'bullet'], ['Numbered', 'number'], ['Checklist', 'task'], ['Quote', 'quote'], ['Code', 'code']]) {
+      bar.querySelector<HTMLElement>(`button[title^="${title}"]`)!.dataset.format = name;
+    }
     bar.hidden = true;
     // Clicking a toolbar button must not take the cursor out of the note.
     bar.addEventListener('mousedown', e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); });
@@ -647,13 +726,14 @@ export class NotesView {
 
   /** A grid of squares: point at the size of the new table and click. */
   private tableSize(anchor: HTMLElement) {
+    if (onlyCloses(anchor)) return;
     const COLS = 6, ROWS = 6;
     const label = h('div', { class: 'nf-none nt-label' }, 'Pick a size');
     const squares: HTMLElement[] = [];
     const grid = h('div', { class: 'nt-grid' });
     const pop = h('div', { class: 'nf-pop', role: 'dialog', 'aria-label': 'New table' }, grid, label);
     const close = () => { pop.remove(); document.removeEventListener('pointerdown', off, true); };
-    const off = (e: Event) => { if (!pop.contains(e.target as Node)) close(); };
+    const off = (e: Event) => { if (!pop.contains(e.target as Node)) { closedByPress(anchor, e); close(); } };
     for (let y = 1; y <= ROWS; y++) for (let x = 1; x <= COLS; x++) {
       const b = h('button', { type: 'button', title: `${x} columns, ${y} rows`, onclick: () => { close(); insertTable(this.editor, x, y); } });
       b.addEventListener('pointerenter', () => {
@@ -689,7 +769,20 @@ export class NotesView {
     if (!img) return;
     const ext = (img.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
     const text = await this.pasteImage(new File([img.bytes as BlobPart], 'picture.' + ext, { type: img.type }));
-    if (text) insert(this.editor, text);
+    if (text) insertPictures(this.editor, [text], undefined, inTable(this.editor));
+  }
+
+  /** Equation button: written as $…$ in a line, or $$…$$ on an empty one. */
+  private async insertEquation() {
+    const v = this.editor, was = v.state.selection.main;
+    const eq = await equationDialog({ latex: v.state.sliceDoc(was.from, was.to).replace(/^\$+|\$+$/g, ''), color: '#1b1b1f', fontSize: 20 }, true);
+    const tex = eq?.latex.trim().replace(/\s*\n\s*/g, ' ');
+    if (!tex || !this.cur) return;
+    const { from, to } = v.state.selection.main, line = v.state.doc.lineAt(from);
+    const alone = !line.text.trim() || (from === line.from && to === line.to);
+    const insert = alone ? `$$${tex}$$` : `$${tex}$`;
+    v.dispatch({ changes: { from, to, insert }, selection: EditorSelection.cursor(from + insert.length), userEvent: 'input' });
+    v.focus();
   }
 
   private showDoc(on: boolean) {
@@ -779,6 +872,7 @@ export class NotesView {
   private renderReading() {
     if (this.mode !== 'read' || !this.cur) return;
     this.ui.reading.innerHTML = renderNote(this.cur.text, { exists: t => this.resolve(t) !== null });
+    void fillMath(this.ui.reading);
     for (const img of this.ui.reading.querySelectorAll<HTMLImageElement>('img[data-embed]')) {
       void this.imageUrl(img.dataset.embed!).then(u => { if (u) img.src = u; else img.replaceWith(h('span', { class: 'md-missing' }, `Can’t find ${img.dataset.embed}`)); });
     }
@@ -789,7 +883,7 @@ export class NotesView {
     const check = el.closest('input.md-check') as HTMLInputElement | null;
     if (check && this.cur) {
       const text = toggleTask(this.cur.text, Number(check.dataset.task));
-      this.setEditorText(text);
+      this.setEditorTextKeep(text);
       this.changed(text);
       this.renderReading();
       return;
@@ -798,6 +892,12 @@ export class NotesView {
     if (wl) {
       e.preventDefault();
       void this.openLink(wl.dataset.target ?? '', wl.dataset.sub ?? '', e.ctrlKey);
+      return;
+    }
+    const web = el.closest('a[href]') as HTMLAnchorElement | null;
+    if (web && isWebLink(web.href)) {
+      e.preventDefault();
+      window.open(web.href, '_blank'); // goes to the browser
       return;
     }
     const ml = el.closest('.md-mdlink') as HTMLElement | null;

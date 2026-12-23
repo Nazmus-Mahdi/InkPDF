@@ -14,8 +14,14 @@ export class TextTool implements Tool {
 
   constructor(private board: Board) {}
 
+  /** The press that ends typing in a text box only does that: it doesn't start another box. */
+  private wasTyping = false;
+
   activate(b: Board) {
-    this.off = [b.canvas.on('mouse:down', e => this.onDown(e))];
+    this.off = [
+      b.canvas.on('mouse:down:before', () => { this.wasTyping = !!(b.canvas.getActiveObject() as Textbox | undefined)?.isEditing; }),
+      b.canvas.on('mouse:down', e => this.onDown(e)),
+    ];
   }
 
   deactivate(b: Board) {
@@ -28,9 +34,10 @@ export class TextTool implements Tool {
   private onDown(e: TPointerEventInfo) {
     const c = this.board.canvas;
     if (e.target) return;
-    const active = c.getActiveObject() as Textbox | undefined;
-    if (active?.isEditing) {
-      active.exitEditing();
+    if (this.wasTyping) {
+      // Fabric may have ended the typing already.
+      const active = c.getActiveObject() as Textbox | undefined;
+      if (active?.isEditing) active.exitEditing();
       c.discardActiveObject();
       c.requestRenderAll();
       return;

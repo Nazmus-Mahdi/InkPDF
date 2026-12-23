@@ -14,12 +14,29 @@ export interface MenuItem {
 
 let openMenuEl: HTMLElement | null = null;
 
+// A click on the button of an open menu closes it. The press closes it as any press outside does; without
+// this, the click that follows would open it again.
+let closedBy: { anchor: Node; at: number } | null = null;
+
+/** Notes that a press on `anchor` has just closed what it opened. */
+export function closedByPress(anchor: unknown, e: Event) {
+  if (anchor instanceof Node && anchor.contains(e.target as Node)) closedBy = { anchor, at: performance.now() };
+}
+
+/** True when this click only closed the menu of this button (asked once, by whatever is about to open it). */
+export function onlyCloses(anchor: unknown): boolean {
+  const was = closedBy;
+  closedBy = null;
+  return !!was && was.anchor === anchor && performance.now() - was.at < 800;
+}
+
 export function closeMenu() {
   openMenuEl?.remove();
   openMenuEl = null;
 }
 
 export function showMenu(anchor: HTMLElement | { x: number; y: number }, items: MenuItem[]) {
+  if (onlyCloses(anchor)) return;
   closeMenu();
   const menu = h('div', { class: 'menu', role: 'menu' });
   for (const it of items) {
@@ -68,6 +85,7 @@ export function showMenu(anchor: HTMLElement | { x: number; y: number }, items: 
         return;
       }
       if (!menu.contains(e.target as Node)) {
+        closedByPress(anchor, e);
         closeMenu();
         document.removeEventListener('pointerdown', off, true);
       }
@@ -127,7 +145,11 @@ export function showDialog(opts: {
     });
     document.body.append(dlg);
     dlg.showModal();
-    (dlg.querySelector('[autofocus]') as HTMLElement | null)?.focus();
+    // Enter answers with the main button (the browser would start on the Close button). A question about
+    // deleting starts on Cancel.
+    const first = dlg.querySelector('[autofocus]') || dlg.querySelector('.dbody')!.querySelector('input[type="text"], input[type="password"], input:not([type]), textarea')
+      || footer.querySelector('.btn.primary:not(.danger)') || footer.querySelector('.btn:not(.danger)');
+    (first as HTMLElement | null)?.focus();
   });
 }
 

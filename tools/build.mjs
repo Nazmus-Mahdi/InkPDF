@@ -1,6 +1,7 @@
 // Builds the app into dist/: main process, preload, renderer bundle and static assets.
 // Usage: node tools/build.mjs [--dev]   (--dev: no minify, inline source maps)
 import * as esbuild from 'esbuild';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +38,7 @@ const pdfjs = path.join(nm, 'pdfjs-dist');
 const worker = withActualText(fs.readFileSync(path.join(pdfjs, 'build', 'pdf.worker.mjs'), 'utf8'));
 fs.mkdirSync(path.join(dist, 'vendor', 'pdfjs'), { recursive: true });
 fs.writeFileSync(path.join(dist, 'vendor', 'pdfjs', 'pdf.worker.min.mjs'), dev ? worker : (await esbuild.transform(worker, { minify: true, format: 'esm', target: 'chrome140', legalComments: 'none' })).code);
+copy(path.join(pdfjs, 'web', 'images'), path.join(dist, 'vendor', 'pdfjs', 'images'), f => path.basename(f).startsWith('annotation-'));
 for (const d of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) {
   if (fs.existsSync(path.join(pdfjs, d))) copy(path.join(pdfjs, d), path.join(dist, 'vendor', 'pdfjs', d));
 }
@@ -90,6 +92,15 @@ await Promise.all([
     alias: { westures: path.join(r, 'stubs', 'westures.js') },
   }),
 ]);
+
+// The app keeps the compiled scripts between starts (codeCache in main.ts), by address: a hash in the
+// address makes a changed script a new one.
+for (const [page, script] of [['index.html', 'renderer.js'], ['print.html', 'print.js']]) {
+  const file = path.join(dist, page), html = fs.readFileSync(file, 'utf8');
+  if (!html.includes(`src="${script}"`)) throw new Error(`${page} doesn't load ${script}`);
+  const hash = crypto.createHash('sha256').update(fs.readFileSync(path.join(dist, script))).digest('hex').slice(0, 12);
+  fs.writeFileSync(file, html.replace(`src="${script}"`, `src="${script}?v=${hash}"`));
+}
 
 const size = dir => fs.readdirSync(dir, { recursive: true }).reduce((s, f) => {
   const p = path.join(dir, f);

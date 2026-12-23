@@ -22,7 +22,8 @@ const SNIPPETS: [string, string][] = [
   ['\\infty', '∞'],
 ];
 
-export async function equationDialog(initial?: EquationData): Promise<EquationData | null> {
+/** `inNote`: the equation takes the size and colour of the note's text, so those aren't asked. */
+export async function equationDialog(initial?: EquationData, inNote = false): Promise<EquationData | null> {
   const data: EquationData = initial ? { ...initial } : { latex: '', color: INK_COLORS[0], fontSize: 20 };
   const ta = h('textarea', { class: 'field mono', rows: 3, spellcheck: false, autofocus: true, placeholder: 'e.g. \\sigma^2 = (\\bar{x}_1 - \\bar{x}_2)^2 \\, w_1 w_2' });
   ta.value = data.latex;
@@ -74,13 +75,13 @@ export async function equationDialog(initial?: EquationData): Promise<EquationDa
   update.flush();
   const body = h('div', { class: 'stack' },
     preview, err, ta, snippets,
-    h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Colour'), colors, h('span', { class: 'grow' }), h('span', { class: 'lbl' }, 'Size'), size),
+    inNote ? null : h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Colour'), colors, h('span', { class: 'grow' }), h('span', { class: 'lbl' }, 'Size'), size),
   );
   let ok = false;
   const r = await showDialog({
-    title: initial ? 'Edit equation' : 'Insert equation',
+    title: initial && !inNote ? 'Edit equation' : 'Insert equation',
     body,
-    actions: [{ id: 'cancel', label: 'Cancel' }, { id: 'ok', label: initial ? 'Update' : 'Insert', primary: true }],
+    actions: [{ id: 'cancel', label: 'Cancel' }, { id: 'ok', label: initial && !inNote ? 'Update' : 'Insert', primary: true }],
     onAction: id => {
       if (id !== 'ok') return true;
       data.latex = ta.value.trim();

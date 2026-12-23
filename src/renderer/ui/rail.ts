@@ -4,9 +4,11 @@
 // selection with the actions that apply to it.
 import type { FabricObject } from 'fabric';
 import type { Annotations } from '../canvas/annotations';
+import { COMMENT_COLORS } from '../canvas/tools/comment';
 import { HIGHLIGHT_COLORS, INK_COLORS, LASER_COLORS, saveToolSettings, toolSettings, type ShapeKind } from '../canvas/settings';
 import type { ToolName } from '../canvas/tool';
 import { clear, h, icon } from './dom';
+import { closedByPress, onlyCloses } from './overlay';
 import { MAX_FAVS } from '../canvas/settings';
 import { formatScale, measureHook } from '../canvas/tools/measure';
 
@@ -51,12 +53,19 @@ const SHAPES: { kind: ShapeKind; icon: string; label: string }[] = [
 
 type RailState = 'hidden' | 'peek' | 'active';
 
+/** Two clicks this close together (ms) are a double-click: it opens the options. A later click turns the tool off. */
+const DOUBLE_MS = 250;
+
 export class Rail {
   readonly el: HTMLDivElement;
   readonly flyout: HTMLDivElement;
   readonly selbar: HTMLDivElement;
   private buttons = new Map<ToolName, HTMLButtonElement>();
   private quick = new Map<ToolName, HTMLButtonElement>();
+  /** Next to the active tool on the rail: its options. */
+  private optTab: HTMLButtonElement;
+  private clicked = { name: '' as ToolName | '', at: 0 };
+  private doneBtn: HTMLButtonElement;
   private undoBtn: HTMLButtonElement;
   private redoBtn: HTMLButtonElement;
   private state: RailState = 'hidden';
@@ -74,7 +83,7 @@ export class Rail {
     this.flyout = h('div', { class: 'flyout', role: 'dialog', 'aria-label': 'Tool options' });
     this.selbar = h('div', { class: 'selbar', role: 'toolbar', 'aria-label': 'Selection' });
 
-    const done = this.rbtn('check', 'Done (Esc)', () => actions.done(), 'done');
+    const done = (this.doneBtn = this.rbtn('check', 'Done (Esc)', () => actions.done(), 'done'));
     this.el.append(done, h('div', { class: 'rsep' }));
     for (const t of TOOLS) {
       const b = this.rbtn(t.icon, `${t.label} (${t.key})`, () => this.onTool(t.name), 'tool');
@@ -108,7 +117,14 @@ export class Rail {
       this.openFlyout(b.dataset.tool as ToolName);
     });
 
-    stage.append(this.el, this.flyout, this.selbar);
+    this.optTab = h('button', { type: 'button', class: 'opt-tab', 'aria-label': 'Tool options', onclick: () => this.openFlyout(this.ann.toolName) }, icon('options', 15));
+    this.optTab.hidden = true;
+    this.optTab.addEventListener('pointerenter', () => clearTimeout(this.hideTimer));
+    this.el.addEventListener('scroll', () => this.placeOptTab(), { passive: true });
+    // Its place is only right once the rail has slid in.
+    this.el.addEventListener('transitionend', () => this.placeOptTab());
+    window.addEventListener('resize', this.onResize);
+    stage.append(this.el, this.optTab, this.flyout, this.selbar);
     this.setState('hidden');
     this.flyout.hidden = true;
     this.selbar.hidden = true;
@@ -117,7 +133,8 @@ export class Rail {
     ann.on('history', () => this.refreshHistory());
     ann.on('selection', () => this.renderSelbar());
     ann.on('mode', (on: boolean) => {
-      this.setState(on ? (this.quiet ? 'hidden' : 'active') : this.state === 'active' ? 'hidden' : this.state);
+      // Turned off by its own button: the rail stays under the pointer, ready for the next pick, and goes when you leave.
+      this.setState(on ? (this.quiet ? 'hidden' : 'active') : this.state === 'active' ? (this.el.matches(':hover') ? 'peek' : 'hidden') : this.state);
       if (!on) {
         this.closeFlyout();
         this.quiet = false;
@@ -138,21 +155,24 @@ export class Rail {
   private onDocPointer = (e: PointerEvent) => {
     if (this.flyout.hidden) return;
     const t = e.target as Node;
-    if (!this.flyout.contains(t) && !this.el.contains(t) && !(t as HTMLElement).closest?.('.menu, .qt')) this.closeFlyout();
+    if (!this.flyout.contains(t) && !this.el.contains(t) && !(t as HTMLElement).closest?.('.menu, .qpair, .opt-tab')) this.closeFlyout();
   };
+
+  private onResize = () => this.placeOptTab();
 
   /** Stops listening to the page (the rail of a closed tab). */
   dispose() {
     document.removeEventListener('pointerdown', this.onDocPointer, true);
+    window.removeEventListener('resize', this.onResize);
     clearTimeout(this.hideTimer);
     clearTimeout(this.showTimer);
   }
 
-  /** Title-bar shortcuts for the most used tools. Same behaviour as the rail buttons. */
+  /** Title-bar shortcuts for the most used tools, each with a small arrow for its options. Same behaviour as the rail buttons. */
   quickButtons(names: ToolName[]) {
     return names.map(n => {
       const t = TOOLS.find(x => x.name === n)!;
-      const b = h('button', { type: 'button', class: 'qt', title: `${t.label} (${t.key}) · click again for options`, 'aria-label': t.label, 'aria-pressed': 'false', onclick: () => this.onQuick(n) }, icon(t.icon, 18));
+      const b = h('button', { type: 'button', class: 'qt', 'aria-label': t.label, 'aria-pressed': 'false', onclick: () => this.onQuick(n) }, icon(t.icon, 18));
       b.dataset.tool = n;
       if (n !== 'eraser') b.append(h('span', { class: 'ind' }));
       b.addEventListener('contextmenu', e => {
@@ -163,7 +183,14 @@ export class Rail {
       });
       this.quick.set(n, b);
       this.refresh();
-      return b;
+      const more = h('button', { type: 'button', class: 'qm', title: `${t.label} options`, 'aria-label': `${t.label} options`, onclick: () => {
+        if (this.flyoutFor === n && this.flyoutAnchor === b) return this.closeFlyout();
+        if (!this.ann.annotating) this.quiet = true;
+        if (!this.isOn(n)) this.actions.activate(n);
+        this.openFlyout(n, b);
+      } }, icon('chevronDown', 11));
+      more.dataset.tool = n;
+      return h('span', { class: 'qpair' }, b, more);
     });
   }
 
@@ -177,6 +204,22 @@ export class Rail {
     this.state = s;
     this.el.dataset.state = s;
     this.stage.classList.toggle('rail-open', s !== 'hidden');
+    this.placeOptTab();
+  }
+
+  /** The options button beside the active tool (hidden while the options are open, or the rail is away). */
+  private placeOptTab() {
+    const tab = this.optTab;
+    if (!tab) return; // still being built
+    const b = this.buttons.get(this.ann.toolName);
+    tab.hidden = true;
+    if (!b || !this.ann.annotating || this.state === 'hidden' || !this.flyout.hidden) return;
+    const sr = this.stage.getBoundingClientRect(), br = b.getBoundingClientRect(), rr = this.el.getBoundingClientRect();
+    if (!rr.width || br.top < rr.top - 8 || br.bottom > rr.bottom + 8) return; // the tool is scrolled out of the rail
+    tab.title = `${TOOLS.find(t => t.name === this.ann.toolName)!.label} options`;
+    tab.style.top = Math.round(br.top - sr.top + (br.height - 30) / 2) + 'px';
+    tab.style.right = Math.round(sr.right - rr.left + 6) + 'px';
+    tab.hidden = false;
   }
 
   get isActive() {
@@ -196,7 +239,7 @@ export class Rail {
     const right = note ? note.getBoundingClientRect().left : this.stage.getBoundingClientRect().right;
     const scrollbar = 14;
     const near = e.clientX > right - 84 && e.clientX < right - scrollbar;
-    const overRail = this.el.contains(e.target as Node);
+    const overRail = this.el.contains(e.target as Node) || this.optTab.contains(e.target as Node);
     if (near || overRail) {
       clearTimeout(this.hideTimer);
       if (this.state === 'hidden' && !this.showTimer) {
@@ -224,27 +267,40 @@ export class Rail {
 
   // ---------------------------------------------------------------- tools
 
+  private isOn(name: ToolName) {
+    return this.ann.annotating && this.ann.toolName === name;
+  }
+
+  /** Whether this click is the second of a double-click on the same tool. */
+  private isDouble(name: ToolName) {
+    const now = performance.now(), double = this.clicked.name === name && now - this.clicked.at < DOUBLE_MS;
+    this.clicked = { name: double ? '' : name, at: now };
+    return double;
+  }
+
+  /** A click turns a tool on, another turns it off again. Its options: the button beside it, right-click, or a double-click. */
   private onTool(name: ToolName) {
-    const current = this.ann.annotating && this.ann.toolName === name;
-    if (current) {
-      if (this.flyoutFor === name && !this.flyoutAnchor) this.closeFlyout();
-      else this.openFlyout(name);
-      return;
+    if (this.isDouble(name)) {
+      if (!this.isOn(name)) this.actions.activate(name);
+      this.showFull();
+      return this.openFlyout(name);
     }
+    if (this.isOn(name)) return this.actions.done();
     const wasOpen = !!this.flyoutFor;
     this.actions.activate(name);
     this.showFull(); // a tool picked on the rail keeps the rail open
     if (wasOpen) this.openFlyout(name);
   }
 
-  /** Title-bar quick tool: draw without the rail; a second click shows its options under the button. */
+  /** Title-bar quick tool: draw without the rail; another click turns it off. */
   private onQuick(name: ToolName) {
     const b = this.quick.get(name)!;
-    if (this.ann.annotating && this.ann.toolName === name) {
-      if (this.flyoutFor === name && this.flyoutAnchor === b) this.closeFlyout();
-      else this.openFlyout(name, b);
-      return;
+    if (this.isDouble(name)) {
+      if (!this.ann.annotating) this.quiet = true;
+      if (!this.isOn(name)) this.actions.activate(name);
+      return this.openFlyout(name, b);
     }
+    if (this.isOn(name)) return this.actions.done();
     const wasOpen = !!this.flyoutFor;
     if (!this.ann.annotating) this.quiet = true;
     this.actions.activate(name);
@@ -259,13 +315,16 @@ export class Rail {
 
   refresh() {
     for (const [name, b] of [...this.buttons, ...this.quick]) {
-      const on = this.ann.annotating && this.ann.toolName === name;
+      const on = this.isOn(name), t = TOOLS.find(x => x.name === name)!;
       b.classList.toggle('on', on);
+      b.title = `${t.label} (${t.key})${on ? ': click again to turn it off' : ''}`;
       b.setAttribute('aria-pressed', String(on));
       const ind = b.querySelector<HTMLElement>('.ind');
       if (ind) ind.style.setProperty('--c', toolColor(name));
     }
+    this.doneBtn.disabled = !this.ann.annotating;
     if (this.flyoutFor && this.flyoutFor !== this.ann.toolName) this.closeFlyout();
+    this.placeOptTab();
   }
 
   private refreshHistory() {
@@ -280,6 +339,7 @@ export class Rail {
     this.flyoutAnchor = anchor;
     this.renderFlyout();
     this.flyout.hidden = false;
+    this.placeOptTab();
     this.positionFlyout();
   }
 
@@ -292,6 +352,7 @@ export class Rail {
     this.flyoutFor = null;
     this.flyoutAnchor = null;
     this.flyout.hidden = true;
+    this.placeOptTab();
   }
 
   private positionFlyout() {
@@ -383,6 +444,18 @@ export class Rail {
         );
         break;
       }
+      case 'comment': {
+        const s = toolSettings.comment;
+        el.append(
+          section('Colour', colorGrid(COMMENT_COLORS, s.color, c => { s.color = c; rerender(); })),
+          h('div', { class: 'fly-note' }, 'Click the page to add a comment. Click a comment to read it, with this tool or any other.'),
+        );
+        break;
+      }
+      case 'voice': {
+        el.append(h('div', { class: 'fly-note' }, 'Click the page to record a voice note there. Click a voice note to play it; click again to pause.'));
+        break;
+      }
       case 'laser': {
         const s = toolSettings.laser;
         el.append(
@@ -469,6 +542,12 @@ export class Rail {
       const btn = h('button', { type: 'button', class: 'sb', title: 'Colour', 'aria-label': 'Colour' }, h('span', { class: 'cdot', style: { '--c': cur } as any }));
       btn.addEventListener('click', () => palettePopover(btn, hl ? HIGHLIGHT_COLORS : INK_COLORS, cur, c => this.ann.recolor(c)));
       bar.append(btn, h('div', { class: 'vsep' }));
+    }
+    if (sel.every(o => o.kind === 'text')) {
+      bar.append(
+        h('button', { type: 'button', class: 'sb text-size', title: 'Smaller text', 'aria-label': 'Smaller text', onclick: () => this.ann.resizeText(-1) }, 'A−'),
+        h('button', { type: 'button', class: 'sb text-size larger', title: 'Larger text', 'aria-label': 'Larger text', onclick: () => this.ann.resizeText(1) }, 'A+'),
+        h('div', { class: 'vsep' }));
     }
     const locked = sel.every(o => o.locked);
     bar.append(
@@ -586,6 +665,7 @@ function switchRow(label: string, on: boolean, set: (v: boolean) => void) {
 }
 
 export function palettePopover(anchor: HTMLElement, colors: string[], current: string, set: (c: string) => void) {
+  if (onlyCloses(anchor)) return;
   document.querySelector('.pop-palette')?.remove();
   const pop = h('div', { class: 'menu pop-palette' });
   pop.append(colorGrid(colors, current, c => {
@@ -599,6 +679,7 @@ export function palettePopover(anchor: HTMLElement, colors: string[], current: s
   setTimeout(() => {
     const off = (e: Event) => {
       if (!pop.contains(e.target as Node)) {
+        closedByPress(anchor, e);
         pop.remove();
         document.removeEventListener('pointerdown', off, true);
       }

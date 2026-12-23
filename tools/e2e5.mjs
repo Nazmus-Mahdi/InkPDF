@@ -89,7 +89,7 @@ await section('drawing', async () => {
   await w.keyboard.type('![[icon.svg]]');
   await w.keyboard.press('Enter');
   await w.waitForTimeout(400);
-  const mix = await w.evaluate(() => ({ pads: document.querySelectorAll('.dp').length, img: document.querySelectorAll('.nv-editor .md-embed > img').length }));
+  const mix = await w.evaluate(() => ({ pads: document.querySelectorAll('.dp').length, img: document.querySelectorAll('.nv-editor .md-pic > img').length }));
   await w.keyboard.press('Control+e');
   await w.waitForTimeout(400);
   const imgs = await w.evaluate(() => [...document.querySelectorAll('.nv-reading img')].map(i => i.naturalWidth));

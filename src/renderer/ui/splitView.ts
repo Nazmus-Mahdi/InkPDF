@@ -68,6 +68,7 @@ export class SplitView {
     pane.classList.add('split');
     this.view = new DocViewer(this.container, this.container.querySelector('.pdfViewer') as HTMLDivElement);
     this.ann = new Annotations(this.view);
+    this.view.keepFit(() => !!this.src);
     this.pick();
   }
 

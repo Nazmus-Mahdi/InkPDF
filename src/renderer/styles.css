@@ -147,6 +147,11 @@ input, textarea { user-select: text; }
 .qt:hover { background: var(--hover); }
 .qt.on { background: var(--accent-soft); color: var(--accent); }
 .qt .ind { position: absolute; right: 5px; bottom: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1.5px var(--card); }
+.qpair { display: inline-flex; align-items: center; border-radius: var(--r-s); }
+.qpair .qt { width: 29px; }
+.qm { display: grid; place-items: center; width: 14px; height: 26px; margin-right: 1px; padding: 0; border: 0; border-radius: var(--r-s); background: transparent; color: var(--text-2); }
+.qm:hover { background: var(--hover); color: var(--text); }
+.qt.on + .qm { color: var(--accent); }
 .annot-btn {
   display: inline-flex; align-items: center; gap: 7px;
   height: 100%; padding: 0 13px 0 11px; border: 0;
@@ -335,6 +340,13 @@ li.open > .tree-item .twisty { transform: rotate(90deg); }
 .pdfViewer .page::before { content: ""; position: absolute; inset: 0; z-index: -1; box-shadow: var(--page-shadow); pointer-events: none; }
 .pdfViewer .page .loadingIcon { display: none; }
 
+/* Add a page, under the last one: always in a PDF made here, elsewhere while annotating. */
+.add-page-row { display: none; position: sticky; left: 0; width: 100%; margin-top: -14px; padding-bottom: 26px; text-align: center; }
+.annotating .add-page-row, .own-doc .add-page-row { display: block; }
+.is-canvas .add-page-row, .presenting .add-page-row { display: none; }
+.add-page { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 18px; border: 1.5px dashed var(--stroke-2); border-radius: 18px; background: var(--card); color: var(--text-2); font: inherit; font-size: 13px; font-weight: 500; }
+.add-page:hover { border-color: var(--accent); color: var(--accent); }
+
 /* Annotation layer over each page */
 .ink-layer { position: absolute; inset: 0; z-index: 10; pointer-events: none; }
 #app.ink-hidden .ink-layer { visibility: hidden; } /* Hide my annotations (screen only) */
@@ -388,7 +400,8 @@ li.open > .tree-item .twisty { transform: rotate(90deg); }
 /* Beside a note, the tools stay on the PDF and never cover the note. */
 .tab-pane:has(> .split-half.has-note) > .rail { right: calc(50% + 20px); }
 .rail[data-state="hidden"] { opacity: 0; transform: translate(calc(100% + 28px), -50%); pointer-events: none; }
-.rail[data-state="peek"] .done, .rail[data-state="peek"] .done + .rsep { display: none; }
+/* Done keeps its place while no tool is on: the buttons must not move under the pointer. */
+.rail .done:disabled { opacity: 0.25; }
 .rbtn {
   position: relative; display: grid; place-items: center; flex: none;
   width: 40px; height: 40px; padding: 0; border: 0; border-radius: var(--r-l);
@@ -402,6 +415,15 @@ li.open > .tree-item .twisty { transform: rotate(90deg); }
 .rbtn .ind { position: absolute; right: 7px; bottom: 7px; width: 8px; height: 8px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1.5px var(--acrylic); }
 .rbtn.done { color: var(--accent); }
 .rsep { width: 24px; height: 1px; margin: 4px 0; background: var(--stroke-2); flex: none; }
+
+/* The options of the tool that is on, beside it. */
+.opt-tab {
+  position: absolute; z-index: 30; display: grid; place-items: center; width: 30px; height: 30px; padding: 0;
+  border: 1px solid var(--acrylic-stroke); border-radius: 50%; background: var(--card); color: var(--accent); box-shadow: var(--shadow-2);
+  animation: pop-in 0.14s var(--ease);
+}
+.opt-tab[hidden] { display: none; }
+.opt-tab:hover { background: var(--accent); color: var(--accent-text); }
 
 /* ---- tool options flyout */
 .flyout {
@@ -504,6 +526,8 @@ input.swatch.custom::-webkit-color-swatch { border: 0; opacity: 0; }
 .sb:hover { background: var(--hover); }
 .sb.on { color: var(--accent); background: var(--accent-soft); }
 .sb.danger:hover { color: var(--danger); }
+.sb.text-size { font-weight: 600; font-size: 11.5px; }
+.sb.text-size.larger { font-size: 14px; }
 .cdot { width: 18px; height: 18px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16); }
 .vsep { width: 1px; height: 20px; margin: 0 4px; background: var(--stroke-2); flex: none; }
 
@@ -516,6 +540,30 @@ input.swatch.custom::-webkit-color-swatch { border: 0; opacity: 0; }
 }
 .textbar .sb.hl-color { min-width: 30px; padding: 0 6px; }
 .textbar .cdot.small { width: 12px; height: 12px; }
+
+/* Pages take the keyboard focus for reading aloud and Tab: no frame around the whole page for that. */
+.pdfViewer .page:focus-visible, .pdfViewer .textLayer:focus-visible, .pdfViewer canvas:focus-visible { outline: none; }
+
+/* ---- the card of a comment, and the colours of a highlight (ui/noteCard.ts) */
+#app:not(.annotating) .over-icon, #app:not(.annotating) .over-icon * { cursor: pointer !important; }
+.note-card {
+  position: fixed; z-index: 58; background: var(--card); color: var(--text);
+  border: 1px solid var(--stroke-2); border-radius: var(--r-l); box-shadow: var(--shadow-3);
+  animation: card-in 0.12s var(--ease);
+}
+.note-card[hidden] { display: none; }
+@keyframes card-in { from { opacity: 0; transform: translateY(-3px); } }
+.note-card.comment { width: max-content; min-width: 200px; max-width: min(340px, calc(100vw - 16px)); overflow: hidden; }
+.note-card.hlmarks { display: flex; flex-direction: row; align-items: center; gap: 2px; padding: 4px; }
+.note-card.hlmarks .sb { min-width: 30px; padding: 0 6px; }
+.note-card.hlmarks .sb.text { padding: 0 10px; }
+.nc-head { display: flex; align-items: center; gap: 2px; padding: 5px 5px 5px 12px; border-top: 3px solid var(--c); }
+.nc-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16); }
+.nc-title { flex: 1; margin-left: 6px; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.nc-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 0; border-radius: var(--r); background: transparent; color: var(--text-2); }
+.nc-btn:hover { background: var(--hover); color: var(--text); }
+.nc-btn.danger:hover { color: var(--danger); }
+.nc-text { padding: 2px 14px 13px 12px; max-height: 40vh; overflow-y: auto; font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; cursor: text; }
 
 /* ---- reference preview on hover */
 .ref-preview {
@@ -857,11 +905,17 @@ kbd { display: inline-block; font: 11.5px var(--font); padding: 1px 6px; border:
 @media (max-width: 900px) { .notes-btn span { display: none; } .notes-btn { padding: 0 8px; } }
 .notes-mode .tabbar, .notes-mode .body > .stage, .notes-mode .body > .sidebar, .notes-mode .doc-only, .notes-mode .tb-center { display: none !important; }
 
-.notes-ws { flex: 1; min-width: 0; display: grid; grid-template-columns: 264px minmax(0, 1fr) 280px; border-top: 1px solid var(--stroke); background: var(--layer); }
+.notes-ws { flex: 1; min-width: 0; display: grid; grid-template-columns: var(--nv-l, 264px) minmax(0, 1fr) var(--nv-r, 280px); border-top: 1px solid var(--stroke); background: var(--layer); }
 .notes-ws[hidden] { display: none; }
-.notes-ws.right-closed { grid-template-columns: 264px minmax(0, 1fr) 0; }
+.notes-ws.right-closed { grid-template-columns: var(--nv-l, 264px) minmax(0, 1fr) 0; }
 .notes-ws.right-closed .nv-right { display: none; }
-@media (max-width: 980px) { .notes-ws, .notes-ws.right-closed { grid-template-columns: 220px minmax(0, 1fr) 0; } .nv-right { display: none; } }
+@media (max-width: 980px) { .notes-ws, .notes-ws.right-closed { grid-template-columns: min(var(--nv-l, 220px), 45vw) minmax(0, 1fr) 0; } .nv-right, .nv-grip.right { display: none; } }
+/* The edges of the side panels can be dragged. */
+.nv-left { position: relative; }
+.nv-grip { position: absolute; z-index: 6; top: 0; bottom: 0; right: -4px; width: 7px; cursor: col-resize; touch-action: none; }
+.nv-grip::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: var(--accent); opacity: 0; transition: opacity 0.12s 0.1s; }
+.nv-grip:hover::after, .nv-grip.on::after { opacity: 1; }
+.right-closed .nv-grip.right, .in-split .nv-grip { display: none; }
 
 .nb {
   display: inline-grid; place-items: center; width: 30px; height: 28px; padding: 0; flex: none;
@@ -979,7 +1033,22 @@ kbd { display: inline-block; font: 11.5px var(--font); padding: 1px 6px; border:
 .md-done { color: var(--text-3); text-decoration: line-through; text-decoration-color: var(--text-3); }
 .md-hr { display: inline-block; width: 100%; height: 1px; vertical-align: middle; background: var(--stroke-2); }
 .md-embed { display: block; margin: 6px 0; }
-.md-embed img { max-width: 100%; max-height: 520px; border-radius: var(--r); }
+.md-embed img { max-width: 100%; height: auto; max-height: 520px; object-fit: contain; object-position: left; border-radius: var(--r); }
+.md-embed img[width] { max-height: none; }
+.md-pic { position: relative; display: inline-block; max-width: 100%; line-height: 0; }
+.md-size { position: absolute; right: -5px; bottom: -5px; width: 14px; height: 14px; border: 2px solid var(--accent); border-radius: 50%; background: var(--card); cursor: nwse-resize; opacity: 0; transition: opacity 0.12s; touch-action: none; }
+.md-pic:hover .md-size, .md-size:active { opacity: 1; }
+.md-math { cursor: text; }
+.md-math svg { display: inline-block; overflow: visible; }
+.md-math.display { display: block; margin: 10px 0; text-align: center; overflow-x: auto; overflow-y: hidden; }
+.md-math.display svg { max-width: 100%; }
+.md-math.preview { margin: 6px 0 12px; padding: 10px; border-radius: var(--r); background: var(--accent-softer); }
+.md-math.failed { color: var(--danger); font-family: var(--mono); font-size: 0.88em; }
+.md-tex { font-family: var(--mono); font-size: 0.9em; color: var(--accent); }
+.md-embed.failed { color: var(--text-3); font-style: italic; }
+.md-u { text-decoration: underline; text-underline-offset: 3px; }
+.md-sub { vertical-align: sub; font-size: 0.8em; }
+.md-sup { vertical-align: super; font-size: 0.8em; }
 .md-missing { color: var(--text-3); font-style: italic; }
 .cm-tooltip.cm-tooltip-autocomplete { border: 1px solid var(--stroke-2); border-radius: var(--r); background: var(--card); box-shadow: var(--shadow-2); overflow: hidden; }
 .cm-tooltip-autocomplete ul li { padding: 4px 10px !important; font: 13px var(--font); color: var(--text); }
@@ -1059,6 +1128,8 @@ kbd { display: inline-block; font: 11.5px var(--font); padding: 1px 6px; border:
 @media (prefers-color-scheme: dark) { .md-hl, .markdown mark { background: rgba(255, 214, 0, 0.3); } }
 /* Pastel highlight colours keep dark text, in dark mode too. */
 .md-styled[style*="background"], .markdown mark[style*="background"] { color: #1b1b1f; border-radius: 2px; padding: 0 1px; }
+/* A text colour around the highlight wins over that. */
+.md-styled[style*="color:"]:not([style*="background"]) .md-styled[style*="background"], .markdown span[style*="color:"]:not([style*="background"]) mark[style*="background"] { color: inherit; }
 
 /* Handwriting box inside a note (vault/drawingPad.ts) */
 .md-embed.drawing { margin: 8px 0; }

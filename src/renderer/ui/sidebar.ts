@@ -1,6 +1,7 @@
 // Left sidebar: page thumbnails, the document outline (bookmarks) and the notes list.
 import type { DocViewer } from '../pdf/viewer';
 import { colorName, type Note } from '../notes';
+import { invert, mul } from '../canvas/layer';
 import { clear, h, icon } from './dom';
 import type { Bookmark } from '../pdf/bookmarks';
 
@@ -14,6 +15,11 @@ export class Sidebar {
   private thumbs: HTMLButtonElement[] = [];
   private io: IntersectionObserver | null = null;
   private rendered = new Set<number>();
+  /** Each drawn thumbnail: the page as the PDF has it, and what was drawn over it. */
+  private drawn = new Map<number, { page: HTMLCanvasElement; shown: HTMLCanvasElement; toPx: number[]; ink: string[] }>();
+  /** Your annotations, drawn on the thumbnails too. */
+  ink: { objects(i: number): string[]; draw(i: number, ctx: CanvasRenderingContext2D, toPx: number[]): Promise<void> } | null = null;
+  private inkTimer = 0;
   private gen = 0;
   /** The notes list: all annotations of the document. */
   notesSource: (() => Promise<Note[]>) | null = null;
@@ -69,6 +75,7 @@ export class Sidebar {
     this.gen++;
     this.io?.disconnect();
     this.rendered.clear();
+    this.drawn.clear();
     this.thumbs = [];
     clear(this.body);
     if (!this.view.doc) return;
@@ -298,8 +305,44 @@ export class Sidebar {
     const frame = this.thumbs[i]?.querySelector('.thumb-frame') as HTMLElement | null;
     if (!frame) return;
     frame.style.height = Math.round(THUMB_W * (vp.height / vp.width)) + 'px';
+    const shown = document.createElement('canvas');
+    shown.width = canvas.width;
+    shown.height = canvas.height;
+    this.drawn.set(i, { page: canvas, shown, toPx: mul(vp.transform as number[], invert(page.getViewport({ scale: 1 }).transform as number[])), ink: [] });
+    await this.paintThumb(i);
+    if (gen !== this.gen) return;
     clear(frame);
-    frame.append(canvas);
+    frame.append(shown);
+  }
+
+  /** The page and your annotations on it. */
+  private async paintThumb(i: number) {
+    const t = this.drawn.get(i);
+    if (!t) return;
+    t.ink = this.ink?.objects(i) ?? [];
+    // Off screen first, so the thumbnail never shows half-drawn.
+    const c = document.createElement('canvas');
+    c.width = t.page.width;
+    c.height = t.page.height;
+    const ctx = c.getContext('2d')!;
+    ctx.drawImage(t.page, 0, 0);
+    if (t.ink.length) await this.ink!.draw(i, ctx, t.toPx).catch(() => {});
+    if (this.drawn.get(i) !== t) return;
+    const out = t.shown.getContext('2d')!;
+    out.clearRect(0, 0, c.width, c.height);
+    out.drawImage(c, 0, 0);
+  }
+
+  /** Annotations changed: draws the thumbnails they are on again, once you pause. */
+  inkChanged() {
+    clearTimeout(this.inkTimer);
+    this.inkTimer = setTimeout(() => {
+      if (this.mode !== 'pages' || !this.el.offsetParent) return;
+      for (const [i, t] of this.drawn) {
+        const now = this.ink?.objects(i) ?? [];
+        if (now.length !== t.ink.length || now.some((s, k) => s !== t.ink[k])) void this.paintThumb(i);
+      }
+    }, 500) as unknown as number;
   }
 
   private markCurrent(n: number) {

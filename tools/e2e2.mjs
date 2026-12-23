@@ -11,6 +11,9 @@ import { removeWork } from './lib/cleanup.mjs';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
+// The windows stay off the screen and never take the focus. INK_PDF_SHOW=1 shows them.
+process.env.INK_PDF_OFFSCREEN ??= '1';
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'test-output');
 fs.mkdirSync(out, { recursive: true });

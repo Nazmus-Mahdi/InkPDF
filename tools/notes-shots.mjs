@@ -2,6 +2,9 @@
 import { _electron as electron } from 'playwright-core';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { fileURLToPath } from 'node:url'; import { createRequire } from 'node:module';
+
+// The windows stay off the screen and never take the focus. INK_PDF_SHOW=1 shows them.
+process.env.INK_PDF_OFFSCREEN ??= '1';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = path.join(root, 'docs', 'images');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'inkpdf-shots-'));

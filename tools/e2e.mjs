@@ -7,8 +7,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { removeWork } from './lib/cleanup.mjs';
+import { keepClipboard, putClipboardBack } from './lib/clipboard.mjs';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+
+// The windows stay off the screen and never take the focus. INK_PDF_SHOW=1 shows them.
+process.env.INK_PDF_OFFSCREEN ??= '1';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'test-output');
@@ -79,6 +83,13 @@ const savedToast = win => win.waitForFunction(() => /Saved/.test(document.getEle
 const counts = win => win.evaluate(() => Object.fromEntries([...window.__app.ann.snapshot()].map(([k, v]) => [k, v.length])));
 const kinds = (win, page) => win.evaluate(p => (window.__app.ann.snapshot().get(p) ?? []).map(s => JSON.parse(s).kind), page);
 const pageBox = (win, n) => win.locator(`.pdfViewer .page[data-page-number="${n}"]`).boundingBox();
+
+/** Picks a tool by its key. (The key of the tool that is on already would turn it off.) */
+const TOOL_KEYS = { v: 'select', p: 'pen', h: 'highlighter', e: 'eraser', s: 'shape', t: 'text', k: 'laser', c: 'snip', n: 'comment', m: 'measure', o: 'voice' };
+async function tool(win, key) {
+  const on = await win.evaluate(() => (window.__app.ann.annotating ? window.__app.ann.toolName : ''));
+  if (on !== TOOL_KEYS[key]) await win.keyboard.press(key);
+}
 
 async function stroke(win, pts) {
   await win.mouse.move(pts[0][0], pts[0][1]);
@@ -171,7 +182,7 @@ async function stroke(win, pts) {
   const mixedObjs0 = await annTotal();
   check('Ctrl+O opens a second PDF in a new tab', ts.bar && ts.tabs.length === 2 && ts.tabs[1].on && ts.name === 'mixed-pages.pdf' && ts.panes === 1 && (await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)) === 1, JSON.stringify(ts));
   await win.screenshot({ path: path.join(out, '17-tabs.png') });
-  await win.keyboard.press('p');
+  await tool(win, 'p');
   { const bx = await win.locator('.tab-pane:not([hidden]) .page[data-page-number="1"]').boundingBox(); await stroke(win, [[bx.x + 60, bx.y + 60], [bx.x + 160, bx.y + 120]]); }
   await win.keyboard.press('Escape');
   ts = await tabState();
@@ -342,11 +353,11 @@ const q2 = await win.evaluate(() => window.__app.ann.toolName);
 await win.locator('.quick .qt[data-tool="pen"]').click();
 const q3 = await win.evaluate(() => window.__app.ann.toolName);
 check('title-bar pen, highlighter and eraser buttons pick the tool', q1.on && q1.tool === 'highlighter' && q1.pressed && q2 === 'eraser' && q3 === 'pen', JSON.stringify([q1, q2, q3]));
-await win.locator('.quick .qt[data-tool="pen"]').click();
+await win.locator('.quick .qm[data-tool="pen"]').click();
 await win.waitForTimeout(250);
 const fly = await win.locator('.flyout').boundingBox();
 const penBtn = await win.locator('.quick .qt[data-tool="pen"]').boundingBox();
-check('clicking the active title-bar tool opens its options under the button', !!fly && fly.y < 90 && Math.abs(fly.x + fly.width / 2 - (penBtn.x + penBtn.width / 2)) < fly.width / 2 + 2 && (await win.locator('.rail').getAttribute('data-state')) === 'hidden', JSON.stringify(fly));
+check('the arrow beside a title-bar tool opens its options under the button', !!fly && fly.y < 90 && Math.abs(fly.x + fly.width / 2 - (penBtn.x + penBtn.width / 2)) < fly.width / 2 + 2 && (await win.locator('.rail').getAttribute('data-state')) === 'hidden', JSON.stringify(fly));
 await win.screenshot({ path: path.join(out, '01b-quick-tools.png') });
 await win.keyboard.press('Escape');
 await win.keyboard.press('Escape');
@@ -364,23 +375,23 @@ check('rail hides again when the pointer leaves', (await win.locator('.rail').ge
 
 // Pen
 let b = await pageBox(win, 1);
-await win.keyboard.press('p');
+await tool(win, 'p');
 check('P enters annotate mode with the pen', await win.evaluate(() => window.__app.ann.annotating && window.__app.ann.toolName === 'pen'));
 await stroke(win, [[b.x + 120, b.y + 320], [b.x + 170, b.y + 290], [b.x + 220, b.y + 330], [b.x + 270, b.y + 290], [b.x + 320, b.y + 330]]);
 // Highlighter over the text line
-await win.keyboard.press('h');
+await tool(win, 'h');
 await stroke(win, [[b.x + 80, b.y + 155], [b.x + 300, b.y + 156], [b.x + 495, b.y + 156]]);
 // Rectangle
-await win.keyboard.press('s');
+await tool(win, 's');
 await win.evaluate(() => { window.__app.ann.setTool('shape'); });
 await stroke(win, [[b.x + 380, b.y + 280], [b.x + 520, b.y + 360]]);
 // Text
-await win.keyboard.press('t');
+await tool(win, 't');
 await win.mouse.click(b.x + 120, b.y + 420);
 await win.keyboard.type('Check this step');
 await win.keyboard.press('Escape');
 await win.waitForTimeout(150);
-await win.keyboard.press('v');
+await tool(win, 'v');
 let k = await kinds(win, 0);
 check('pen, highlighter, shape and text create objects on page 1', ['ink', 'highlight', 'shape', 'text'].every(x => k.includes(x)), k.join(','));
 
@@ -403,10 +414,10 @@ await win.screenshot({ path: path.join(out, '05-selection-bar.png') });
 
 // Tool flyout
 await win.keyboard.press('Escape');
-await win.keyboard.press('p');
-await win.locator('.rbtn[data-tool="pen"]').click();
+await tool(win, 'p');
+await win.locator('.rbtn[data-tool="pen"]').click({ button: 'right' });
 await win.waitForTimeout(300);
-check('clicking the active tool opens its options', await win.locator('.flyout').isVisible());
+check('right-click on a tool opens its options', await win.locator('.flyout').isVisible());
 await win.screenshot({ path: path.join(out, '06-pen-options.png') });
 await win.locator('.flyout .swatch').nth(2).click();
 await win.waitForTimeout(100);
@@ -431,19 +442,19 @@ await win.evaluate(() => { window.__app.view.page = 2; });
 // Wait for page 2 to be drawn with its annotation layer (slow test machines take a while).
 await win.waitForFunction(() => window.__app.ann.layers.has(1) && document.querySelector('.pdfViewer .page[data-page-number="2"] canvas'), null, { timeout: 15000 });
 await win.waitForTimeout(600);
-await win.keyboard.press('p');
+await tool(win, 'p');
 b = await pageBox(win, 2);
 await stroke(win, [[b.x + 120, b.y + 520], [b.x + 260, b.y + 520], [b.x + 400, b.y + 520]]);
 const inkBefore = (await kinds(win, 1)).filter(x => x === 'ink').length;
-await win.keyboard.press('e');
+await tool(win, 'e');
 await stroke(win, [[b.x + 260, b.y + 495], [b.x + 261, b.y + 545]]);
 const inkAfter = (await kinds(win, 1)).filter(x => x === 'ink').length;
 check('partial eraser splits a stroke in two', inkAfter === inkBefore + 1, `${inkBefore} → ${inkAfter}`);
 
 // Cursors
-await win.keyboard.press('p');
+await tool(win, 'p');
 const curPen = await win.evaluate(() => window.__app.ann.layers.get(0).canvas.upperCanvasEl.style.cursor);
-await win.keyboard.press('h');
+await tool(win, 'h');
 const curHl = await win.evaluate(() => window.__app.ann.layers.get(0).canvas.upperCanvasEl.style.cursor);
 check('pen and highlighter show their own cursors', curPen.includes('data:image/svg') && curHl.includes('data:image/svg') && curPen !== curHl, curPen.slice(0, 40));
 
@@ -451,7 +462,7 @@ check('pen and highlighter show their own cursors', curPen.includes('data:image/
 await win.evaluate(() => { window.__app.view.page = 4; });
 await win.waitForTimeout(700);
 b = await pageBox(win, 4);
-await win.keyboard.press('s');
+await tool(win, 's');
 await win.evaluate(() => { window.__app.ann.setTool('shape'); });
 await win.evaluate(() => { window.__inkSettings.shape.kind = 'rect'; });
 await stroke(win, [[b.x + 150, b.y + 150], [b.x + 350, b.y + 300]]);
@@ -485,8 +496,8 @@ check('snapping can be switched off', noSnap);
 await win.keyboard.press('Escape');
 await win.keyboard.press('Escape');
 await win.evaluate(() => window.__app.setAnnotating(false));
-// The test borrows the system clipboard; keep the user's text and put it back afterwards.
-const savedClipText = await app.evaluate(async ({ clipboard }) => clipboard.readText().catch(() => ''));
+// The test borrows the system clipboard; keep what the user copied and put it back afterwards.
+const savedClip = await keepClipboard(app);
 await app.evaluate(async ({ clipboard, ClipboardItem, nativeImage }, icon) => {
   const png = new Uint8Array(nativeImage.createFromPath(icon).resize({ width: 120 }).toPNG());
   await clipboard.write([new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) })]);
@@ -507,14 +518,14 @@ await win.locator('.menu .item', { hasText: 'Paste from clipboard' }).click();
 await win.waitForTimeout(800);
 const after4b = await win.evaluate(() => (window.__app.ann.snapshot().get(3) ?? []).length);
 check('image button offers file, clipboard or a stamp, and pastes', menuItems.join('|') === 'From file…|Paste from clipboard|Stamp' && after4b === after4.n + 1, menuItems.join(' | '));
-await app.evaluate(async ({ clipboard }, t) => { if (t) await clipboard.writeText(t); else clipboard.clear(); }, savedClipText);
+await putClipboardBack(app, savedClip);
 await win.keyboard.press('Escape');
 
 // Page 3 and zoom
 await win.evaluate(() => { window.__app.view.page = 3; });
 await win.waitForTimeout(700);
 b = await pageBox(win, 3);
-await win.keyboard.press('p');
+await tool(win, 'p');
 await stroke(win, [[b.x + 150, b.y + 200], [b.x + 300, b.y + 260], [b.x + 450, b.y + 200]]);
 check('drawing on page 3 lands on page 3', ((await counts(win))[2] ?? 0) === 1, JSON.stringify(await counts(win)));
 await win.keyboard.press('Control+=');
@@ -559,7 +570,7 @@ await app.close();
   // Underline the page title.
   const title = async w => w.locator('.page[data-page-number="2"] .textLayer span:not(:empty)').first().boundingBox();
   const t1 = await title(tw);
-  await tw.keyboard.press('p');
+  await tool(tw, 'p');
   await stroke(tw, [[t1.x + 5, t1.y + t1.height * 0.6], [t1.x + t1.width - 5, t1.y + t1.height * 0.6]]);
   await tw.keyboard.press('Escape');
   await tw.keyboard.press('Escape');
@@ -617,7 +628,7 @@ await app.close();
   ({ app, win, errors } = await launch(cmFile));
   const comments = () => win.evaluate(() => (window.__app.ann.snapshot().get(0) ?? []).map(x => JSON.parse(x)).filter(o => o.kind === 'comment').map(o => ({ note: o.note, fill: o.fill })));
   const b = await pageBox(win, 1);
-  await win.keyboard.press('n');
+  await tool(win, 'n');
   await win.waitForTimeout(200);
   check('N picks the comment tool', await win.evaluate(() => window.__app.ann.toolName === 'comment'));
   await win.mouse.click(b.x + 520, b.y + 180);
@@ -635,7 +646,7 @@ await app.close();
   await win.waitForTimeout(300);
   check('cancelling a new comment leaves nothing behind', (await comments()).length === 1);
   // Double-click to edit: new text and colour.
-  await win.keyboard.press('v');
+  await tool(win, 'v');
   await win.waitForTimeout(150);
   await win.mouse.dblclick(b.x + 522, b.y + 170);
   await win.locator('dialog textarea').waitFor({ timeout: 3000 });
@@ -668,7 +679,7 @@ await app.close();
   const dup = await win.locator('.page[data-page-number="1"] .annotationLayer section').count();
   check('reopening restores the comment as editable, shown once', back.length === 1 && back[0].note === 'Check this formula again' && dup === 0, JSON.stringify({ back, dup }));
   // Delete from the editor.
-  await win.keyboard.press('v');
+  await tool(win, 'v');
   await win.waitForTimeout(150);
   await win.mouse.dblclick(b.x + 522, b.y + 170);
   await win.locator('dialog .btn', { hasText: 'Delete' }).click();
@@ -708,7 +719,7 @@ const text = (await import('node:child_process')).execSync; void text;
   const ids = p => dw.evaluate(p => (window.__app.ann.snapshot().get(p) ?? []).map(s => JSON.parse(s).id), p);
   await dw.evaluate(() => { window.__app.view.page = 2; });
   await dw.waitForTimeout(500);
-  await dw.keyboard.press('p');
+  await tool(dw, 'p');
   const pb = await pageBox(dw, 2);
   await stroke(dw, [[pb.x + 120, pb.y + 300], [pb.x + 260, pb.y + 330]]);
   await dw.keyboard.press('Escape');
@@ -767,7 +778,7 @@ const text = (await import('node:child_process')).execSync; void text;
   };
   let { app, win, errors } = await launch(file);
   // One stroke on page 1, two on page 2: the counts show where each page's annotations went.
-  await win.keyboard.press('p');
+  await tool(win, 'p');
   let pb = await pageBox(win, 1);
   await stroke(win, [[pb.x + 100, pb.y + 300], [pb.x + 200, pb.y + 340]]);
   await win.evaluate(() => { window.__app.view.page = 2; });
@@ -875,7 +886,7 @@ const text = (await import('node:child_process')).execSync; void text;
   const copyFile = path.join(work, 'big-picture (smaller).pdf');
   ({ app, win, errors } = await launch(bigFile));
   const b = await pageBox(win, 1);
-  await win.keyboard.press('p');
+  await tool(win, 'p');
   await stroke(win, [[b.x + 100, b.y + 700], [b.x + 200, b.y + 730], [b.x + 300, b.y + 700]]);
   await win.keyboard.press('Escape');
   await stubSave2(app, copyFile);
@@ -951,7 +962,7 @@ await win.screenshot({ path: path.join(out, '09-reopened.png') });
   check('clicking a note scrolls to it and marks it', jump.page === 1 && jump.flash && jump.inView, JSON.stringify(jump));
   // The list follows changes: a highlighter stroke over the text line shows up with the words it covers.
   const tl = await win.locator('.page[data-page-number="1"] .textLayer span:not(:empty)').nth(1).boundingBox();
-  await win.keyboard.press('h');
+  await tool(win, 'h');
   await stroke(win, [[tl.x + 2, tl.y + tl.height / 2], [tl.x + tl.width * 0.5, tl.y + tl.height / 2 + 1]]);
   await win.waitForTimeout(600);
   const live = await win.evaluate(() => ({ count: document.querySelector('.notes-count').textContent, texts: [...document.querySelectorAll('.note')].map(e => e.querySelector('.note-text')?.textContent ?? '') }));
@@ -989,7 +1000,7 @@ await win.screenshot({ path: path.join(out, '09-reopened.png') });
   await win.waitForTimeout(400);
 }
 // Second save must not duplicate annotations
-await win.keyboard.press('p');
+await tool(win, 'p');
 b = await pageBox(win, 1);
 await stroke(win, [[b.x + 450, b.y + 450], [b.x + 520, b.y + 480]]);
 await win.keyboard.press('Control+s');
@@ -1063,7 +1074,7 @@ check('open and save again keeps the same file size', Math.abs(sizeSaved3 - size
   ({ app, win, errors } = await launch(tbFile));
   b = await pageBox(win, 1);
   const typeBox = async (x, y, lines) => {
-    await win.keyboard.press('t');
+    await tool(win, 't');
     await win.mouse.click(b.x + x, b.y + y);
     for (let i = 0; i < lines.length; i++) {
       if (i) await win.keyboard.press('Enter');
@@ -1084,7 +1095,7 @@ check('open and save again keeps the same file size', Math.abs(sizeSaved3 - size
     t.setCoords();
     window.__app.ann.layers.get(0).canvas.fire('object:modified', { target: t });
   });
-  await win.keyboard.press('v');
+  await tool(win, 'v');
   // Where each box's first line is on the page, in PDF points (y up), as the app lays it out.
   const expect = await win.evaluate(async () => {
     const t = await window.__app.ann.baseTransform(0); // user -> scene
@@ -1275,7 +1286,7 @@ check('open and save again keeps the same file size', Math.abs(sizeSaved3 - size
 
 // ---------------------------------------------------------------- mixed page sizes, rotation, crop box
 ({ app, win, errors } = await launch(mixed));
-await win.keyboard.press('p');
+await tool(win, 'p');
 for (const n of [1, 2, 3, 4]) {
   await win.evaluate(p => { window.__app.view.page = p; }, n);
   await win.waitForTimeout(600);
@@ -1283,7 +1294,7 @@ for (const n of [1, 2, 3, 4]) {
   // A frame 20 pt inside the visible page edges, in screen space
   const z = await win.evaluate(p => window.__app.ann.layers.get(p - 1)?.zoom ?? window.__app.view.scale * 96 / 72, n);
   const m = 20 * z + 9;
-  await win.keyboard.press('s');
+  await tool(win, 's');
   await stroke(win, [[b.x + m, b.y + m], [b.x + b.width - m, b.y + b.height - m]]);
 }
 await win.keyboard.press('Control+s');
@@ -1399,6 +1410,7 @@ async function selectText(win, n, from, to = from, { fromX = 0, vertical = false
   const c0 = await launch(cFile);
   const cw = c0.win;
   const clip = () => c0.app.evaluate(({ clipboard }) => clipboard.readText());
+  const savedClean = await keepClipboard(c0.app);
   await c0.app.evaluate(({ clipboard }) => clipboard.writeText(''));
   const raw = await selectText(cw, 2, 0, 1);
   await cw.locator('.textbar button[aria-label="Copy as running text"]').click();
@@ -1413,6 +1425,7 @@ async function selectText(win, n, from, to = from, { fromX = 0, vertical = false
   await cw.keyboard.press('Control+Shift+C');
   await cw.waitForTimeout(300);
   check('Ctrl+Shift+C copies as running text too', (await clip()) === plain);
+  await putClipboardBack(c0.app, savedClean);
   check('no errors with clean copy', c0.errors.length === 0, c0.errors.slice(0, 3).join(' | '));
   await c0.app.close();
 }
@@ -1513,7 +1526,7 @@ await win.waitForTimeout(250);
 check('undo and redo a text highlight', hlUndo === 0 && (await hlObjects(win, 0)).length === 1, `${hlUndo} after undo`);
 // H with text selected highlights it (page 2), in the remembered colour.
 const sel2 = await selectText(win, 2, 1);
-await win.keyboard.press('h');
+await tool(win, 'h');
 await win.waitForTimeout(300);
 const hl2 = await hlObjects(win, 1);
 const after2 = await win.evaluate(() => ({ annotating: window.__app.ann.annotating, tool: window.__app.ann.toolName }));
@@ -1555,7 +1568,7 @@ const back = await hlObjects(win, 0);
 const pdfjsHl = await win.locator('.page[data-page-number="1"] .annotationLayer section').count();
 check('reopening restores text highlights as editable, without copies', back.length === 1 && back[0].rects === 2 && (await hlObjects(win, 1)).length === 1 && pdfjsHl === 0 && !(await win.locator('.docstate.on').count()), JSON.stringify({ back, pdfjsHl }));
 // In annotate mode a highlight can be selected (to recolour or delete) but stays on its text.
-await win.keyboard.press('v');
+await tool(win, 'v');
 await win.waitForTimeout(300);
 const line = await win.locator('.page[data-page-number="1"] .textLayer span:not(:empty)').nth(1).boundingBox();
 await stroke(win, [[line.x + 40, line.y + line.height / 2], [line.x + 90, line.y + line.height / 2 + 60]]);
@@ -1577,7 +1590,7 @@ await app.close();
   fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), hFile);
   const h0 = await launch(hFile);
   const hw = h0.win;
-  await hw.keyboard.press('p');
+  await tool(hw, 'p');
   const pb = await pageBox(hw, 1);
   await stroke(hw, [[pb.x + 120, pb.y + 320], [pb.x + 280, pb.y + 350]]);
   await hw.keyboard.press('Escape');
@@ -1594,7 +1607,7 @@ await app.close();
   const label = await hw.locator('.menu .item', { hasText: 'Show my annotations' }).count();
   await hw.keyboard.press('Escape');
   check('More → Hide my annotations hides them on screen and keeps them', hidden === 'hidden' && kept === 1 && label === 1, JSON.stringify({ hidden, kept, label }));
-  await hw.keyboard.press('p');
+  await tool(hw, 'p');
   await hw.waitForTimeout(200);
   check('picking a tool shows them again', (await shown()) === 'visible');
   await hw.keyboard.press('Escape');
@@ -1630,10 +1643,10 @@ fs.copyFileSync(path.join(root, 'test-fixtures', 'mixed-pages.pdf'), hlMixed);
 ({ app, win, errors } = await launch(hlMixed));
 await win.evaluate(() => window.__app.view.setScale('page-fit')); // the turned page is wide
 const sel3 = await selectText(win, 3, 0, 0, { vertical: true });
-await win.keyboard.press('h');
+await tool(win, 'h');
 await win.waitForTimeout(300);
 const sel4 = await selectText(win, 4, 0);
-await win.keyboard.press('h');
+await tool(win, 'h');
 await win.waitForTimeout(300);
 await win.screenshot({ path: path.join(out, '19-highlight-cropped-page.png') });
 await win.keyboard.press('Control+s');
@@ -1685,7 +1698,7 @@ await app.close();
   const blackOff = await pw.locator('.present-blank').evaluate(el => el.hidden);
   check('B blanks the screen and B brings the page back', blackOn === 'rgb(0, 0, 0)' && blackOff, String(blackOn));
   // Drawing while presenting: P draws, the first Esc stops drawing, the second stops presenting.
-  await pw.keyboard.press('p');
+  await tool(pw, 'p');
   const pb = await pw.locator('.pdfViewer .page[data-page-number="4"]').boundingBox();
   await stroke(pw, [[pb.x + 100, pb.y + 200], [pb.x + 300, pb.y + 260]]);
   const drawn = (await counts(pw))[3];
@@ -1708,7 +1721,7 @@ await app.close();
 const pagesFile = path.join(work, 'insert.pdf');
 fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), pagesFile);
 ({ app, win, errors } = await launch(pagesFile));
-await win.keyboard.press('p');
+await tool(win, 'p');
 for (const n of [2, 3]) {
   await win.evaluate(k => { window.__app.view.page = k; }, n);
   await win.waitForTimeout(500);
@@ -1919,7 +1932,7 @@ await app.close();
   const inkFill = await win.evaluate(() => { const l = window.__app.ann.snapshot().get(0) ?? []; return JSON.parse(l[l.length - 1]).fill; });
   check('the favourite pen draws in its colour', inkFill === '#0f6cbd', inkFill);
   // Pen options: favourites row; save the current pen (after picking green) as a new favourite.
-  await win.locator('.quick .qt[data-tool="pen"]').click();
+  await win.locator('.quick .qm[data-tool="pen"]').click();
   await win.waitForTimeout(250);
   const favCount = await win.locator('.flyout .fav:not(.add)').count();
   const addDisabled = await win.locator('.flyout .fav.add').isDisabled();
@@ -1936,7 +1949,7 @@ await app.close();
   await win.waitForTimeout(250);
   const p4 = await pen();
   check('right-click removes a favourite', p4.favs.length === 3 && p4.favs[0] === '#0f6cbd/2', JSON.stringify(p4.favs));
-  await win.locator('.quick .qt[data-tool="pen"]').click();
+  await win.locator('.quick .qm[data-tool="pen"]').click();
   await win.keyboard.press('Escape');
   await win.keyboard.press('Control+s');
   await win.waitForTimeout(1200);
@@ -1981,7 +1994,7 @@ await win.screenshot({ path: path.join(out, '13-new-pdf-dialog.png') });
 await win.locator('dialog button:has-text("Create")').click();
 await win.waitForFunction(() => window.__app.view.pageCount === 3 && document.querySelectorAll('.pdfViewer .page canvas').length > 0, null, { timeout: 10000 });
 await win.waitForTimeout(500);
-await win.keyboard.press('p');
+await tool(win, 'p');
 { const b = await pageBox(win, 1); await stroke(win, [[b.x + 80, b.y + 80], [b.x + 200, b.y + 140]]); }
 await stubSave(app, newPages);
 await win.keyboard.press('Control+s');
@@ -2070,9 +2083,9 @@ await app.close();
     const pb = await pageBox(win, 1);
     await win.evaluate(() => { window.__app.view.page = 1; });
     await win.waitForTimeout(300);
-    await win.keyboard.press('s');
+    await tool(win, 's');
     await stroke(win, [[pb.x + 300, pb.y + 400], [pb.x + 420, pb.y + 480]]);
-    await win.keyboard.press('v');
+    await tool(win, 'v');
     await win.keyboard.press('Control+a');
     await win.waitForTimeout(150);
     const n0 = (await counts(win))[0] ?? 0;
@@ -2156,7 +2169,7 @@ await app.close();
   await win.waitForTimeout(300);
   check('undo takes the added pages out again', Object.keys(await counts(win)).length === 0);
   // Again, at the start this time; the open file's own annotations move down with their pages.
-  await win.keyboard.press('p');
+  await tool(win, 'p');
   const b1 = await pageBox(win, 1);
   await stroke(win, [[b1.x + 100, b1.y + 300], [b1.x + 200, b1.y + 340]]);
   await win.keyboard.press('Escape');
@@ -2221,7 +2234,7 @@ await app.close();
   fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), sFile);
   const s0 = await launch(sFile);
   const sw = s0.win;
-  await sw.keyboard.press('p');
+  await tool(sw, 'p');
   let pb = await pageBox(sw, 1);
   await stroke(sw, [[pb.x + 120, pb.y + 320], [pb.x + 280, pb.y + 350]]);
   await sw.keyboard.press('Escape');
@@ -2240,7 +2253,7 @@ await app.close();
   const r1 = await right();
   check('Ctrl+\\ opens the same PDF on the right, with your annotations', r1.open && r1.pages === 5 && r1.onPage1 === 1 && Math.abs(r1.leftW - r1.rightW) < 20, JSON.stringify(r1));
   // Drawing on the left shows on the right too.
-  await sw.keyboard.press('p');
+  await tool(sw, 'p');
   pb = await sw.locator('.doc-scroll:not(.split-view) .page[data-page-number="1"]').boundingBox();
   await stroke(sw, [[pb.x + 60, pb.y + 420], [pb.x + 200, pb.y + 460]]);
   await sw.keyboard.press('Escape');
@@ -2278,7 +2291,7 @@ await win.waitForFunction(() => document.getElementById('app').classList.contain
 await win.waitForTimeout(400);
 const cvState = await win.evaluate(() => ({ annotating: window.__app.ann.annotating, rail: document.querySelector('.rail').dataset.state, pill: getComputedStyle(document.querySelector('.pill')).display }));
 check('infinite canvas opens with the tools out and no page counter', cvState.annotating && cvState.rail !== 'hidden' && cvState.pill === 'none', JSON.stringify(cvState));
-await win.keyboard.press('p');
+await tool(win, 'p');
 await stroke(win, [[300, 300], [420, 360], [520, 330]]);
 // Move far to the right and down, then draw again: the canvas has no edge.
 await win.mouse.move(640, 500);
@@ -2320,7 +2333,7 @@ await app.close();
   ({ app, win, errors } = await launch(laserFile));
   const b = await pageBox(win, 1);
   const topPx = () => win.evaluate(() => { const c = window.__app.ann.layers.get(0).canvas.upperCanvasEl; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n; });
-  await win.keyboard.press('k');
+  await tool(win, 'k');
   await win.waitForTimeout(200);
   const st = await win.evaluate(() => ({ on: window.__app.ann.annotating, tool: window.__app.ann.toolName, rail: document.querySelector('.rail').dataset.state, cursor: window.__app.ann.layers.get(0).canvas.upperCanvasEl.style.cursor }));
   check('K picks the laser pointer without the side rail', st.on && st.tool === 'laser' && st.rail === 'hidden' && st.cursor.includes('data:image/svg'), JSON.stringify({ ...st, cursor: st.cursor.slice(0, 30) }));
@@ -2344,9 +2357,8 @@ await app.close();
   await win.waitForTimeout(200);
   await win.evaluate(() => window.__app.rail.showFull?.());
   await win.waitForTimeout(250);
-  await win.locator('.rbtn[data-tool="laser"]').click();
-  await win.waitForTimeout(150);
-  if (!(await win.locator('.flyout').isVisible())) { await win.locator('.rbtn[data-tool="laser"]').click(); await win.waitForTimeout(250); }
+  await win.locator('.rbtn[data-tool="laser"]').click({ button: 'right' });
+  await win.waitForTimeout(250);
   const sw = await win.locator('.flyout .swatch').count();
   await win.locator('.flyout .swatch').nth(1).click();
   await win.waitForTimeout(200);
@@ -2366,12 +2378,12 @@ await app.close();
   const box = n => win.locator(`.tab-pane:not([hidden]) .pdfViewer .page[data-page-number="${n}"]`).boundingBox();
   await win.evaluate(p => window.__app.openPath(p), fb);
   await win.waitForFunction(() => window.__app.tabs.length === 2 && window.__app.tab.doc?.name === 'tab-save-b.pdf', null, { timeout: 15000 });
-  await win.keyboard.press('p');
+  await tool(win, 'p');
   let b = await box(1);
   await stroke(win, [[b.x + 100, b.y + 100], [b.x + 200, b.y + 140]]);
   await win.evaluate(() => window.__app.selectTab(window.__app.tabs[0].id));
   await win.waitForTimeout(400);
-  await win.keyboard.press('p');
+  await tool(win, 'p');
   b = await box(1);
   await stroke(win, [[b.x + 100, b.y + 100], [b.x + 200, b.y + 140]]);
   // Make building the file slow, then switch to the other tab while the save of tab A runs.
@@ -2391,7 +2403,7 @@ await app.close();
   // An edit made while a save runs is not in that file: the tab stays edited.
   await win.evaluate(() => window.__app.selectTab(window.__app.tabs[0].id));
   await win.waitForTimeout(400);
-  await win.keyboard.press('p');
+  await tool(win, 'p');
   b = await box(1);
   await stroke(win, [[b.x + 100, b.y + 300], [b.x + 200, b.y + 340]]);
   await win.evaluate(() => { void window.__app.save(); });
@@ -2475,11 +2487,11 @@ await app.close();
   // A red stroke and a yellow highlighter over the text on page 1.
   const b = await pageBox(win, 1);
   await win.evaluate(() => { window.__inkSettings.pen.color = '#c4314b'; window.__inkSettings.highlighter.color = '#ffe14d'; });
-  await win.keyboard.press('p');
+  await tool(win, 'p');
   await stroke(win, [[b.x + 120, b.y + 420], [b.x + 300, b.y + 430], [b.x + 480, b.y + 420]]);
   // The highlighter goes right over the text line.
   const line = await win.locator('.page[data-page-number="1"] .textLayer span', { hasText: 'Selectable' }).first().boundingBox();
-  await win.keyboard.press('h');
+  await tool(win, 'h');
   const ly = line.y + line.height / 2;
   await stroke(win, [[line.x, ly], [line.x + line.width / 2, ly], [line.x + line.width, ly]]);
   await win.keyboard.press('Escape');
@@ -2582,7 +2594,7 @@ await app.close();
   ({ app, win, errors } = await launch(mFile));
   const labels = () => win.evaluate(() => (window.__app.ann.snapshot().get(0) ?? []).map(s => JSON.parse(s)).filter(o => o.kind === 'measure').map(o => o.measure.label));
   const num = l => Number(String(l).replace(/,/g, '').split(' ')[0]);
-  await win.keyboard.press('m');
+  await tool(win, 'm');
   await win.waitForTimeout(200);
   check('M picks the Measure tool', await win.evaluate(() => window.__app.ann.toolName === 'measure'));
   const z = await win.evaluate(() => window.__app.ann.layers.get(0).zoom);
@@ -2593,9 +2605,8 @@ await app.close();
   let l = await labels();
   check('a distance on the paper reads in mm (1 inch = 25.4 mm)', l.length === 1 && Math.abs(num(l[0]) - 25.4) < 0.4 && l[0].endsWith(' mm'), l.join());
   // Type a scale: 1 : 500, in metres. 2 inches → 25.4 m.
-  await win.locator('.rbtn[data-tool="measure"]').click();
-  await win.waitForTimeout(200);
-  if (!(await win.locator('.flyout').isVisible())) { await win.locator('.rbtn[data-tool="measure"]').click(); await win.waitForTimeout(200); }
+  await win.locator('.rbtn[data-tool="measure"]').click({ button: 'right' });
+  await win.waitForTimeout(250);
   await win.screenshot({ path: path.join(out, '61-measure-options.png') });
   await win.locator('.flyout .chip', { hasText: 'Type it' }).click();
   await win.locator('dialog input[type="number"]').fill('500');
@@ -2606,9 +2617,8 @@ await app.close();
   l = await labels();
   check('with a typed scale of 1 : 500, 2 inches read 25.4 m', l.length === 2 && Math.abs(num(l[1]) - 25.4) < 0.4 && l[1].endsWith(' m'), l.join());
   // Set the scale from a line: 1 inch is 10 m. Then 3 inches read 30 m.
-  await win.locator('.rbtn[data-tool="measure"]').click();
-  await win.waitForTimeout(200);
-  if (!(await win.locator('.flyout').isVisible())) { await win.locator('.rbtn[data-tool="measure"]').click(); await win.waitForTimeout(200); }
+  await win.locator('.rbtn[data-tool="measure"]').click({ button: 'right' });
+  await win.waitForTimeout(250);
   await win.locator('.flyout .chip', { hasText: 'From a line' }).click();
   await win.waitForTimeout(200);
   await stroke(win, [[b.x + 100, b.y + 540], [b.x + 100 + inch / 2, b.y + 540], [b.x + 100 + inch, b.y + 540]]);
@@ -2624,12 +2634,11 @@ await app.close();
   l = await labels();
   check('after setting the scale from a 10 m line, 3 inches read 30 m', l.length === 3 && Math.abs(num(l[2]) - 30) < 0.3, l.join());
   // Area: a 1-inch square is 10 m × 10 m = 100 m².
-  await win.locator('.rbtn[data-tool="measure"]').click();
-  await win.waitForTimeout(200);
-  if (!(await win.locator('.flyout').isVisible())) { await win.locator('.rbtn[data-tool="measure"]').click(); await win.waitForTimeout(200); }
+  await win.locator('.rbtn[data-tool="measure"]').click({ button: 'right' });
+  await win.waitForTimeout(250);
   await win.locator('.flyout .chip', { hasText: 'Area' }).click();
   // Close the options (a click on the page would already be a corner).
-  await win.locator('.rbtn[data-tool="measure"]').click();
+  await win.keyboard.press('Escape');
   await win.waitForTimeout(200);
   const sq = [[b.x + 400, b.y + 400], [b.x + 400 + inch, b.y + 400], [b.x + 400 + inch, b.y + 400 + inch], [b.x + 400, b.y + 400 + inch], [b.x + 400, b.y + 400]];
   for (const [x, y] of sq) { await win.mouse.click(x, y); await win.waitForTimeout(420); }
@@ -2661,10 +2670,9 @@ await app.close();
   ({ app, win, errors } = await launch(mFile));
   await win.waitForTimeout(400);
   l = await labels();
-  await win.keyboard.press('m');
-  await win.locator('.rbtn[data-tool="measure"]').click();
-  await win.waitForTimeout(200);
-  if (!(await win.locator('.flyout').isVisible())) { await win.locator('.rbtn[data-tool="measure"]').click(); await win.waitForTimeout(200); }
+  await tool(win, 'm');
+  await win.locator('.rbtn[data-tool="measure"]').click({ button: 'right' });
+  await win.waitForTimeout(250);
   const scaleText = await win.locator('.flyout .scale-now').textContent();
   check('reopening keeps the measurements and the file\'s scale', l.length === 5 && /1 : 39[34]\.\d/.test(scaleText ?? '') && (scaleText ?? '').includes('m'), `${l.length} | ${scaleText}`);
   await win.locator('.flyout .chip', { hasText: 'Distance' }).click();
@@ -2676,20 +2684,20 @@ await app.close();
   const snipFile = path.join(work, 'snip.pdf');
   fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), snipFile);
   ({ app, win, errors } = await launch(snipFile));
-  const savedText = await app.evaluate(async ({ clipboard }) => clipboard.readText().catch(() => ''));
+  const savedText = await keepClipboard(app);
   await app.evaluate(({ clipboard }) => { clipboard.clear(); });
   const b = await pageBox(win, 1);
   // A red pen stroke over the text line, so the picture should hold text and ink.
-  await win.keyboard.press('p');
-  await win.locator('.quick .qt[data-tool="pen"]').click();
+  await tool(win, 'p');
+  await win.locator('.quick .qm[data-tool="pen"]').click();
   await win.waitForTimeout(250);
   await win.locator('.flyout .swatch').nth(2).click(); // red
-  await win.locator('.quick .qt[data-tool="pen"]').click();
+  await win.locator('.quick .qm[data-tool="pen"]').click();
   await win.waitForTimeout(150);
   await stroke(win, [[b.x + 110, b.y + 215], [b.x + 300, b.y + 215], [b.x + 480, b.y + 215]]);
   const before = Object.values(await counts(win)).reduce((a, c) => a + c, 0);
   await win.keyboard.press('Escape');
-  await win.keyboard.press('c');
+  await tool(win, 'c');
   await win.waitForTimeout(150);
   check('C picks Copy area as picture', await win.evaluate(() => window.__app.ann.toolName === 'snip'));
   const zoom = await win.evaluate(() => window.__app.ann.layers.get(0).zoom);
@@ -2718,9 +2726,8 @@ await app.close();
   check('the picture holds the page text and the ink', !!pic && pic.dark > 200 && pic.red > 200, JSON.stringify(pic));
   check('a toast says it was copied', (toastText ?? '').includes('Copied'), toastText ?? '');
   // Without annotations
-  await win.locator('.rbtn[data-tool="snip"]').click();
-  await win.waitForTimeout(200);
-  if (!(await win.locator('.flyout').isVisible())) { await win.locator('.rbtn[data-tool="snip"]').click(); await win.waitForTimeout(200); }
+  await win.locator('.rbtn[data-tool="snip"]').click({ button: 'right' });
+  await win.waitForTimeout(250);
   await win.locator('.flyout .switch-row', { hasText: 'Include my annotations' }).locator('input').uncheck({ force: true });
   await win.mouse.click(b.x + 700, b.y + 700);
   await win.waitForTimeout(200);
@@ -2746,7 +2753,7 @@ await app.close();
   await win.keyboard.press('Control+s');
   await win.waitForTimeout(1200);
   check('no errors copying areas', errors.length === 0, errors.slice(0, 3).join(' | '));
-  await app.evaluate(async ({ clipboard }, t) => { if (t) await clipboard.writeText(t); else clipboard.clear(); }, savedText);
+  await putClipboardBack(app, savedText);
   // Put the option back for later sessions.
   await win.evaluate(() => { const s = JSON.parse(localStorage.getItem('ink.toolSettings') ?? '{}'); if (s.snip) s.snip.annotations = true; localStorage.setItem('ink.toolSettings', JSON.stringify(s)); });
   await app.close();
@@ -2783,7 +2790,7 @@ await app.close();
   const wob = (x, y, i) => [x + ((i * 7) % 5) - 2, y + ((i * 11) % 5) - 2];
   const outline = (vs, n = 6) => { const o = []; const list = [...vs, vs[0]]; for (let i = 0; i < list.length - 1; i++) for (let j = 0; j < n; j++) o.push(wob(list[i][0] + (list[i + 1][0] - list[i][0]) * j / n, list[i][1] + (list[i + 1][1] - list[i][1]) * j / n, i * n + j)); o.push(list[list.length - 1]); return o; };
   b = await pageBox(win, 1);
-  await win.keyboard.press('p');
+  await tool(win, 'p');
   await held(outline([[b.x + 80, b.y + 120], [b.x + 260, b.y + 120], [b.x + 260, b.y + 220], [b.x + 80, b.y + 220]]));
   const hr = await lastObj();
   const penColor0 = await win.evaluate(() => window.__app.debugToolSettings().pen.color);
@@ -2805,28 +2812,28 @@ await app.close();
   check('a stroke without the hold stays handwriting', hq?.kind === 'ink' && (await counts(win))[0] === beforeQuick + 1, `${hq?.kind}`);
   await win.keyboard.press('Control+z');
   // Highlighter: hold straightens the stroke.
-  await win.keyboard.press('h');
+  await tool(win, 'h');
   await held(Array.from({ length: 14 }, (_, i) => wob(b.x + 330 + i * 15, b.y + 520 + (i % 3) * 3, i)));
   const hh = await lastObj();
   const flat = hh?.ink?.pts ? (() => { const p = hh.ink.pts; let worst = 0; const [x0, y0] = [p[0], p[1]], [x1, y1] = [p[p.length - 3], p[p.length - 2]]; for (let i = 0; i < p.length; i += 3) worst = Math.max(worst, Math.abs((x1 - x0) * (y0 - p[i + 1]) - (x0 - p[i]) * (y1 - y0)) / Math.hypot(x1 - x0, y1 - y0)); return worst; })() : 99;
   check('held highlighter stroke is straightened', hh?.kind === 'highlight' && flat < 0.05, `${hh?.kind}, off line by ${flat.toFixed(3)} pt`);
   // The switch in the pen options turns it off.
-  await win.keyboard.press('p');
-  await win.locator('.quick .qt[data-tool="pen"]').click();
+  await tool(win, 'p');
+  await win.locator('.quick .qm[data-tool="pen"]').click();
   await win.waitForTimeout(250);
   const sw = win.locator('.flyout .switch-row', { hasText: 'Hold to make shapes' });
   const swShown = await sw.isVisible();
   if (swShown) await sw.locator('input').uncheck({ force: true });
-  await win.locator('.quick .qt[data-tool="pen"]').click();
+  await win.locator('.quick .qm[data-tool="pen"]').click();
   await win.waitForTimeout(250);
   await held(outline([[b.x + 80, b.y + 640], [b.x + 260, b.y + 640], [b.x + 260, b.y + 720], [b.x + 80, b.y + 720]]));
   const hoff = await lastObj();
   check('hold to make shapes can be switched off', swShown && hoff?.kind === 'ink', `switch shown=${swShown}, made ${hoff?.kind}`);
   if (swShown) {
-    await win.locator('.quick .qt[data-tool="pen"]').click();
+    await win.locator('.quick .qm[data-tool="pen"]').click();
     await win.waitForTimeout(250);
     await win.locator('.flyout .switch-row', { hasText: 'Hold to make shapes' }).locator('input').check({ force: true });
-    await win.locator('.quick .qt[data-tool="pen"]').click();
+    await win.locator('.quick .qm[data-tool="pen"]').click();
   }
   await win.screenshot({ path: path.join(out, '40-held-shapes.png') });
   const heldTotal = (await counts(win))[0];
@@ -2855,7 +2862,7 @@ await app.close();
   fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), sFile);
   ({ app, win, errors } = await launch(sFile));
   b = await pageBox(win, 1);
-  await win.keyboard.press('p');
+  await tool(win, 'p');
   const n = async () => (await counts(win))[0] ?? 0;
   const objs = () => win.evaluate(() => (window.__app.ann.snapshot().get(0) ?? []).map(s => JSON.parse(s)));
   // Handwriting "mmm": humps that move on across the page.
@@ -2890,20 +2897,20 @@ await app.close();
   await stroke(win, zig);
   check('a scribble over empty paper stays as ink', (await n()) === 5, `${await n()}`);
   // The switch in the pen options turns it off.
-  await win.locator('.quick .qt[data-tool="pen"]').click();
+  await win.locator('.quick .qm[data-tool="pen"]').click();
   await win.waitForTimeout(250);
   const sw = win.locator('.flyout .switch-row', { hasText: 'Scribble to erase' });
   const swShown = await sw.isVisible();
   if (swShown) await sw.locator('input').uncheck({ force: true });
-  await win.locator('.quick .qt[data-tool="pen"]').click();
+  await win.locator('.quick .qm[data-tool="pen"]').click();
   await win.waitForTimeout(250);
   await stroke(win, scrub);
   check('scribble to erase can be switched off', swShown && (await n()) === 6, `switch shown=${swShown}, ${await n()} objects`);
   if (swShown) {
-    await win.locator('.quick .qt[data-tool="pen"]').click();
+    await win.locator('.quick .qm[data-tool="pen"]').click();
     await win.waitForTimeout(250);
     await win.locator('.flyout .switch-row', { hasText: 'Scribble to erase' }).locator('input').check({ force: true });
-    await win.locator('.quick .qt[data-tool="pen"]').click();
+    await win.locator('.quick .qm[data-tool="pen"]').click();
   }
   await win.screenshot({ path: path.join(out, '42-scribble.png') });
   check('no errors with scribble to erase', errors.length === 0, errors.slice(0, 3).join(' | '));
@@ -2914,7 +2921,7 @@ await app.close();
 
 // ---------------------------------------------------------------- other readers: Microsoft Edge
 // Screenshots only (no checks): skipped where Edge is not installed, e.g. on Linux.
-const browser = await chromium.launch({ channel: 'msedge', headless: false, args: ['--window-position=-2400,0'] }).catch(() => null);
+const browser = await chromium.launch({ channel: 'msedge', headless: !process.env.INK_PDF_SHOW }).catch(() => null);
 if (browser) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   await page.goto('file:///' + five.replace(/\\/g, '/'));

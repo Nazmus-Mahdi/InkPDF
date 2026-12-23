@@ -9,6 +9,7 @@ window.MathJax = {
       fonts: './vendor/mathjax-fonts',
     },
   },
-  svg: { fontCache: 'local' },
+  // An equation in a line of a note stays in one piece.
+  svg: { fontCache: 'local', linebreaks: { inline: false } },
   startup: { typeset: false },
 };

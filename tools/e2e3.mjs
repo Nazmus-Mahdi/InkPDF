@@ -6,8 +6,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { removeWork } from './lib/cleanup.mjs';
+import { keepClipboard, putClipboardBack } from './lib/clipboard.mjs';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+
+// The windows stay off the screen and never take the focus. INK_PDF_SHOW=1 shows them.
+process.env.INK_PDF_OFFSCREEN ??= '1';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'test-output');
@@ -306,6 +310,7 @@ check('a note with Windows line ends keeps them when saved', await waitFor(() =>
   const pics = () => fs.readdirSync(vault).filter(f => /^Pasted image .*\.png$/.test(f));
   const before = pics();
   // Put a real picture on the system clipboard, as a screenshot tool does.
+  const saved = await keepClipboard(r.app);
   await r.app.evaluate(async ({ clipboard, ClipboardItem, nativeImage }, icon) => {
     const png = new Uint8Array(nativeImage.createFromPath(icon).resize({ width: 64 }).toPNG());
     await clipboard.write([new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) })]);
@@ -315,15 +320,14 @@ check('a note with Windows line ends keeps them when saved', await waitFor(() =>
   await w.keyboard.press('Enter');
   await w.keyboard.press('Control+v');
   await waitFor(() => pics().length > before.length);
+  await putClipboardBack(r.app, saved);
   await w.keyboard.press('Control+s');
   await w.waitForTimeout(500);
   const added = pics().filter(f => !before.includes(f));
   const text = read(fmt) ?? '';
   const bytes = added[0] ? fs.readFileSync(path.join(vault, added[0])) : Buffer.alloc(0);
   const isPng = bytes.length > 8 && bytes.subarray(1, 4).toString() === 'PNG';
-  check('Ctrl+V of a copied picture saves it next to the note and adds ![[...]] (as Obsidian does)', added.length === 1 && isPng && text.endsWith(`![[${added[0]}]]`), JSON.stringify({ added, isPng, tail: text.slice(-60) }));
-  await w.evaluate(() => document.activeElement?.blur());
-  await w.waitForTimeout(300);
+  check('Ctrl+V of a copied picture saves it next to the note and adds ![[...]] (as Obsidian does)', added.length === 1 && isPng && text.trimEnd().endsWith(`![[${added[0]}]]`), JSON.stringify({ added, isPng, tail: text.slice(-60) }));
   const shown = await w.evaluate(() => document.querySelectorAll('.nv-editor .md-embed img').length);
   check('the pasted picture shows in the note', shown >= 2, String(shown));
 }

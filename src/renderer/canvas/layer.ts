@@ -18,6 +18,7 @@ import { SnipTool } from './tools/snip';
 import { CommentTool } from './tools/comment';
 import { VoiceTool } from './tools/voice';
 import { MeasureTool } from './tools/measure';
+import { iconAt, iconTip, isIcon, KEEPS_PRESS } from './icons';
 import { showSelectChip } from './circleSelect';
 import { HandTool, TextTool } from './tools/text';
 
@@ -54,6 +55,10 @@ export interface LayerHost {
   onCapture(layer: PageLayer, rect: { x: number; y: number; w: number; h: number }): void;
   /** A voice note is to be recorded at this scene point. */
   onVoice(layer: PageLayer, at: { x: number; y: number }): void;
+  /** Right-click while a tool is on. */
+  onContext(layer: PageLayer, e: MouseEvent): void;
+  /** A comment or voice note was clicked. */
+  onIcon(layer: PageLayer, obj: FabricObject): void;
   /** A new object was added by a tool or a paste (not by undo or reloading). */
   onAdded(layer: PageLayer, obj: FabricObject): void;
   scrollBy(dx: number, dy: number): void;
@@ -71,7 +76,12 @@ export class PageLayer implements Surface {
   private tool: Tool;
   private m: Mat = [1, 0, 0, 1, 0, 0];
   private toolPointer: number | null = null;
+  /** The tool of the stroke being made: the active one, or the eraser while the pen is upside down. */
+  private using: Tool | null = null;
   private pan: { id: number; x: number; y: number } | null = null;
+  /** A press on a comment or voice note: let go without moving, it opens. `start` begins the tool's stroke if it moves. */
+  private tap: { id: number; x: number; y: number; slack: number; obj: FabricObject; start: (() => void) | null } | null = null;
+  private overIcon = false;
   private guides: AligningGuidelines | null = null;
   private restoring = false;
   w = 1;
@@ -257,6 +267,7 @@ export class PageLayer implements Surface {
       if (target.kind === 'ink' || target.kind === 'highlight' || target.kind === 'texthl') target.perPixelTargetFind = true;
       if (target.kind === 'shape' || target.kind === 'ink' || target.kind === 'highlight') target.strokeUniform = true;
       if (target.locked || target.kind === 'texthl' || target.kind === 'comment' || target.kind === 'measure' || target.kind === 'voice') applyLock(target, !!target.locked);
+      if (isIcon(target)) target.hoverCursor = 'pointer';
       target.set({ borderColor: '#0f6cbd', cornerColor: '#ffffff', cornerStrokeColor: '#0f6cbd', cornerStyle: 'circle', transparentCorners: false, cornerSize: 9, borderScaleFactor: 1.2 });
     });
     c.on('object:modified', ({ target }) => {
@@ -287,6 +298,7 @@ export class PageLayer implements Surface {
   setTool(name: ToolName) {
     this.tool?.deactivate(this);
     this.tool = this.tools[name];
+    this.overIcon = false;
     const c = this.canvas;
     const fabric = this.tool.fabricInput;
     c.selection = fabric && name === 'select' && !toolSettings.select.lasso;
@@ -329,10 +341,45 @@ export class PageLayer implements Surface {
     el.addEventListener('pointerup', e => this.onUp(e), true);
     el.addEventListener('pointercancel', e => this.onUp(e), true);
     el.addEventListener('pointerleave', () => this.tool?.leave?.());
+    el.addEventListener('contextmenu', e => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      this.host.onContext(this, e);
+    }, true);
     el.style.touchAction = 'none';
   }
 
+  /** The comment or voice note under the pointer, when a click on it opens it. */
+  private iconUnder(e: PointerEvent) {
+    return KEEPS_PRESS.has(this.tool.name) || this.host.spaceDown ? null : iconAt(this, this.clientToScene(e.clientX, e.clientY));
+  }
+
+  /** Over a comment or voice note the pointer is a hand and a tooltip says what it is, whatever the tool. */
+  private showIconHover(e: PointerEvent) {
+    const o = e.buttons || e.pointerType === 'touch' ? null : this.iconUnder(e);
+    const tip = o ? iconTip(o) : '';
+    if (this.el.title !== tip) this.el.title = tip;
+    if (!!o === this.overIcon) return;
+    this.overIcon = !!o;
+    if (!this.tool.fabricInput) this.canvas.defaultCursor = o ? 'pointer' : this.tool.cursor;
+    this.canvas.setCursor(o ? 'pointer' : this.tool.cursor);
+  }
+
   private onDown(e: PointerEvent) {
+    this.tap = null;
+    // The pen's other end erases, whatever the tool.
+    if (e.pointerType === 'pen' && (e.button === 5 || e.buttons & 32)) {
+      this.canvas.discardActiveObject();
+      this.canvas.upperCanvasEl.setPointerCapture(e.pointerId);
+      this.toolPointer = e.pointerId;
+      this.using = this.tools.eraser;
+      this.using.down?.(e, this.scenePoint(e));
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      return;
+    }
+    const icon = e.button === 0 && !e.shiftKey && !e.ctrlKey ? this.iconUnder(e) : null;
+    if (icon) this.tap = { id: e.pointerId, x: e.clientX, y: e.clientY, slack: e.pointerType === 'touch' ? 10 : 4, obj: icon, start: null };
     // Fingers scroll the document; pen and mouse draw.
     if (e.pointerType === 'touch' || e.button === 1 || this.host.spaceDown || this.tool.name === 'hand') {
       this.pan = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -343,15 +390,31 @@ export class PageLayer implements Surface {
       return;
     }
     if (!this.tool.fabricInput && e.button === 0) {
-      this.toolPointer = e.pointerId;
+      // What a right-click selected lets go when you draw on.
+      if (this.canvas.getActiveObject()) this.deselect();
       this.canvas.upperCanvasEl.setPointerCapture(e.pointerId);
-      this.tool.down?.(e, this.scenePoint(e));
+      const at = this.scenePoint(e);
+      const start = () => {
+        this.toolPointer = e.pointerId;
+        this.using = this.tool;
+        this.tool.down?.(e, at);
+      };
+      if (this.tap) this.tap.start = start;
+      else start();
       e.stopImmediatePropagation();
       e.preventDefault();
     }
   }
 
   private onMove(e: PointerEvent) {
+    const tap = this.tap;
+    if (tap && e.pointerId === tap.id) {
+      if (Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > tap.slack) {
+        this.tap = null;
+        tap.start?.();
+      } else if (tap.start) return void e.stopImmediatePropagation();
+    }
+    this.showIconHover(e);
     if (this.pan && e.pointerId === this.pan.id) {
       this.host.scrollBy(this.pan.x - e.clientX, this.pan.y - e.clientY);
       this.pan.x = e.clientX;
@@ -362,7 +425,7 @@ export class PageLayer implements Surface {
     if (this.toolPointer === e.pointerId) {
       const evs = e.getCoalescedEvents?.() ?? [];
       const pts = (evs.length ? evs : [e]).map(ev => this.scenePoint(ev));
-      this.tool.move?.(e, pts);
+      (this.using ?? this.tool).move?.(e, pts);
       e.stopImmediatePropagation();
       return;
     }
@@ -370,6 +433,13 @@ export class PageLayer implements Surface {
   }
 
   private onUp(e: PointerEvent) {
+    const tap = this.tap;
+    if (tap && e.pointerId === tap.id) {
+      this.tap = null;
+      // After the click has finished: opened earlier, it would close what opens.
+      if (e.type === 'pointerup') setTimeout(() => { if (this.canvas.getObjects().includes(tap.obj)) this.host.onIcon(this, tap.obj); }, 0);
+      if (tap.start) return void e.stopImmediatePropagation();
+    }
     if (this.pan && e.pointerId === this.pan.id) {
       this.pan = null;
       this.canvas.setCursor(this.host.spaceDown ? 'grab' : this.tool.cursor);
@@ -378,12 +448,16 @@ export class PageLayer implements Surface {
     }
     if (this.toolPointer === e.pointerId) {
       this.toolPointer = null;
-      this.tool.up?.(e);
+      const used = this.using ?? this.tool;
+      used.up?.(e);
+      if (used !== this.tool) used.leave?.();
+      this.using = null;
       e.stopImmediatePropagation();
     }
   }
 
   private cancelToolStroke() {
+    this.tap = null;
     if (this.toolPointer !== null) {
       this.toolPointer = null;
       this.clearTop();

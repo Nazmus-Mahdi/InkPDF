@@ -3,6 +3,8 @@
 import MarkdownIt from 'markdown-it';
 import { frontMatter } from './model';
 import { safeTag } from './format';
+import { findMath, findMathBlocks } from './mathText';
+import { isWebPicture, pictureTarget, pictureWidth, splitAlt } from './pictures';
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true, typographer: false });
 
@@ -20,6 +22,31 @@ md.inline.ruler.before('link', 'wikilink', (state, silent) => {
   state.pos += m[0].length;
   return true;
 });
+
+// $E = mc^2$ and $$…$$: drawn by the view (fillMath). Before 'escape', so TeX keeps its backslashes.
+const mathHtml = (tex: string, display: boolean) => `<span class="md-math${display ? ' display' : ''}" data-tex="${esc(tex)}">${esc(tex)}</span>`;
+md.inline.ruler.before('escape', 'math', (state, silent) => {
+  if (state.src.charCodeAt(state.pos) !== 0x24) return false;
+  const end = state.src.indexOf('\n', state.pos), line = state.src.slice(Math.max(0, state.pos - 1), end < 0 ? undefined : end);
+  const m = findMath(line).find(m => m.from === (state.pos ? 1 : 0));
+  if (!m) return false;
+  if (!silent) state.push('html_inline', '', 0).content = mathHtml(m.tex, m.display);
+  state.pos += m.to - m.from;
+  return true;
+});
+md.block.ruler.before('fence', 'math_block', (state, start, end, silent) => {
+  const line = (i: number) => state.src.slice(state.bMarks[start + i] + state.tShift[start + i], state.eMarks[start + i]);
+  if (!line(0).startsWith('$$')) return false;
+  const b = findMathBlocks(end - start, line)[0];
+  if (!b || b.first !== 0) return false;
+  if (!silent) {
+    const tok = state.push('html_block', '', 0);
+    tok.content = `<p>${mathHtml(b.tex, true)}</p>\n`;
+    tok.map = [start, start + b.last + 1];
+    state.line = start + b.last + 1;
+  }
+  return true;
+}, { alt: ['paragraph', 'blockquote', 'list'] });
 
 // ==highlight== (Obsidian)
 md.inline.ruler.before('emphasis', 'highlight', (state, silent) => {
@@ -69,10 +96,15 @@ export interface RenderHost {
 
 let host: RenderHost = { exists: () => true };
 
+/** A picture: from the web as it is, from the notes folder loaded by the view (data-embed), not by the page. */
+const embedHtml = (target: string, alt: string, width: number | null) =>
+  `<span class="md-embed"><img ${isWebPicture(target) ? 'src' : 'data-embed'}="${esc(target)}" alt="${esc(alt || target)}"${width ? ` width="${width}"` : ''}></span>`;
+
 md.renderer.rules.wikilink = (tokens, i) => {
   const { embed, target, sub, alias } = tokens[i].meta as { embed: boolean; target: string; sub: string; alias: string };
   if (embed && /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(target)) {
-    return `<span class="md-embed"><img data-embed="${esc(target)}" alt="${esc(alias || target)}"></span>`;
+    const width = pictureWidth(alias);
+    return embedHtml(target, width === null ? alias : '', width);
   }
   const shown = alias || (target ? target.split('/').pop()! : '') + (sub ? (target ? ' › ' : '') + sub.replace(/^page=/, 'page ') : '');
   const missing = !!target && !host.exists(target);
@@ -91,14 +123,10 @@ md.renderer.rules.link_open = (tokens, i, opts, env, self) => {
   }
   return defaultLink(tokens, i, opts, env, self);
 };
-// ![alt](picture.png) inside the vault: loaded by the view (data-embed), not by the page.
-const defaultImage = md.renderer.rules.image!;
-md.renderer.rules.image = (tokens, i, opts, env, self) => {
-  const src = String(tokens[i].attrGet('src') ?? '');
-  if (/^(https?:|data:)/i.test(src)) return defaultImage(tokens, i, opts, env, self);
-  let target = src;
-  try { target = decodeURIComponent(src); } catch {}
-  return `<span class="md-embed"><img data-embed="${esc(target)}" alt="${esc(tokens[i].content)}"></span>`;
+// ![alt|300](picture.png)
+md.renderer.rules.image = (tokens, i) => {
+  const { alt, width } = splitAlt(tokens[i].content);
+  return embedHtml(pictureTarget(String(tokens[i].attrGet('src') ?? '')), alt, width);
 };
 
 /** Notes' front matter shows as a small properties table, like Obsidian. */

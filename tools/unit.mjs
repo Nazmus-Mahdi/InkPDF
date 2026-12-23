@@ -258,6 +258,55 @@ const load = async (...parts) => {
   }
 }
 
+// Notes mode: pictures, and the formatting commands (run on a plain editor state, without the app).
+{
+  const bundle = path.join(work, 'notes-format.mjs');
+  await esbuild.build({ stdin: { contents: "export * from './src/renderer/vault/pictures'; export * from './src/renderer/vault/mathText'; export * from './src/renderer/vault/format'; export { EditorState } from '@codemirror/state';", resolveDir: root, loader: 'ts' }, outfile: bundle, bundle: true, platform: 'node', format: 'esm', logLevel: 'error' });
+  const F = await import(pathToFileURL(bundle).href);
+  /** Runs a command on a text; [ and ] (or |) mark the selection, before and after. */
+  const run = (text, fn) => {
+    const a = text.search(/[«|]/), clean = text.replace(/[«|]/, ''), b = clean.indexOf('»');
+    const view = { state: F.EditorState.create({ doc: clean.replace('»', ''), selection: { anchor: a, head: b < 0 ? a : b } }), dispatch(t) { this.state = this.state.update(t).state; }, focus() {} };
+    fn(view);
+    const { from, to } = view.state.selection.main, d = view.state.doc.toString();
+    return from === to ? d.slice(0, from) + '|' + d.slice(from) : d.slice(0, from) + '«' + d.slice(from, to) + '»' + d.slice(to);
+  };
+  const is = (name, got, want) => check(name, got === want, JSON.stringify(got));
+  const bold = v => F.wrap(v, '**'), italic = v => F.wrap(v, '*');
+  is('bold: around a selection', run('a «b» c', bold), 'a **«b»** c');
+  is('bold: again takes it off', run('a **«b»** c', bold), 'a «b» c');
+  is('bold: with the marks selected too', run('a «**b**» c', bold), 'a «b» c');
+  is('bold: again at the end of the bold words goes on after them', run('a **b|** c', bold), 'a **b**| c');
+  is('bold: with the cursor inside bold words, off', run('a **b|c d** e', bold), 'a b|c d e');
+  is('bold: with the cursor in a word, that word', run('a be|st c', bold), 'a **be|st** c');
+  is('bold: at the edge of a word, marks to type between', run('best|', bold), 'best**|**');
+  is('bold: part of the bold words, only that part off', run('**one «two» three**', bold), '**one** «two» **three**');
+  is('italic: in bold and italic words, only italic goes off', run('***be|st***', italic), '**be|st**');
+  is('italic: the stars of bold are not taken for it', run('**be|st**', italic), '***be|st***');
+  is('highlight: off with the cursor inside', run('x ==be|st== y', v => F.wrap(v, '==')), 'x be|st y');
+  const lit = t => { const p = t.indexOf('|'); return [...F.formatAt(F.EditorState.create({ doc: t.replace('|', ''), selection: { anchor: p } }))].join(); };
+  is('the toolbar shows what is on at the cursor', JSON.stringify([lit('a **b|c** d'), lit('a|b **c**'), lit('- ***x|y***'), lit('## T|x'), lit('- [ ] ~~a|b~~'), lit('1. `c|d`'), lit('> ==a|b==')]), '["bold","","bold,italic,bullet","heading","strike,task","code,number","highlight,quote"]');
+  is('italic inside bold adds to it', run('**«b»**', italic), '***«b»***');
+  is('italic inside bold italic leaves bold', run('***«b»***', italic), '**«b»**');
+  is('bold over a list keeps the list marks outside', run('«- a\n- [ ] b\n\n# c»', bold), '«- **a**\n- [ ] **b**\n\n# **c**»');
+  is('colour over lines: one tag pair per line', run('«a\nb»', v => F.wrapStyle(v, 'span', 'color', '#f00')), '«<span style="color: #f00">a</span>\n<span style="color: #f00">b</span>»');
+  is('clear formatting reaches the marks around the selection', run('x <span style="color: #f00"><mark style="background: #ff0">**«b»**</mark></span> y', F.clearFormatting), 'x «b» y');
+  is('a picture on an empty line', run('a\n|\n', v => F.insertPictures(v, ['![[p.png]]'])), 'a\n![[p.png]]\n|');
+  is('a picture after words gets its own line', run('a|\nb', v => F.insertPictures(v, ['![[p.png]]'])), 'a\n![[p.png]]\n|\nb');
+  is('a picture in the middle of words', run('a| b', v => F.insertPictures(v, ['![[p.png]]'])), 'a\n![[p.png]]\n|b');
+  is('a picture in an empty list item stays in the list', run('- |', v => F.insertPictures(v, ['![[p.png]]'])), '- ![[p.png]]\n|');
+  is('a picture in a table cell stays in the line', run('a| b', v => F.insertPictures(v, ['![[p.png]]'], undefined, true)), 'a![[p.png]]| b');
+  const pairs = F.tagPairs('<span style="color: red"><mark>a</mark></span> <u>b</u> <span>open\n</span>').map(p => [p.tag, p.style, p.from, p.to]);
+  is('colour tags: pairs inside each other, never over a line end', JSON.stringify(pairs), '[["mark","",25,39],["span","color: red",0,46],["u","",47,55]]');
+  is('picture widths', JSON.stringify([F.pictureWidth('300'), F.pictureWidth('300x200'), F.pictureWidth('a photo'), F.splitAlt('a|b|80'), F.splitAlt('80 days')]), '[300,300,null,{"alt":"a|b","width":80},{"alt":"80 days","width":null}]');
+  is('picture widths written into the text', JSON.stringify([F.withWidth('![[a.png]]', 200), F.withWidth('![[a.png|90]]', null), F.withWidth('![[a.png|A map]]', null), F.withWidth('![A map|90](a%20b.png "t")', 300), F.withWidth('![A map|90](x.png)', null)]), '["![[a.png|200]]","![[a.png]]","![[a.png|A map]]","![A map|300](a%20b.png \\"t\\")","![A map](x.png)"]');
+  is('pictures in a line', JSON.stringify(F.picturesInLine('a ![[x.png]] [![b](c(1).png)](https://e.org) z').map(p => 'a ![[x.png]] [![b](c(1).png)](https://e.org) z'.slice(p.from, p.to))), '["![[x.png]]","![b](c(1).png)"]');
+  is('equations: in a line, on their own; not money, not \\$', JSON.stringify(F.findMath('$a_1$, $5 and $10, \\$x\\$, $$b + c$$ and $\\frac{1}{2}$.').map(m => [m.tex, m.display])), '[["a_1",false],["b + c",true],["\\\\frac{1}{2}",false]]');
+  const lines = ['$$', 'a', 'b', '$$', '```', '$$', 'x', '$$', '```', '$$ c', '= d $$', '$$one$$', '$$', 'never closed'];
+  is('equations over several lines, not in code', JSON.stringify(F.findMathBlocks(lines.length, i => lines[i])), '[{"first":0,"last":3,"tex":"a\\nb"},{"first":9,"last":10,"tex":"c\\n= d"}]');
+  is('picture addresses', JSON.stringify(['my%20photo.png', '<a b.png>', 'http://x.org/a.png', '100%.png'].map(F.pictureTarget)), '["my photo.png","a b.png","https://x.org/a.png","100%.png"]');
+}
+
 fs.rmSync(work, { recursive: true, force: true });
 const failed = results.filter(r => !r).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);

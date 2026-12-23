@@ -1,5 +1,6 @@
 // The page a note is exported from (see main/notePdf.ts): the reading view on white paper, with every
 // picture inside it, so nothing depends on the app or the notes folder.
+import { fillMath } from './math';
 import { frontMatter } from './model';
 import { renderNote } from './reading';
 
@@ -22,6 +23,7 @@ code { font: 0.9em "Cascadia Mono", Consolas, monospace; background: #f1f2f5; pa
 pre { background: #f5f6f8; border-radius: 4pt; padding: 8pt 10pt; white-space: pre-wrap; } pre code { background: none; padding: 0; }
 blockquote { margin: 0.7em 0; padding: 0 0 0 11pt; border-left: 2.5pt solid #0f6cbd; color: #4a4a55; }
 mark { background: #fff1a0; color: inherit; } hr { border: 0; border-top: 0.6pt solid #b9bcc5; margin: 1.3em 0; }
+.md-math.display { display: block; text-align: center; margin: 0.9em 0; break-inside: avoid; } .md-math svg { max-width: 100%; }
 .md-tag { color: #0f5ca8; } .md-missing { color: #8b8b95; font-style: italic; }
 `;
 
@@ -42,6 +44,7 @@ export async function exportPage(text: string, name: string, picture: (target: s
     }
     img.removeAttribute('data-embed');
   }
+  await fillMath(doc);
   // Links to other notes and files lead nowhere from a PDF: only their words stay. Web links work.
   for (const a of doc.querySelectorAll('a.md-wikilink, a.md-mdlink, a.md-tag')) {
     const s = doc.createElement('span');

@@ -1,12 +1,13 @@
 // Owns the per-page layers (or the one layer of an infinite canvas), the active tool, selection, clipboard and one undo history for the document.
-import type { FabricObject } from 'fabric';
+import { util, type FabricObject, type Path, type Textbox } from 'fabric';
 import { Emitter } from '../core/emitter';
 import type { DocViewer } from '../pdf/viewer';
 import type { CanvasView } from './canvasView';
 import { invert, mul, PageLayer, type LayerHost, type Mat } from './layer';
 import { toolSettings } from './settings';
 import { inkScenePoints } from './tools/ink';
-import { isCover, makeTextHighlight, mergeLines, selectedTextRects, togglePeek, type Box } from './textHighlight';
+import { iconAt, iconTip } from './icons';
+import { isCover, makeTextHighlight, mergeLines, onHighlight, selectedTextRects, togglePeek, type Box } from './textHighlight';
 import type { ToolName } from './tool';
 
 interface Step {
@@ -16,6 +17,7 @@ interface Step {
 }
 
 const LIMIT = 200;
+const TEXT_SIZES = [6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 80];
 
 export class Annotations extends Emitter implements LayerHost {
   readonly layers = new Map<number, PageLayer>();
@@ -49,17 +51,50 @@ export class Annotations extends Emitter implements LayerHost {
     this.mo = new MutationObserver(() => this.reattach());
     this.mo.observe(view.viewer.viewer!, { childList: true, subtree: true });
     // While reading, a click on a cover peeks through it (see textHighlight.ts).
-    view.container.addEventListener('click', e => this.peekAt(e));
+    this.watchReading(view.container);
+  }
+
+  /** Clicks and pointing while reading: the drawing layers take no pointer events then. */
+  private watchReading(el: HTMLElement) {
+    let down = { x: 0, y: 0 }, waiting = false;
+    el.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY }; }, true);
+    el.addEventListener('click', e => { if (Math.hypot(e.clientX - down.x, e.clientY - down.y) <= 5) this.peekAt(e); });
+    // Over a comment or voice note the pointer becomes a hand, and a tooltip says what it is.
+    el.addEventListener('pointermove', e => {
+      if (waiting || e.buttons || (this.annotating && !el.title)) return;
+      waiting = true;
+      requestAnimationFrame(() => {
+        waiting = false;
+        const l = this.annotating ? null : this.layerAt(e.target as HTMLElement);
+        const o = l && iconAt(l, l.toScene(e.clientX, e.clientY));
+        el.classList.toggle('over-icon', !!o);
+        const tip = o ? iconTip(o) : '';
+        if (el.title !== tip) el.title = tip;
+      });
+    }, { passive: true });
+  }
+
+  /** The layer of the page (or canvas) an element belongs to. */
+  private layerAt(t: HTMLElement): PageLayer | undefined {
+    if (this.canvasView) return this.canvasView.host.contains(t) ? this.layers.get(0) : undefined;
+    const pageEl = t.closest('.page') as HTMLElement | null;
+    return pageEl ? this.layers.get(Number(pageEl.dataset.pageNumber) - 1) : undefined;
   }
 
   /** Peeks through (or covers again) the cover under a click while reading. */
   private peekAt(e: MouseEvent) {
-    if (this.annotating || this.canvasView || e.button !== 0 || window.getSelection()?.toString()) return;
-    if ((e.target as HTMLElement).closest('a, .annotationLayer section')) return;
-    const pageEl = (e.target as HTMLElement).closest('.page') as HTMLElement | null;
-    const l = pageEl && this.layers.get(Number(pageEl.dataset.pageNumber) - 1);
+    if (this.annotating || e.button !== 0 || window.getSelection()?.toString()) return;
+    const l = this.layerAt(e.target as HTMLElement);
     if (!l) return;
     const p = l.toScene(e.clientX, e.clientY);
+    // A comment or a voice note lies on top of everything else on the page.
+    const ic = iconAt(l, p);
+    if (ic && this.iconTap) {
+      e.preventDefault();
+      e.stopPropagation();
+      return this.iconTap(l, ic);
+    }
+    if (this.canvasView || (e.target as HTMLElement).closest('a, .annotationLayer section')) return;
     // Voice notes, and ink linked to a recording, play when clicked.
     if (this.audioTap) {
       const sound = l.canvas.getObjects().filter(o => o.audio && o.visible !== false).reverse().find(o => hitsObject(o, p, 6 / l.zoom));
@@ -69,7 +104,9 @@ export class Annotations extends Emitter implements LayerHost {
       const r = o.getBoundingRect();
       return p.x >= r.left && p.x <= r.left + r.width && p.y >= r.top && p.y <= r.top + r.height;
     });
-    if (hit) togglePeek(l.canvas, hit);
+    if (hit) return togglePeek(l.canvas, hit);
+    const mark = this.markTap && l.canvas.getObjects().filter(o => o.kind === 'texthl' && !o.locked).reverse().find(o => onHighlight(o as Path, p));
+    if (mark) this.markTap!(l, mark, { x: e.clientX, y: e.clientY });
   }
 
   // ---------------------------------------------------------------- document lifecycle
@@ -90,6 +127,7 @@ export class Annotations extends Emitter implements LayerHost {
     if (canvas) {
       this.visible.add(0);
       canvas.onChange(() => this.queueGeometry());
+      this.watchReading(canvas.host);
     }
     this.generation++;
     this.emit('history');
@@ -108,12 +146,50 @@ export class Annotations extends Emitter implements LayerHost {
     return out;
   }
 
+  /** One page's annotations, as saved JSON. */
+  pageObjects(i: number): string[] {
+    return this.layers.get(i)?.serialize() ?? this.model.get(i) ?? [];
+  }
+
+  /** Draws a page's annotations on another canvas (a thumbnail). `toPx` maps scene units to its pixels. */
+  async drawPage(i: number, ctx: CanvasRenderingContext2D, toPx: Mat) {
+    const live = this.layers.get(i)?.canvas;
+    const objs = live ? live.getObjects() : await util.enlivenObjects<FabricObject>((this.model.get(i) ?? []).map(s => JSON.parse(s)));
+    const skip = live?.skipOffscreen;
+    if (live) live.skipOffscreen = false; // what is scrolled out of view belongs in the picture too
+    ctx.save();
+    ctx.setTransform(toPx[0], toPx[1], toPx[2], toPx[3], toPx[4], toPx[5]);
+    for (const o of objs) {
+      if (o.visible === false) continue;
+      const cached = o.objectCaching;
+      o.objectCaching = false;
+      o.render(ctx);
+      o.objectCaching = cached;
+    }
+    ctx.restore();
+    if (live) live.skipOffscreen = skip!;
+  }
+
+  /** The undo history, to keep it when the document is read again (a page was added, moved or removed). */
+  get history() {
+    return { undo: [...this.undoStack], redo: [...this.redoStack] };
+  }
+
+  /** Puts a history back after reset(). `remap` gives each page's new index, or null when its steps can't be used. */
+  keepHistory(h: { undo: Step[]; redo: Step[] }, remap: (i: number) => number | null) {
+    const move = (list: Step[]) => list.flatMap(s => { const page = remap(s.page); return page === null ? [] : [{ ...s, page }]; });
+    this.undoStack = move(h.undo);
+    this.redoStack = move(h.redo);
+    this.emit('history');
+  }
+
   get hasObjects() {
     return this.snapshot().size > 0;
   }
 
   /** Stops text editing so its text is part of the next save. */
   finishEditing() {
+    this.endNudge();
     for (const l of this.layers.values()) {
       const a = l.canvas.getActiveObject() as any;
       if (a?.isEditing) a.exitEditing();
@@ -308,6 +384,11 @@ export class Annotations extends Emitter implements LayerHost {
    */
   audioTap: ((o: FabricObject) => boolean) | null = null;
 
+  /** Set by the app: a comment or voice note was clicked, while reading or with a tool that isn't for removing. */
+  iconTap: ((layer: PageLayer, o: FabricObject) => void) | null = null;
+  /** Set by the app: a text highlight was clicked while reading. */
+  markTap: ((layer: PageLayer, o: FabricObject, at: { x: number; y: number }) => void) | null = null;
+
   /** While a recording plays: its id and the moment (ms). What was written later shows faded. */
   private replay: { clip: string; t: number } | null = null;
   private replayHooked = new WeakSet<object>();
@@ -340,6 +421,21 @@ export class Annotations extends Emitter implements LayerHost {
     this.stamp?.(obj);
   }
 
+  onIcon(layer: PageLayer, obj: FabricObject) {
+    this.iconTap?.(layer, obj);
+  }
+
+  /** Right-click with a tool on: what is there gets selected, and the app shows a menu for it. */
+  onContext(layer: PageLayer, e: MouseEvent) {
+    const p = layer.toScene(e.clientX, e.clientY), c = layer.canvas;
+    const obj = [...c.getObjects()].reverse().find(o => o.visible !== false && hitsObject(o, p, 6 / layer.zoom)) ?? null;
+    if (obj && !layer.selected().includes(obj)) {
+      c.setActiveObject(obj);
+      c.requestRenderAll();
+    } else if (!obj) layer.deselect();
+    this.emit('context', { layer, obj, at: p, x: e.clientX, y: e.clientY });
+  }
+
   onVoice(layer: PageLayer, at: { x: number; y: number }) {
     this.emit('voice', { layer, at });
   }
@@ -367,6 +463,7 @@ export class Annotations extends Emitter implements LayerHost {
   }
 
   async undo() {
+    this.endNudge();
     const s = this.undoStack.pop();
     if (!s) return;
     this.redoStack.push(s);
@@ -436,6 +533,50 @@ export class Annotations extends Emitter implements LayerHost {
 
   recolor(c: string) {
     this.active?.recolor(c);
+  }
+
+  private nudged: PageLayer | null = null;
+  private nudgeTimer = 0;
+  /** Moves the selection a little (arrow keys). Presses in a row are one step for Undo. */
+  nudge(dx: number, dy: number, step: number) {
+    const l = this.active, a = l?.canvas.getActiveObject();
+    if (!l || !a || l.selected().some(o => o.lockMovementX)) return;
+    // Along the screen, also when the page is turned.
+    const p = l.toScene(0, 0), q = l.toScene(dx, dy), len = Math.hypot(q.x - p.x, q.y - p.y);
+    a.set({ left: a.left + ((q.x - p.x) / len) * step, top: a.top + ((q.y - p.y) / len) * step });
+    a.setCoords();
+    l.invalidate(a);
+    l.canvas.requestRenderAll();
+    this.emit('selection');
+    if (this.nudged && this.nudged !== l) this.endNudge();
+    this.nudged = l;
+    clearTimeout(this.nudgeTimer);
+    this.nudgeTimer = setTimeout(() => this.endNudge(), 500) as unknown as number;
+  }
+
+  private endNudge() {
+    clearTimeout(this.nudgeTimer);
+    this.nudged?.commit();
+    this.nudged = null;
+  }
+
+  /** Makes the selected text boxes one step larger or smaller. */
+  resizeText(dir: 1 | -1) {
+    const l = this.active;
+    if (!l) return;
+    for (const o of l.selected()) {
+      if (o.kind !== 'text') continue;
+      const t = o as Textbox, now = t.fontSize * t.scaleY;
+      const next = dir > 0 ? TEXT_SIZES.find(n => n > now + 0.01) : [...TEXT_SIZES].reverse().find(n => n < now - 0.01);
+      if (!next) continue;
+      t.set({ fontSize: next / t.scaleY });
+      t.initDimensions();
+      t.setCoords();
+      l.invalidate(t);
+    }
+    l.canvas.requestRenderAll();
+    l.commit();
+    this.emit('selection');
   }
 
   async selectAll() {
@@ -520,7 +661,7 @@ export class Annotations extends Emitter implements LayerHost {
     c.discardActiveObject();
     c.remove(old);
     c.insertAt(Math.max(0, idx), next);
-    c.setActiveObject(next);
+    if (this.annotating) c.setActiveObject(next); // no selection frame while reading
     c.requestRenderAll();
     layer.commit();
   }
