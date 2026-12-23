@@ -4,7 +4,9 @@
 
 <h1 align="center">Ink PDF</h1>
 
-<p align="center">A PDF app that plays back the lecture from your handwriting, finds words you wrote by hand,<br>and opens your Obsidian notes beside the page.</p>
+<p align="center"><b>A free PDF reader, annotator and editor for Windows, with handwriting and Markdown notes.</b></p>
+
+<p align="center">It plays back the lecture from your handwriting, finds words you wrote by hand,<br>and opens your Obsidian notes beside the page.</p>
 
 <p align="center">
   <a href="../../releases/latest"><b>Download for Windows</b></a><br>
@@ -51,7 +53,23 @@
 
 <p align="center"><a href="clipper/README.md">How to add the Chrome button</a></p>
 
+## What people use it for
+
+Ink PDF is made for students, teachers and researchers who read papers, write by hand and keep notes.
+
+| You want | What Ink PDF has |
+|---|---|
+| A PDF reader for Windows instead of Adobe Acrobat | Tabs, split view, dark pages, highlights, comments, and forms to fill in |
+| Something like GoodNotes or Drawboard PDF for a Windows laptop or tablet | Pen pressure, lined, grid and dotted paper, shapes that turn neat, and search in your handwriting |
+| One app for PDFs and Obsidian notes | Your vault opens as it is, with the note beside the PDF and links back to the exact words |
+| To record a lecture while you take notes | The sound is linked to what you write |
+| To search or copy from a scanned PDF | OCR for English, on your own computer |
+| To change a PDF | Edit its text, move, turn, add and delete pages, and join or split files |
+| To study from a PDF | Your highlights become a quiz, and pages can be read aloud |
+
 ## Good to know
+
+- **It's free.** There is no account and no ads.
 
 - **The everyday tools are here too:** highlights, pens, shapes, text, pictures, comments, voice notes, stamps, a signature, a ruler, equations, tabs, split view, dark pages, and joining or splitting PDFs. The [full guide](docs/GUIDE.md) has all of them.
 - **Nothing is saved until you press Ctrl+S.** There is no autosave and there are no extra copies of your files.

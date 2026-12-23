@@ -39,7 +39,7 @@ Vendors' pages say what they want to sell, and forum posts are single voices. Th
 
 ## What was added in 1.5
 
-Two of the owner's own vaults were opened, all 49 notes in both views, next to Obsidian. A [checklist for leaving Obsidian](https://www.youtube.com/watch?v=ZXKOId3q8Nc) asks four things: does the app open the vault itself and not a copy, does it keep plain `.md` files, do `[[links]]` work, and can Obsidian go on using the folder. Ink PDF already did all four. What was missing came from the notes themselves.
+Two real vaults with 49 notes were opened in both views, next to Obsidian. A [checklist for leaving Obsidian](https://www.youtube.com/watch?v=ZXKOId3q8Nc) asks four things: does the app open the vault itself and not a copy, does it keep plain `.md` files, do `[[links]]` work, and can Obsidian go on using the folder. Ink PDF already did all four. What was missing came from the notes themselves.
 
 | From | What they do | Ink PDF 1.5 |
 |---|---|---|

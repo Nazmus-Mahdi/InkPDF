@@ -3,3 +3,11 @@ dist/
 release/
 test-output/
 *.log
+
+# Never in a public repository: keys, passwords, certificates, local settings
+.env*
+*.pem
+*.key
+*.pfx
+*.p12
+.claude/settings.local.json

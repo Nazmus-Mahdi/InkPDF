@@ -5,7 +5,7 @@ The owner tests on their Windows PC first, then asks Claude Code on that PC to "
 ## Needs (once per PC)
 
 - Git, and Node.js 22 or later (`node -v`).
-- GitHub CLI (`gh --version`), signed in to an account that can push to `Nazmus-Mahdi/duet-pdfink` (`gh auth status`; if not, `gh auth login`).
+- GitHub CLI (`gh --version`), signed in to an account that can push to `Nazmus-Mahdi/InkPDF` (`gh auth status`; if not, `gh auth login`).
 
 ## Steps
 
@@ -18,7 +18,7 @@ The owner tests on their Windows PC first, then asks Claude Code on that PC to "
 2. Read the version and check it isn't released yet:
    ```powershell
    $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
-   gh release view "v$v" --repo Nazmus-Mahdi/duet-pdfink   # must fail with "release not found"
+   gh release view "v$v" --repo Nazmus-Mahdi/InkPDF   # must fail with "release not found"
    Test-Path "docs\release-notes\$v.md"                    # must be True
    ```
 3. Install and check:
@@ -36,9 +36,9 @@ The owner tests on their Windows PC first, then asks Claude Code on that PC to "
    ```
 5. Publish the release, tagged `v<version>` on `main`, named `Ink PDF <version>`, with the installer attached and the notes from `docs/release-notes/<version>.md`:
    ```powershell
-   gh release create "v$v" "release\Ink-PDF-Setup-$v.exe" --repo Nazmus-Mahdi/duet-pdfink --target main --title "Ink PDF $v" --notes-file "docs\release-notes\$v.md" --latest
+   gh release create "v$v" "release\Ink-PDF-Setup-$v.exe" --repo Nazmus-Mahdi/InkPDF --target main --title "Ink PDF $v" --notes-file "docs\release-notes\$v.md" --latest
    ```
-6. Check it: `gh release view "v$v" --repo Nazmus-Mahdi/duet-pdfink` lists `Ink-PDF-Setup-<version>.exe`, and the release page shows the notes.
+6. Check it: `gh release view "v$v" --repo Nazmus-Mahdi/InkPDF` lists `Ink-PDF-Setup-<version>.exe`, and the release page shows the notes.
 
 If a step fails, stop and say which one; don't change the version or the code to make it pass.
 

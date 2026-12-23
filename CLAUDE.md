@@ -6,6 +6,10 @@ Windows PDF reader (Electron) with annotation tools in a hover rail. See README.
 
 When the owner asks to release, make the exe, or publish a version: follow `docs/RELEASING.md` exactly (pull `main`, `npm ci`, typecheck and unit tests, `npm run dist`, then `gh release create v<version>` with `release\Ink-PDF-Setup-<version>.exe` and `docs/release-notes/<version>.md`). The version comes from `package.json` (now 1.5.0). Releases are tagged `vX.Y.Z` on `main`, named `Ink PDF X.Y.Z`, with only the installer attached.
 
+## The repository is public
+
+It is `Nazmus-Mahdi/InkPDF` (called `duet-pdfink` before; old links still lead here). Never commit keys, private paths, e-mail addresses, or the owner's own PDFs and notes: samples only. GitHub's search reads the name, description and topics, not the README, so when a big feature arrives, look at the description (350 characters) and the 20 topics too. The README's first line and the table “What people use it for” are for people and AI tools that look for an app like this: keep them true and plain.
+
 ## Commands
 
 | Command | Use |
