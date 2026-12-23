@@ -298,6 +298,34 @@ check('a note with Windows line ends keeps them when saved', await waitFor(() =>
   check('Clear formatting removes bold, highlight, colour and size', await waitFor(() => { const t = read(fmt) ?? ''; return t.includes('bold italic') && !t.includes('**') && !t.includes('==') && !t.includes('<span'); }), JSON.stringify(read(fmt)));
 }
 
+// ---------------------------------------------------------------- Ctrl+V a copied picture (a screenshot)
+{
+  const fmt = path.join(vault, 'Formatting.md');
+  const pics = () => fs.readdirSync(vault).filter(f => /^Pasted image .*\.png$/.test(f));
+  const before = pics();
+  // Put a real picture on the system clipboard, as a screenshot tool does.
+  await r.app.evaluate(async ({ clipboard, ClipboardItem, nativeImage }, icon) => {
+    const png = new Uint8Array(nativeImage.createFromPath(icon).resize({ width: 64 }).toPNG());
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) })]);
+  }, path.join(root, 'build', 'icon.png'));
+  await w.locator('.nv-editor .cm-content').click();
+  await w.keyboard.press('Control+End');
+  await w.keyboard.press('Enter');
+  await w.keyboard.press('Control+v');
+  await waitFor(() => pics().length > before.length);
+  await w.keyboard.press('Control+s');
+  await w.waitForTimeout(500);
+  const added = pics().filter(f => !before.includes(f));
+  const text = read(fmt) ?? '';
+  const bytes = added[0] ? fs.readFileSync(path.join(vault, added[0])) : Buffer.alloc(0);
+  const isPng = bytes.length > 8 && bytes.subarray(1, 4).toString() === 'PNG';
+  check('Ctrl+V of a copied picture saves it next to the note and adds ![[...]] (as Obsidian does)', added.length === 1 && isPng && text.endsWith(`![[${added[0]}]]`), JSON.stringify({ added, isPng, tail: text.slice(-60) }));
+  await w.evaluate(() => document.activeElement?.blur());
+  await w.waitForTimeout(300);
+  const shown = await w.evaluate(() => document.querySelectorAll('.nv-editor .md-embed img').length);
+  check('the pasted picture shows in the note', shown >= 2, String(shown));
+}
+
 // ---------------------------------------------------------------- leaving a note with unsaved changes asks first
 const dialogTitle = () => w.evaluate(() => document.querySelector('dialog[open] h2')?.textContent ?? '');
 await w.locator('.nv-row', { hasText: 'Start here' }).click();
