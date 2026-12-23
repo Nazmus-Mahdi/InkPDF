@@ -4,7 +4,7 @@ Windows PDF reader (Electron) with annotation tools in a hover rail. See README.
 
 ## Releasing
 
-When the owner asks to release, make the exe, or publish a version: follow `docs/RELEASING.md` exactly (pull `main`, `npm ci`, typecheck and unit tests, `npm run dist`, then `gh release create v<version>` with `release\Ink-PDF-Setup-<version>.exe` and `docs/release-notes/<version>.md`). The version comes from `package.json` (now 1.2.0). Releases are tagged `vX.Y.Z` on `main`, named `Ink PDF X.Y.Z`, with only the installer attached.
+When the owner asks to release, make the exe, or publish a version: follow `docs/RELEASING.md` exactly (pull `main`, `npm ci`, typecheck and unit tests, `npm run dist`, then `gh release create v<version>` with `release\Ink-PDF-Setup-<version>.exe` and `docs/release-notes/<version>.md`). The version comes from `package.json` (now 1.3.0). Releases are tagged `vX.Y.Z` on `main`, named `Ink PDF X.Y.Z`, with only the installer attached.
 
 ## Commands
 
@@ -13,7 +13,7 @@ When the owner asks to release, make the exe, or publish a version: follow `docs
 | `npm install` then `node node_modules/electron/install.js` | Setup (npm may block Electron's postinstall) |
 | `npm run typecheck` | Must be clean before finishing |
 | `npm run build` | esbuild bundle to `dist/` |
-| `npm test` | Real-app end-to-end tests: `tools/e2e.mjs` (314 checks), then `tools/e2e2.mjs` (features added in 1.1, and split view reached by menu/button), then `tools/e2e3.mjs` (notes mode and the start screen; `node tools/e2e2.mjs refs` runs one section), then `tools/e2e4.mjs` (web clips). Run after every change |
+| `npm test` | Real-app end-to-end tests: `tools/e2e.mjs` (314 checks), then `tools/e2e2.mjs` (features added in 1.1, and split view reached by menu/button), then `tools/e2e3.mjs` (notes mode and the start screen; `node tools/e2e2.mjs refs` runs one section), then `tools/e2e4.mjs` (web clips), then `tools/e2e5.mjs` (notes features of 1.3; `node tools/e2e5.mjs drawing` runs one section). Run after every change |
 | `npm run test:unit` | Fast checks without the app: atomic save, clean copy, notes model, web clips |
 | `npm run dist` | NSIS installer `release/Ink-PDF-Setup-<version>.exe` (never publishes by itself; see Releasing) |
 | `node tools/check-dpi.mjs <file.pdf>` | Prints resolution of saved image stamps |
@@ -57,6 +57,7 @@ On Linux, run the e2e test as `xvfb-run -a npm test` (Edge screenshots are skipp
 - No autosave for notes either (owner's wish): a note is written only by `NotesView.save()` (Ctrl+S, the Save button above the note, or Save in the question). `confirmLeave()` asks Save / Don't save / Cancel before the open note goes away (another note, a new or missing-link note, another vault, closing the window); `App.syncWindow` reports an unsaved note as dirty so main asks before closing. Leaving notes for the PDFs keeps the unsaved text as it is. A rename rewrites links in the file and in the unsaved text, which stays unsaved.
 - Renaming or moving a note rewrites links to it in every note (`relink`, like Obsidian's "Automatically update internal links").
 - PDF links: `[[paper.pdf#page=3]]` (inside the vault) or `[name](file:///…/paper.pdf#page=3)` (outside) open the PDF side at that page (`App.openPdfAt`). Ctrl+Shift+L in a note inserts a link to the page of the PDF being read (`App.activePdf`).
+- Handwriting in a note: `vault/drawing.ts` (model, unit-tested) and `drawingPad.ts` (the box). A drawing is an ordinary `.svg` next to the note, embedded with `![[Drawing ….svg]]`, so Obsidian shows it; the strokes are JSON in its `<metadata id="ink-pdf-drawing">`, which is how `NotesView.drawing()` tells it from other `.svg` files. `NotesView.drawings` holds the open note's drawings; a new or changed one makes the note "Not saved" and is written only by `save()` (no autosave). One removed from the text isn't written.
 - Web clips: `clipper/` is a Chrome extension (plain JS, no build; the owner loads it unpacked, no Web Store). `page.js` runs in the tab with `vendor/defuddle.js` (unchanged npm `defuddle` `dist/index.full.js`; new version → update `vendor/LICENSES.md`), `note.js` writes the note, `popup.js` puts it on the clipboard and opens `inkpdf://clip?name=…&hash=<sha256 of the note>`. Main (`src/main/clip.ts`, `takeClip` in `main.ts`, `saveClip` in `vault.ts`) saves only when the clipboard matches the hash (any web page can open an `inkpdf:` link), always as a new file in `clippings` of the most recent notes folder, never raises a window (owner's wish: save quietly), sends `vault:changed` so open windows list it, and quits when it was started only for the clip. Problems show as a Windows notification. The packaged app registers the link at start (`registerClipLinks`), so Ink PDF must have run once; a source copy registers only with `INK_PDF_CLIP_LINKS` (CI).
 - The start screen offers Open PDF, Create PDF, Open notes, Create notes, and lists recent notes folders above recent PDFs.
 

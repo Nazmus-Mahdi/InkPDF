@@ -116,6 +116,9 @@ import {
   Play,
   Pause,
   CircleStop,
+  Brush,
+  AlignJustify,
+  Grid3x3,
 } from 'lucide';
 
 const ICONS: Record<string, IconNode> = {
@@ -235,6 +238,9 @@ const ICONS: Record<string, IconNode> = {
   play: Play,
   pause: Pause,
   stop: CircleStop,
+  brush: Brush,
+  paperLines: AlignJustify,
+  paperGrid: Grid3x3,
 };
 
 export function icon(name: string, size = 16): SVGElement {

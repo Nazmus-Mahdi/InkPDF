@@ -11,6 +11,8 @@ import { search, searchKeymap, highlightSelectionMatches } from '@codemirror/sea
 import { tags as t } from '@lezer/highlight';
 import type { MarkdownConfig } from '@lezer/markdown';
 import { cleanStyle } from './format';
+import type { DrawingDoc } from './drawing';
+import { DrawingPad } from './drawingPad';
 
 /** YAML front matter (--- … --- at the very top) is one block, so its closing --- isn't read as a heading underline. */
 const frontMatter: MarkdownConfig = {
@@ -44,7 +46,9 @@ export interface EditorHost {
   linkTargets(): { insert: string; label: string; detail: string }[];
   /** A blob URL for a picture embed, or null. */
   imageUrl(target: string): Promise<string | null>;
-  /** The text changed (the host saves it a moment later). */
+  /** The drawing behind an .svg embed, or null when it's an ordinary picture. */
+  drawing(target: string): Promise<DrawingDoc | null>;
+  /** The text changed. */
   changed(text: string): void;
   /** A picture was pasted; returns the text to insert (an embed), or null. */
   pasteImage(file: File): Promise<string | null>;
@@ -122,19 +126,42 @@ class LinkChip extends WidgetType {
 class Picture extends WidgetType {
   constructor(readonly target: string, readonly host: EditorHost) { super(); }
   eq(o: Picture) { return o.target === this.target; }
-  toDOM() {
+  toDOM(view: EditorView) {
     const wrap = document.createElement('span');
     wrap.className = 'md-embed';
-    const img = document.createElement('img');
-    img.alt = this.target;
-    void this.host.imageUrl(this.target).then(u => {
-      if (u) img.src = u;
-      else wrap.textContent = `Can't find ${this.target}`;
+    const picture = () => {
+      const img = document.createElement('img');
+      img.alt = this.target;
+      img.addEventListener('load', () => view.requestMeasure());
+      void this.host.imageUrl(this.target).then(u => {
+        if (u) img.src = u;
+        else wrap.textContent = `Can't find ${this.target}`;
+      });
+      wrap.append(img);
+    };
+    if (!/\.svg$/i.test(this.target)) picture();
+    else void this.host.drawing(this.target).then(doc => {
+      if (!doc) return picture();
+      if (pads.get(wrap) === null) return; // gone before the file was read
+      wrap.classList.add('drawing');
+      const pad = new DrawingPad(doc, { resized: () => view.requestMeasure(), done: () => view.focus() });
+      pads.set(wrap, pad);
+      wrap.append(pad.el);
+      view.requestMeasure();
     });
-    wrap.append(img);
     return wrap;
   }
+  destroy(dom: HTMLElement) {
+    pads.get(dom)?.destroy();
+    pads.set(dom, null);
+  }
+  ignoreEvent(e: Event) {
+    // The box handles its own pointer and keys.
+    return !!(e.target as HTMLElement).closest?.('.dp');
+  }
 }
+/** The drawing box inside each embed (null once the embed is gone). */
+const pads = new WeakMap<HTMLElement, DrawingPad | null>();
 
 const WIKI = /(!?)\[\[([^\[\]\n|#]*)(?:#([^\[\]\n|]*))?(?:\|([^\[\]\n]*))?\]\]/g;
 const TAG = /(^|[\s(,;])(#[\p{L}\p{N}_\-/]*[\p{L}_\-/][\p{L}\p{N}_\-/]*)/gu;
