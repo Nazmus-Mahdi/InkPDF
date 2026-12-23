@@ -578,5 +578,172 @@ if (want('stamps')) {
   await quit(r);
 }
 
+// ---------------------------------------------------------------- new in 1.3
+
+// 12. Editing the PDF's own text.
+if (want('edit-text')) {
+  const r = await launch(copy('Monsoon flood mapping'));
+  const w = r.win;
+  await toastOff(w);
+  await w.keyboard.press('Control+Shift+E');
+  await w.waitForSelector('.et-line');
+  const line = w.locator('.et-line[aria-label*="Nash–Sutcliffe"]').first();
+  await line.click();
+  const v = await w.locator('.et-input').inputValue();
+  await w.locator('.et-input').fill(v.replace('0.87', '0.91'));
+  await w.keyboard.press('Home');
+  for (let i = 0; i < v.indexOf('0.87') + 4; i++) await w.keyboard.press('ArrowRight');
+  for (let i = 0; i < 4; i++) await w.keyboard.press('Shift+ArrowLeft');
+  await w.waitForTimeout(300);
+  await shot(w, 'edit-text', { x: 100, y: 0, width: W - 200, height: 640 });
+  await quit(r);
+}
+
+/** Starts the app on a demo notes folder. */
+async function launchNotes(name, open) {
+  const v = path.join(work, name, 'Thesis notes');
+  const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(v, rel)), { recursive: true }); fs.writeFileSync(path.join(v, rel), text); };
+  put('Hydrology/Frequency analysis.md', '# Frequency analysis\n\nAnnual maxima, then a GEV fit per station. See [[Research plan]].\n');
+  put('Hydrology/Rainfall stations.md', '# Rainfall stations\n\n35 stations, 1981 to 2023.\n');
+  put('Field work/Survey day.md', '## Survey at the haor\n\nWater depth at each site, measured from the boat.\n\n| Site | Depth (m) | Time |\n| --- | ---: | --- |\n| Itna | 4.2 | 9:10 |\n| Mithamain | 3.8 | 10:25 |\n| Nikli | 5.1 | 12:05 |\n| Austagram | 4.6 | 13:40 |\n\nNext: compare with the satellite map. #todo\n');
+  put('Lectures/Week 3.md', '## Week 3: flow in a channel\n\nThe flow is the speed times the area of the water:\n\n');
+  put('Lectures/Week 4.md', '## Week 4: Manning\n\nRoughness changes the speed.\n');
+  put('Research plan.md', '---\ntags: [thesis]\n---\nGoal: map **extreme rainfall** across Bangladesh. #thesis\n\n## Data\n- Daily rainfall from [[Rainfall stations]]\n- Method in [[Frequency analysis]]\n\n## This week\n- [x] Clean the station records\n- [ ] Fit GEV at each station #todo\n- [ ] Draw the maps\n');
+  put('Reading notes.md', '## Monsoon flood mapping\n\nThey map flood extent along a 60 km reach, with a model and satellite water masks.\n\n- Calibrated 2015 to 2020, tested on the **2022 flood**\n- ==Nash–Sutcliffe 0.87==\n- [ ] Check their roughness values\n');
+  put('Ideas.md', 'Try two storm types.\n');
+  put('.ink-pdf.json', JSON.stringify({ looks: { Hydrology: { icon: 'waves', color: '#1c7ed6' }, 'Field work': { icon: 'map', color: '#2f9e44' }, Lectures: { icon: 'study', color: '#7048e8' }, 'Ideas.md': { icon: 'idea', color: '#e6a700' }, 'Research plan.md': { icon: 'star', color: '#e03131' } } }));
+  const file = open ? copy(open) : null;
+  const app = await electron.launch({ executablePath: createRequire(import.meta.url)('electron'), args: [path.join(root, 'dist', 'main.js'), ...(file ? [file] : [])], env: { ...process.env, INK_PDF_USER_DATA: path.join(work, name, 'ud') } });
+  current = { app };
+  const w = await app.firstWindow();
+  await app.evaluate(({ BrowserWindow }, [cw, ch]) => { const x = BrowserWindow.getAllWindows()[0]; if (x.isMaximized()) x.unmaximize(); x.setContentSize(cw, ch); }, [W, H]);
+  await w.setViewportSize({ width: W, height: H });
+  await w.waitForFunction(f => window.__app && (!f || window.__app.doc), !!file, { timeout: 45000 });
+  await w.addStyleTag({ content: ':root { --font: "Inter", sans-serif !important; --font-display: "Inter Display", "Inter", sans-serif !important; }' });
+  await app.evaluate(({ dialog }, d) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [d] }); }, v);
+  await w.waitForTimeout(700);
+  if (!file) {
+    await w.locator('.start-opt', { hasText: 'Open notes' }).click();
+    await w.waitForSelector('.nv-row', { timeout: 10000 });
+  }
+  return { app, win: w, vault: v };
+}
+const openRow = async (w, folder, name) => {
+  if (folder) await w.locator('.nv-row.folder', { hasText: folder }).click();
+  await w.locator('.nv-row', { hasText: name }).first().click();
+  await w.waitForTimeout(500);
+};
+
+// 13. Handwriting inside a note.
+if (want('note-handwriting')) {
+  const r = await launchNotes('hand');
+  const w = r.win;
+  await openRow(w, 'Lectures', 'Week 3');
+  await w.locator('.nv-editor .cm-content').click();
+  await w.keyboard.press('Control+End');
+  await w.locator('.nv-format button[title^="Handwriting"]').click();
+  await w.waitForSelector('.dp.editing');
+  const b = await w.locator('.dp-sheet').boundingBox();
+  await w.locator('.dp-color[title="Blue pen"]').click();
+  const at = (x, y) => [b.x + x, b.y + y];
+  await stroke(w, curve([at(50, 90), at(70, 150), at(105, 185), at(190, 190), at(230, 160), at(255, 88)], 6), 1);
+  await stroke(w, curve([at(62, 122), at(110, 116), at(160, 124), at(242, 118)], 5), 1);
+  await stroke(w, curve([at(300, 150), at(350, 151), at(395, 150)], 4), 1);
+  await stroke(w, curve([at(380, 138), at(396, 150), at(381, 163)], 3), 1);
+  await writeWord(w, 'AREA', b.x + 105, b.y + 138, 22);
+  await w.locator('.dp-color[title="Red pen"]').click();
+  await writeWord(w, 'FLOW', b.x + 425, b.y + 136, 30);
+  await w.locator('.dp-bar button[title="Highlighter"]').click();
+  await stroke(w, curve([at(420, 152), at(480, 153), at(545, 151)], 5), 1);
+  await w.waitForTimeout(300);
+  await shot(w, 'note-handwriting', { x: 0, y: 0, width: 1010, height: 640 });
+  await quit(r);
+}
+
+// 14. A note beside the PDF.
+if (want('note-beside-pdf')) {
+  const r = await launchNotes('beside', 'Monsoon flood mapping');
+  const w = r.win;
+  await toastOff(w);
+  await w.locator('.split-btn').click();
+  await w.locator('.split-pick-row.note').click();
+  await w.waitForSelector('.qs-row');
+  await w.locator('.qs-row', { hasText: 'Reading notes' }).click();
+  await w.waitForSelector('.split-half.has-note .cm-content');
+  await w.evaluate(() => window.__app.view.setScale('page-width'));
+  await w.waitForTimeout(900);
+  await w.locator('.split-note .cm-content').click();
+  await w.keyboard.press('Control+End');
+  await w.keyboard.type('Good summary: ');
+  await w.keyboard.press('Control+Shift+l');
+  await w.keyboard.press('Enter');
+  await w.waitForTimeout(400);
+  await shot(w, 'note-beside-pdf');
+  await quit(r);
+}
+
+// 15. Tables, and the word count in the corner.
+if (want('note-table')) {
+  const r = await launchNotes('table');
+  const w = r.win;
+  await openRow(w, 'Field work', 'Survey day');
+  // Typing in the table lines its columns up.
+  await w.locator('.md-tablewidget td', { hasText: 'Nikli' }).click();
+  await w.keyboard.type(' Sadar');
+  await w.waitForTimeout(200);
+  await w.locator('.nv-format button[title="Table"]').click();
+  await w.waitForTimeout(300);
+  await shot(w, 'note-table', { x: 0, y: 0, width: 1010, height: 640 });
+  await w.keyboard.press('Escape');
+  await w.locator('.cm-line', { hasText: 'Water depth at each site' }).click();
+  await w.keyboard.press('Home');
+  await w.keyboard.press('Shift+End');
+  await w.waitForTimeout(500);
+  const c = await w.locator('.nv-count-words').boundingBox();
+  await shot(w, 'note-words', { x: Math.max(0, c.x + c.width - 760), y: 60, width: 800, height: Math.min(H - 60, c.y + c.height - 48) });
+  await quit(r);
+}
+
+// 16. Merge and split.
+if (want('note-merge')) {
+  const r = await launchNotes('merge');
+  const w = r.win;
+  await openRow(w, 'Lectures', 'Week 4');
+  await w.locator('.nv-head button[title="More"]').click();
+  await w.locator('.menu .item', { hasText: 'Merge into another note' }).hover();
+  await w.waitForTimeout(300);
+  await shot(w, 'note-merge', { x: 0, y: 0, width: W, height: 640 });
+  await quit(r);
+}
+
+// 17. Folder icons and colours.
+if (want('note-icons')) {
+  const r = await launchNotes('icons');
+  const w = r.win;
+  await openRow(w, '', 'Research plan');
+  await w.locator('.nv-row.folder', { hasText: 'Hydrology' }).click();
+  await w.locator('.nv-row.folder', { hasText: 'Lectures' }).click({ button: 'right' });
+  await w.locator('.menu .item', { hasText: 'Icon and colour' }).click();
+  await w.waitForTimeout(400);
+  await shot(w, 'note-icons', { x: 0, y: 0, width: 900, height: 640 });
+  await quit(r);
+}
+
+// 18. A note saved as a PDF.
+if (want('note-pdf')) {
+  const r = await launchNotes('pdf');
+  const w = r.win;
+  await openRow(w, 'Field work', 'Survey day');
+  const target = path.join(work, 'Survey day.pdf');
+  await r.app.evaluate(({ dialog }, t) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: t }); }, target);
+  await w.locator('.nv-head button[title="More"]').click();
+  await w.locator('.menu .item', { hasText: 'Export as PDF' }).click();
+  await w.locator('#toast button').click({ timeout: 20000 });
+  await w.waitForFunction(() => window.__app.view?.pageCount > 0 && window.__app.doc?.name.startsWith('Survey day'), null, { timeout: 20000 });
+  await w.waitForTimeout(1500);
+  await shot(w, 'note-pdf', { x: 0, y: 0, width: W, height: 640 });
+  await quit(r);
+}
+
 fs.rmSync(work, { recursive: true, force: true });
 console.log('done');

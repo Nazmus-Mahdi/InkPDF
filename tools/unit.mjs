@@ -180,6 +180,78 @@ const load = async (...parts) => {
   check('icons follow a renamed folder and its notes, and go when it is deleted', JSON.stringify(Object.keys(L.moveLooks(looks, 'a', 'x/b'))) === '["x/b","x/b/n.md","ab"]' && JSON.stringify(Object.keys(L.dropLooks(looks, 'a'))) === '["ab"]');
 }
 
+// Editing the PDF's own text (src/renderer/pdf/textEdit.ts). The letters are read back with pdf.js, which shares no code with it.
+{
+  const out = path.join(work, 'textEdit.mjs');
+  await esbuild.build({
+    stdin: { contents: "export * from './src/renderer/pdf/textEdit'; export * as lib from '@cantoo/pdf-lib';", resolveDir: root, loader: 'ts' },
+    outfile: out, bundle: true, platform: 'node', format: 'esm', logLevel: 'error',
+    banner: { js: "import { createRequire as _req } from 'node:module'; const require = _req(import.meta.url);" },
+  });
+  const X = await import(pathToFileURL(out).href);
+  const pdfjs = await import(pathToFileURL(path.join(root, 'node_modules', 'pdfjs-dist', 'legacy', 'build', 'pdf.mjs')).href);
+  const { PDFDocument, PDFName } = X.lib;
+  const fixture = n => new Uint8Array(fs.readFileSync(path.join(root, 'tools', 'fixtures', n)));
+  const open = b => PDFDocument.load(b, { updateMetadata: false });
+  /** Every text piece of a page with its place, as pdf.js sees it. */
+  const seen = async (bytes, page = 1) => {
+    const d = await pdfjs.getDocument({ data: bytes.slice(), verbosity: 0, standardFontDataUrl: path.join(root, 'node_modules', 'pdfjs-dist', 'standard_fonts') + '/' }).promise;
+    const items = (await (await d.getPage(page)).getTextContent()).items.filter(x => x.str.trim());
+    await d.loadingTask.destroy();
+    return { text: items.map(x => x.str).join(' ').replace(/\s+/g, ' ').normalize('NFKC'), at: items.map(x => `${x.str}@${x.transform[4].toFixed(1)},${x.transform[5].toFixed(1)}`) };
+  };
+  const line = (doc, page, start) => X.readPage(doc, page).lines.find(l => l.text.startsWith(start));
+  const change = (doc, page, start, fn) => { const l = line(doc, page, start); return X.changeLine(doc, page, l.index, l.text, fn(l.text)); };
+  const save = doc => doc.save({ useObjectStreams: false, updateFieldAppearances: false });
+  const why = fn => { try { fn(); return ''; } catch (e) { return `${e.reason}:${e.detail}`; } };
+
+  const word = fixture('edit-word.pdf'), plain = fixture('edit-plain.pdf');
+  const was = await seen(word);
+  {
+    const doc = await open(word), end = line(doc, 0, 'hills to the sea').u1;
+    const r = change(doc, 0, 'hills to the sea', t => t.replace('hills', 'mountains').replace(' the flow', ' flow'));
+    const got = await seen(await save(doc)), l = line(doc, 0, 'mountains');
+    const others = a => a.filter(x => !/,637\.\d$/.test(x)).join('|');
+    check('a line of a Word-like PDF is rewritten with the PDF’s own letters', r.otherFont === '' && !r.tooLong && got.text.includes('mountains to the sea. In the dry season flow is small') && !got.text.includes('hills to the sea. In the dry season flow'), JSON.stringify(r) + got.text.slice(0, 400));
+    check('nothing else on the page moves, and the straight right edge stays', others(got.at) === others(was.at) && Math.abs(l.u1 - end) < 0.1, String(l.u1));
+  }
+  {
+    const doc = await open(word);
+    const r = change(doc, 0, 'Bold start', t => t.replace('normal', 'QUIZ'));
+    const got = await seen(await save(doc));
+    check('letters the PDF’s font lacks come from a similar font', r.otherFont === 'QUIZ' && got.text.includes('then QUIZ text, then italic words'), JSON.stringify(r) + got.text);
+    const before = await save(doc);
+    check('Bangla lines and letters no font has are refused, and the page stays as it was', line(doc, 0, 'বাংলা').problem === 'letters' && why(() => change(doc, 0, 'Rahim', () => 'রহিম')).startsWith('script') && why(() => change(doc, 0, 'Rahim', t => t + ' 水')) === 'missing:水' && Buffer.compare(Buffer.from(before), Buffer.from(await save(doc))) === 0);
+    const l = line(doc, 0, 'Rahim');
+    check('a line that is no longer the same is not touched', why(() => X.changeLine(doc, 0, l.index, 'Karim', 'x')) === 'changed:');
+    X.changeLine(doc, 0, l.index, l.text, '');
+    check('an emptied line is gone', !(await seen(await save(doc))).text.includes('Rahim') && !line(doc, 0, 'Rahim'));
+  }
+  {
+    const doc = await open(plain);
+    change(doc, 0, 'Monthly', () => 'Weekly river report');
+    change(doc, 0, 'Turned', t => t.replace('label', 'words here'));
+    change(doc, 0, '410 mm', () => '9 mm');
+    const bytes = await save(doc), one = await seen(bytes), two = await seen(bytes, 2);
+    check('a heading shared by two pages changes only on the page being edited', one.text.includes('Weekly river report') && !one.text.includes('Monthly') && two.text.includes('Monthly river report'), two.text);
+    check('turned text and table cells are edited in place', one.at.some(x => x.startsWith('Turned words here@500.0,300.0')) && one.at.some(x => x.startsWith('9 mm@182.0')) && one.at.some(x => x.startsWith('1530@292.0')), one.at.join('|'));
+    const r = change(doc, 0, 'near the banks.', t => t.replace('carries', 'slowly and always carries'));
+    check('a line that outgrows its space is reported', r.tooLong);
+  }
+  {
+    // As LaTeX writes: gaps instead of spaces, kerning, a joined "fi", and only the letters the page uses.
+    const doc = await PDFDocument.create(), page = doc.addPage([300, 200]), ctx = doc.context;
+    const widths = Array(256).fill(500);
+    const font = ctx.register(ctx.obj({ Type: 'Font', Subtype: 'Type1', BaseFont: 'ABCDEF+CMR10', FirstChar: 0, LastChar: 255, Widths: widths, Encoding: { Type: 'Encoding', Differences: [12, 'fi'] }, FontDescriptor: ctx.register(ctx.obj({ Type: 'FontDescriptor', FontName: 'ABCDEF+CMR10', Flags: 4, FontFile3: ctx.register(ctx.stream('x', { Subtype: 'Type1C' })) })) }));
+    page.node.set(PDFName.of('Resources'), ctx.obj({ Font: { F1: font } }));
+    page.node.set(PDFName.of('Contents'), ctx.register(ctx.stream('BT /F1 10 Tf 20 100 Td [(The)-333(\\014rst)-333(v)27(alue)-333(is)-333(here)]TJ 0 -14 Td [(second)-333(line)]TJ ET')));
+    const l = line(doc, 0, 'The');
+    const r = change(doc, 0, 'The', t => t.replace('value is', 'fire truth is'));
+    const after = X.readPage(doc, 0), codes = after.shows[0].glyphs.map(g => g.code.code);
+    check('LaTeX text: gaps read as spaces and joined letters are used again', l.text === 'The first value is here' && r.otherFont === '' && after.lines[0].text === 'The first fire truth is here' && codes.filter(c => c === 12).length === 2 && after.lines[1].text === 'second line' && Math.abs(after.lines[1].y - 86) < 0.01, JSON.stringify([l.text, r, after.lines.map(x => x.text)]));
+  }
+}
+
 fs.rmSync(work, { recursive: true, force: true });
 const failed = results.filter(r => !r).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);
