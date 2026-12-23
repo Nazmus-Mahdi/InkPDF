@@ -2226,6 +2226,8 @@ await app.close();
   await sw.keyboard.press('Escape');
   await sw.keyboard.press('Escape');
   await sw.keyboard.press('Control+\\');
+  // The right half waits for a pick (1.2.0): this PDF or another open one.
+  await sw.locator('.split-pick-row', { hasText: 'This PDF' }).click();
   await sw.waitForSelector('.split-view .pdfViewer .page canvas', { timeout: 15000 });
   await sw.waitForTimeout(800);
   const right = () => sw.evaluate(() => {

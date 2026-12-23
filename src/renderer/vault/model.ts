@@ -34,6 +34,9 @@ function codeRanges(text: string): [number, number][] {
   const out: [number, number][] = [];
   const fence = /^(\s*)(```+|~~~+)[^\n]*\n[\s\S]*?(?:^\1\2[^\n]*$|$(?![\s\S]))/gm;
   for (let m; (m = fence.exec(text)); ) out.push([m.index, m.index + m[0].length]);
+  // Inline HTML tags (a colour like <span style="color: #e03131"> is not a tag).
+  const html = /<\/?[a-z][^<>\n]*>/gi;
+  for (let m; (m = html.exec(text)); ) out.push([m.index, m.index + m[0].length]);
   const inline = /`[^`\n]+`/g;
   for (let m; (m = inline.exec(text)); ) if (!out.some(([a, b]) => m!.index >= a && m!.index < b)) out.push([m.index, m.index + m[0].length]);
   return out;

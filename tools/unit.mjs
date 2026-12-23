@@ -66,6 +66,7 @@ const M = await import(pathToFileURL(mm).href);
   const links = M.parseLinks('See [[A]], [[B#Part|bee]], ![[fig 1.png]], [md](Research/Flood%20maps.md#Method), [web](https://x.org) and `[[not]]`.');
   check('wiki links, embeds and markdown links are found; web links and code are not', JSON.stringify(links.map(l => [l.target, l.sub, l.alias, l.embed])) === JSON.stringify([['A', '', '', false], ['B', 'Part', 'bee', false], ['fig 1.png', '', '', true], ['Research/Flood maps.md', 'Method', 'md', false]]), JSON.stringify(links.map(l => l.target)));
   const tags = M.parseTags('---\ntags: [flood, gis]\n---\n# Heading\nText #reading and #flood/depth, not#this, `#code` [[a#b]] 2024 #2024 #x1');
+  check('a colour inside the toolbar\'s HTML is not a tag', JSON.stringify(M.parseTags('<span style="color: #e03131">red</span> and #real')) === JSON.stringify(['real']));
   check('tags come from text and front matter, not headings, code or numbers', JSON.stringify(tags.sort()) === JSON.stringify(['flood', 'flood/depth', 'gis', 'reading', 'x1']), JSON.stringify(tags));
   const notes = [M.makeNote('/v/a.md', 'a.md', 'Links to [[b]] and talks about Flood.\n#gis'), M.makeNote('/v/b.md', 'b.md', '# B\nNothing here'), M.makeNote('/v/c.md', 'c.md', 'Also [[b|see b]]')];
   const bl = M.backlinks('b.md', notes, ['a.md', 'b.md', 'c.md']);
@@ -95,6 +96,15 @@ const N = await import(pathToFileURL(path.join(root, 'clipper', 'note.js')).href
   check('the app reads the name and knows the note by its hash', clip?.name.startsWith('50% of জল & “rain” 😀') && !/\ufffd/.test(clip.name) && C.isClip(clip, note) && C.isClip(clip, note.replace(/\n/g, '\r\n')) && !C.isClip(clip, note + 'x'), clip?.name.slice(0, 24));
   check('other links are not clips', [null, null, null].every((x, i) => C.parseClipLink(['inkpdf://clip?name=a', 'https://clip/?hash=' + clip.hash, 'inkpdf://open?hash=' + clip.hash][i]) === x));
   check('the link is found among the arguments', C.clipArg(['Ink PDF.exe', '--x', 'inkpdf://clip?a']) === 'inkpdf://clip?a' && C.clipArg(['Ink PDF.exe', 'C:\\a.pdf']) === null);
+}
+
+// Notes toolbar: only safe colour/size HTML gets through (src/renderer/vault/format.ts).
+{
+  const fm = path.join(work, 'format.mjs');
+  await esbuild.build({ entryPoints: [path.join(root, 'src', 'renderer', 'vault', 'format.ts')], outfile: fm, bundle: true, platform: 'node', format: 'esm', logLevel: 'error' });
+  const F = await import(pathToFileURL(fm).href);
+  check('colour and size styles are kept', F.safeTag('<span style="color: #e03131; font-size: 1.3em">x').html === '<span style="color: #e03131; font-size: 1.3em">');
+  check('unsafe styles and attributes are dropped', F.safeTag('<span style="background:url(evil); position: fixed">').html === '<span>' && F.safeTag('<span onclick="x">') === null && F.safeTag('<script>') === null);
 }
 
 fs.rmSync(work, { recursive: true, force: true });

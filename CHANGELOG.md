@@ -4,6 +4,8 @@
 
 New:
 - **Notes, like Obsidian.** Open or create a notes folder from the start screen (or the Notes button). Notes are plain Markdown files, so Obsidian can open the same folder. File tree with folders, live preview editing, [[links]] with suggestions, linked mentions, tags, search across notes, quick switcher (Ctrl+O), reading view, checklists, pasted pictures, today's note, and links that open a PDF at a page. Renaming a note updates links to it. Notes save only when you press Ctrl+S or the Save button; leaving a note with changes asks first.
+- **Notes formatting toolbar**, a small take on Obsidian's Editing Toolbar: headings, bold, italic, strikethrough, highlighter (with colours), text colour, text size, bulleted, numbered and check lists, quote, code, link, picture and clear formatting. It writes Markdown (and the inline HTML Obsidian shows for colour and size), so notes look the same in Obsidian.
+- **Split view lets you choose** what goes in the other half: this PDF or another open one. Pick it in the empty half, click its tab, or change it from the half's header.
 - **Start screen** offers Open PDF, Create PDF, Open notes and Create notes, and lists recent notes folders.
 - **Save web pages as notes.** A Chrome button (the `clipper` folder) saves the page you are reading, or the part you selected, as a Markdown note in the `clippings` folder of your notes. Ink PDF saves it quietly, even when it is closed. How to add it: `clipper/README.md`.
 - Pictures that a note links from the web (https) show in Reading view.

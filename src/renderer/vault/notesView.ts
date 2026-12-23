@@ -9,6 +9,7 @@ import { clear, h, icon } from '../ui/dom';
 import { confirmDialog, promptDialog, showDialog, showMenu, toast, type MenuItem } from '../ui/overlay';
 import { createEditor } from './editor';
 import { renderNote, toggleTask } from './reading';
+import { clearFormatting, HIGHLIGHTS, insert, setHeading, setLinePrefix, SIZES, TEXT_COLORS, wrap, wrapStyle } from './format';
 import { backlinks, fuzzyScore, makeNote, noteName, relink, resolveLink, search, tagCounts, unlinkedMentions, type NoteInfo } from './model';
 
 type VaultEntry = Awaited<ReturnType<typeof window.ink.vault.list>>[number];
@@ -61,7 +62,7 @@ export class NotesView {
     vaultName: HTMLElement; tabs: Record<string, HTMLButtonElement>; panels: Record<string, HTMLElement>;
     main: HTMLElement; crumbs: HTMLElement; title: HTMLInputElement; editorHost: HTMLElement; reading: HTMLElement;
     empty: HTMLElement; doc: HTMLElement; modeBtn: HTMLButtonElement; backBtn: HTMLButtonElement; fwdBtn: HTMLButtonElement;
-    right: HTMLElement; rightBtn: HTMLButtonElement; status: HTMLElement; picture: HTMLElement; saveBtn: HTMLButtonElement;
+    right: HTMLElement; rightBtn: HTMLButtonElement; status: HTMLElement; picture: HTMLElement; saveBtn: HTMLButtonElement; format: HTMLElement;
   };
 
   constructor(private host: NotesHost) {
@@ -140,8 +141,10 @@ export class NotesView {
     ui.status = h('span', { class: 'nv-status', 'aria-live': 'polite' });
     ui.saveBtn = tb('save', 'Save note (Ctrl+S)', () => void this.save(), 'nv-save');
     ui.saveBtn.disabled = true;
+    ui.format = this.buildFormatBar(tb);
     ui.main = h('section', { class: 'nv-main' },
       h('div', { class: 'nv-head' }, ui.backBtn, ui.fwdBtn, ui.crumbs, ui.status, ui.saveBtn, linkPdf, ui.modeBtn, more, ui.rightBtn),
+      ui.format,
       h('div', { class: 'nv-scroll' }, ui.doc, ui.empty),
     );
 
@@ -411,7 +414,96 @@ export class NotesView {
     this.ui.status.classList.toggle('warn', t === 'Not saved');
   }
 
+  /** The formatting toolbar: shown while a note is open for editing. */
+  private syncFormatBar() {
+    this.ui.format.hidden = !this.cur || this.mode !== 'edit';
+  }
+
+  /**
+   * A small formatting toolbar, like Obsidian's Editing Toolbar plugin but only the everyday tools:
+   * headings, bold, italic, strikethrough, highlighter, text colour and size, lists, quote, code,
+   * link, picture, clear formatting. It writes plain Markdown (and the inline HTML Obsidian shows
+   * for colour and size), so the note looks the same in Obsidian.
+   */
+  private buildFormatBar(tb: (name: string, title: string, fn: (e: MouseEvent) => void, cls?: string) => HTMLButtonElement) {
+    const ed = () => this.editor;
+    const sep = () => h('span', { class: 'nf-sep' });
+    const menuBtn = (name: string, title: string, items: () => MenuItem[]) => {
+      const b = tb(name, title, () => showMenu(b, items()), 'nf-menu');
+      b.append(icon('chevronDown', 11));
+      return b;
+    };
+    const heading = menuBtn('fmtHeading', 'Heading', () => [
+      { label: 'Normal text', icon: 'text', action: () => setHeading(ed(), 0) },
+      ...[1, 2, 3, 4].map(n => ({ label: `Heading ${n}`, hint: '#'.repeat(n), action: () => setHeading(ed(), n) })),
+    ]);
+    const swatches = (title: string, list: [string, string][], pick: (v: string | null) => void, noneLabel: string) => (anchor: HTMLElement) => {
+      const pop = h('div', { class: 'nf-pop', role: 'dialog', 'aria-label': title },
+        h('div', { class: 'nf-swatches' }, ...list.map(([name, v]) => h('button', { type: 'button', class: 'nf-swatch', title: name, 'aria-label': name, style: { '--c': v }, onclick: () => { close(); pick(v); } }))),
+        h('button', { type: 'button', class: 'nf-none', onclick: () => { close(); pick(null); } }, noneLabel));
+      const close = () => { pop.remove(); document.removeEventListener('pointerdown', off, true); };
+      pop.addEventListener('mousedown', e => e.preventDefault());
+      const off = (e: Event) => { if (!pop.contains(e.target as Node) && e.target !== anchor) close(); };
+      document.body.append(pop);
+      const r = anchor.getBoundingClientRect();
+      pop.style.left = Math.min(r.left, innerWidth - pop.offsetWidth - 8) + 'px';
+      pop.style.top = r.bottom + 4 + 'px';
+      setTimeout(() => document.addEventListener('pointerdown', off, true));
+    };
+    const highlight = tb('highlighter', 'Highlight (Ctrl+Shift+H)', () => wrap(ed(), '=='), 'nf-hl');
+    const hlColors = tb('chevronDown', 'Highlight colour', e => swatches('Highlight colour', HIGHLIGHTS, v => (v ? wrapStyle(ed(), 'mark', 'background', v) : wrapStyle(ed(), 'mark', 'background', null)), 'No colour')(e.currentTarget as HTMLElement), 'nf-caret');
+    const color = tb('fmtColor', 'Text colour', e => swatches('Text colour', TEXT_COLORS, v => wrapStyle(ed(), 'span', 'color', v), 'Default colour')(e.currentTarget as HTMLElement), 'nf-menu');
+    color.append(icon('chevronDown', 11));
+    const size = menuBtn('fmtSize', 'Text size', () => SIZES.map(([label, v]) => ({ label, action: () => wrapStyle(ed(), 'span', 'font-size', v) })));
+    const bar = h('div', { class: 'nv-format', role: 'toolbar', 'aria-label': 'Formatting' },
+      heading,
+      sep(),
+      tb('fmtBold', 'Bold (Ctrl+B)', () => wrap(ed(), '**')),
+      tb('fmtItalic', 'Italic (Ctrl+I)', () => wrap(ed(), '*')),
+      tb('fmtStrike', 'Strikethrough', () => wrap(ed(), '~~')),
+      h('span', { class: 'nf-group' }, highlight, hlColors),
+      color,
+      size,
+      sep(),
+      tb('fmtList', 'Bulleted list', () => setLinePrefix(ed(), 'bullet')),
+      tb('fmtNumbers', 'Numbered list', () => setLinePrefix(ed(), 'number')),
+      tb('fmtTasks', 'Checklist', () => setLinePrefix(ed(), 'task')),
+      tb('quote', 'Quote', () => setLinePrefix(ed(), 'quote')),
+      tb('fmtCode', 'Code', () => wrap(ed(), '`')),
+      sep(),
+      tb('link', 'Link to a note ([[ ]])', () => this.linkSelection()),
+      tb('fmtImage', 'Insert a picture', () => void this.insertPicture()),
+      tb('fmtClear', 'Clear formatting', () => clearFormatting(ed())),
+    );
+    bar.hidden = true;
+    // Clicking a toolbar button must not take the cursor out of the note.
+    bar.addEventListener('mousedown', e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); });
+    return bar;
+  }
+
+  /** Link button: [[selection]], or [[ ]] with the cursor inside (the note list then opens). */
+  private linkSelection() {
+    const v = this.editor;
+    const r = v.state.selection.main;
+    if (r.empty) {
+      v.dispatch({ changes: { from: r.from, insert: '[[]]' }, selection: { anchor: r.from + 2 } });
+      v.focus();
+      void import('@codemirror/autocomplete').then(m => m.startCompletion(v));
+    } else wrap(v, '[[', ']]');
+  }
+
+  /** Picture button: copies a picture file next to the note and embeds it. */
+  private async insertPicture() {
+    if (!this.cur) return;
+    const img = await window.ink.pickImage();
+    if (!img) return;
+    const ext = (img.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+    const text = await this.pasteImage(new File([img.bytes as BlobPart], 'picture.' + ext, { type: img.type }));
+    if (text) insert(this.editor, text);
+  }
+
   private showDoc(on: boolean) {
+    this.syncFormatBar();
     this.ui.doc.hidden = !on;
     this.ui.empty.hidden = on;
     this.ui.title.hidden = !on;
@@ -426,6 +518,7 @@ export class NotesView {
   }
 
   private showPicture(e: VaultEntry) {
+    this.ui.format.hidden = true;
     this.ui.doc.hidden = false;
     this.ui.empty.hidden = true;
     this.ui.title.hidden = true;
@@ -483,6 +576,7 @@ export class NotesView {
     this.ui.modeBtn.classList.toggle('on', this.mode === 'read');
     this.ui.modeBtn.replaceChildren(icon(this.mode === 'read' ? 'edit' : 'reading', 17));
     this.ui.modeBtn.title = this.mode === 'read' ? 'Edit (Ctrl+E)' : 'Reading view (Ctrl+E)';
+    this.syncFormatBar();
     if (this.cur) {
       this.renderReading();
       this.showDoc(true);
@@ -1115,6 +1209,7 @@ export class NotesView {
     if (ctrl && !e.shiftKey && k === 'n') return run(() => void this.newNote());
     if (ctrl && !e.shiftKey && k === 'o') return run(() => this.quickSwitcher());
     if (ctrl && !e.shiftKey && k === 'e') return run(() => this.toggleMode());
+    if (ctrl && e.shiftKey && k === 'h' && this.cur && this.mode === 'edit') return run(() => wrap(this.editor, '=='));
     if (ctrl && !e.shiftKey && k === 's') return run(() => void this.save());
     if (e.altKey && e.key === 'ArrowLeft') return run(() => void this.go(-1));
     if (e.altKey && e.key === 'ArrowRight') return run(() => void this.go(1));

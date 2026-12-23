@@ -2,6 +2,7 @@
 // anything), plus Obsidian's [[wiki links]], ![[embeds]], #tags and - [ ] checklists.
 import MarkdownIt from 'markdown-it';
 import { frontMatter } from './model';
+import { safeTag } from './format';
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true, typographer: false });
 
@@ -17,6 +18,36 @@ md.inline.ruler.before('link', 'wikilink', (state, silent) => {
     tok.meta = { embed: m[1] === '!', target: m[2].trim(), sub: (m[3] ?? '').trim(), alias: (m[4] ?? '').trim() };
   }
   state.pos += m[0].length;
+  return true;
+});
+
+// ==highlight== (Obsidian)
+md.inline.ruler.before('emphasis', 'highlight', (state, silent) => {
+  const start = state.pos;
+  if (state.src.charCodeAt(start) !== 0x3d || state.src.charCodeAt(start + 1) !== 0x3d) return false;
+  const end = state.src.indexOf('==', start + 2);
+  if (end < 0 || end === start + 2 || state.src.slice(start + 2, end).includes('\n')) return false;
+  if (!silent) {
+    state.push('mark_open', 'mark', 1);
+    const max = state.posMax;
+    state.pos = start + 2;
+    state.posMax = end;
+    state.md.inline.tokenize(state);
+    state.posMax = max;
+    state.push('mark_close', 'mark', -1);
+  }
+  state.pos = end + 2;
+  return true;
+});
+
+// The few inline HTML tags notes use for colour and size (<span style>, <mark style>, <u>, <sub>, <sup>).
+// Raw HTML stays off: only these are let through, with only colour and size styles kept.
+md.inline.ruler.before('html_inline', 'safe_html', (state, silent) => {
+  if (state.src.charCodeAt(state.pos) !== 0x3c) return false;
+  const t = safeTag(state.src.slice(state.pos));
+  if (!t) return false;
+  if (!silent) state.push('html_inline', '', 0).content = t.html;
+  state.pos += t.length;
   return true;
 });
 

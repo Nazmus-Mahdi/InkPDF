@@ -28,6 +28,17 @@ Goal: map **extreme rainfall** across Bangladesh and see how return levels chang
 put('Methods/Frequency analysis.md', '# Frequency analysis\n\nAnnual maxima, then a GEV fit per station. Compare with [[Research plan]].\n\n## Return levels\n2, 10, 50 and 100 years. #method\n');
 put('Methods/GPM IMERG.md', '# GPM IMERG\n\nHalf-hourly satellite rainfall, 0.1°. Used in [[Research plan]] as a check. #data\n');
 put('Data/BMD stations.md', '# BMD stations\n\n35 stations, 1981–2023. See [[Research plan]]. #data\n');
+put('Lecture notes.md', `## Week 3: rainfall extremes
+
+==Return period== is the average time between events at least this big. <span style="color: #e03131">Exam topic!</span>
+
+- GEV fits **annual maxima**; *POT* fits peaks over a threshold
+- <mark style="background: #c3fae8">Gumbel</mark> is GEV with shape = 0
+- <span style="font-size: 1.3em">T = 1 / P(exceedance)</span>
+
+- [x] Read chapter 4
+- [ ] Try the fit in R #todo
+`);
 put('Daily/2026-12-22.md', '# 2026-12-22\n\nMet supervisor about the [[Research plan]]. #meeting\n');
 fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), path.join(v, 'paper.pdf'));
 
@@ -55,6 +66,17 @@ await w.keyboard.press('Control+o');
 await w.keyboard.type('freq');
 await w.waitForTimeout(400);
 await w.screenshot({ path: path.join(outDir, 'notes-switcher.png') });
+await w.keyboard.press('Escape');
+await w.locator('.nv-row', { hasText: 'Lecture notes' }).click();
+await w.waitForTimeout(500);
+await w.locator('.nv-editor .cm-line').nth(2).click();
+await w.keyboard.press('End');
+await w.keyboard.press('Shift+Home');
+await w.locator('.nv-format button[title="Text colour"]').click();
+// Unfocused, every line shows finished (the marks show only on the line being edited).
+await w.evaluate(() => document.activeElement?.blur());
+await w.waitForTimeout(300);
+await w.screenshot({ path: path.join(outDir, 'notes-toolbar.png') });
 await w.keyboard.press('Escape');
 await app.evaluate(({ app }) => app.exit(0)).catch(() => {});
 fs.rmSync(work, { recursive: true, force: true });

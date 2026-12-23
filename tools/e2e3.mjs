@@ -212,6 +212,92 @@ await w.keyboard.type('line two');
 await w.keyboard.press('Control+s');
 check('a note with Windows line ends keeps them when saved', await waitFor(() => read(crlfNote) === '# Windows note\r\nline one\r\nline two'), JSON.stringify(read(crlfNote)));
 
+// ---------------------------------------------------------------- formatting toolbar
+{
+  await w.locator('.nv-actions button[title="New note (Ctrl+N)"]').click();
+  await w.waitForTimeout(400);
+  await w.keyboard.type('Formatting');
+  await w.keyboard.press('Enter');
+  const fmt = path.join(vault, 'Formatting.md');
+  const tool = t => w.locator(`.nv-format button[title^="${t}"]`).first();
+  const selectBack = async n => { for (let i = 0; i < n; i++) await w.keyboard.press('Shift+ArrowLeft'); };
+  check('the formatting toolbar shows while editing a note', await w.locator('.nv-format').isVisible());
+  await w.keyboard.type('Title line');
+  await tool('Heading').click();
+  await w.locator('.menu .item', { hasText: 'Heading 2' }).click();
+  await w.keyboard.press('End');
+  await w.keyboard.press('Enter');
+  await w.keyboard.type('bold italic gone mark red big');
+  await w.keyboard.press('Home');
+  await w.keyboard.press('Shift+End');
+  // Select each word with the keyboard and press its button (the cursor stays in the note).
+  const word = async (n, from) => { await w.keyboard.press('End'); for (let i = 0; i < from; i++) await w.keyboard.press('ArrowLeft'); await selectBack(n); };
+  await word(3, 0);                                  // big
+  await tool('Text size').click();
+  await w.locator('.menu .item', { hasText: 'Large' }).click();
+  await w.keyboard.press('Home');
+  await w.keyboard.press('Shift+ArrowRight'); await w.keyboard.press('Shift+ArrowRight'); await w.keyboard.press('Shift+ArrowRight'); await w.keyboard.press('Shift+ArrowRight');
+  await tool('Bold').click();                        // bold
+  await w.keyboard.press('Control+End');
+  await w.keyboard.press('Enter');
+  await w.keyboard.type('mark this');
+  await selectBack(9);
+  await tool('Highlight (').click();
+  await w.keyboard.press('End');
+  await w.keyboard.type(' red');
+  await selectBack(3);
+  await tool('Text colour').click();
+  await w.locator('.nf-pop .nf-swatch[title="Red"]').click();
+  await w.keyboard.press('End');
+  await w.keyboard.type(' green');
+  await selectBack(5);
+  await tool('Highlight colour').click();
+  await w.locator('.nf-pop .nf-swatch[title="Green"]').click();
+  await w.keyboard.press('Control+End');
+  await w.keyboard.press('Enter');
+  await w.keyboard.type('one');
+  await tool('Bulleted list').click();
+  await w.keyboard.press('Control+End');
+  await w.keyboard.press('Enter');
+  await w.keyboard.type('todo');
+  await tool('Checklist').click();
+  // A picture from a file, copied next to the note.
+  const png = path.join(work, 'figure.png');
+  fs.writeFileSync(png, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVQImWP8z8Dwn4GBgYGJAQoAAP//AwB0BAEBVKbMygAAAABJRU5ErkJggg==', 'base64'));
+  await r.app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }); }, png);
+  await w.keyboard.press('Control+End');
+  await w.keyboard.press('Enter');
+  await w.keyboard.press('Enter');
+  await tool('Insert a picture').click();
+  await w.waitForTimeout(800);
+  await w.keyboard.press('Control+s');
+  await waitFor(() => (read(fmt) ?? '').includes('Pasted image'));
+  const text = read(fmt) ?? '';
+  const want = ['## Title line', '**bold** italic', '<span style="font-size: 1.3em">big</span>', '==mark this==', '<span style="color: #e03131">red</span>', '<mark style="background: #c3fae8">green</mark>', '- one', '- [ ] todo', '\n![[Pasted image'];
+  check('toolbar buttons write Markdown Obsidian understands (heading, bold, highlight, colour, size, lists, picture)', want.every(x => text.includes(x)), JSON.stringify(text));
+  await w.evaluate(() => document.activeElement?.blur());
+  await w.waitForTimeout(300);
+  const live = await w.evaluate(() => ({
+    hl: !!document.querySelector('.nv-editor .md-hl'),
+    red: [...document.querySelectorAll('.nv-editor .md-styled')].some(x => getComputedStyle(x).color === 'rgb(224, 49, 49)'),
+    tagsHidden: !document.querySelector('.nv-editor .cm-content').textContent.includes('<span'),
+    img: !!document.querySelector('.nv-editor .md-embed img'),
+  }));
+  check('live preview shows colours, highlights and the picture, without the HTML marks', live.hl && live.red && live.tagsHidden && live.img, JSON.stringify(live));
+  await w.screenshot({ path: path.join(shots, 'notes-toolbar.png') });
+  await w.keyboard.press('Control+e');
+  await w.waitForTimeout(300);
+  const rv = await w.evaluate(() => ({ mark: !!document.querySelector('.nv-reading mark'), red: !!document.querySelector('.nv-reading span[style*="#e03131"]'), h2: document.querySelector('.nv-reading h2')?.textContent, bar: document.querySelector('.nv-format').hidden }));
+  check('reading view shows them too, and the toolbar hides there', rv.mark && rv.red && rv.h2 === 'Title line' && rv.bar, JSON.stringify(rv));
+  await w.keyboard.press('Control+e');
+  // Clear formatting takes the marks off a selection.
+  await w.locator('.nv-editor .cm-content').click();
+  await w.keyboard.press('Control+a');
+  await tool('Clear formatting').click();
+  await w.keyboard.press('Control+s');
+  check('Clear formatting removes bold, highlight, colour and size', await waitFor(() => { const t = read(fmt) ?? ''; return t.includes('bold italic') && !t.includes('**') && !t.includes('==') && !t.includes('<span'); }), JSON.stringify(read(fmt)));
+}
+
 // ---------------------------------------------------------------- leaving a note with unsaved changes asks first
 const dialogTitle = () => w.evaluate(() => document.querySelector('dialog[open] h2')?.textContent ?? '');
 await w.locator('.nv-row', { hasText: 'Start here' }).click();
