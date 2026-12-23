@@ -12,6 +12,7 @@ import { renderNote, toggleTask } from './reading';
 import { clearFormatting, HIGHLIGHTS, insert, setHeading, setLinePrefix, SIZES, TEXT_COLORS, wrap, wrapStyle } from './format';
 import { changeTable, insertTable, inTable } from './tableEditor';
 import { countLabel, countWords } from './words';
+import { mergeText, movedText, nameFor, rebase, sectionAt } from './compose';
 import { DrawingDoc, fromSvg, newDrawing, toSvg } from './drawing';
 import { backlinks, fuzzyScore, makeNote, noteName, relink, resolveLink, search, tagCounts, unlinkedMentions, type NoteInfo } from './model';
 
@@ -1084,6 +1085,88 @@ export class NotesView {
     await this.move(e.rel, (dir ? dir + '/' : '') + name.trim().replace(/[\\/:*?"<>|]/g, ' ') + (isNote ? '.md' : ''));
   }
 
+  // ================================================================== merge and split
+
+  /** Joins this note onto the end of another one; this one then goes to the Recycle Bin. */
+  async mergeFlow() {
+    const c = this.cur;
+    if (!c || !(await this.confirmLeave())) return;
+    await this.quickSwitcher(true, {
+      title: `Merge “${noteName(c.rel)}” into…`,
+      hint: 'Which note should it be added to?',
+      except: c.rel,
+      run: async e => this.mergeInto(c.rel, e.rel),
+    });
+  }
+
+  private async mergeInto(srcRel: string, dstRel: string): Promise<boolean> {
+    const src = this.entry(srcRel), dst = this.entry(dstRel);
+    if (!src || !dst) return false;
+    const a = noteName(srcRel), b = noteName(dstRel);
+    if (!(await confirmDialog('Merge notes?', `The text of “${a}” goes to the end of “${b}”. “${a}” then moves to the Recycle Bin, and links to it will open “${b}”.`, 'Merge', false))) return false;
+    try {
+      const files = this.files();
+      const [srcText, dstRaw] = [lf((await vapi().read(src.path)).text), (await vapi().read(dst.path)).text];
+      const text = mergeText(lf(dstRaw), rebase(srcText, srcRel, dstRel, files), a);
+      const point = (t: string, rel: string) => relink(t, rel, srcRel, dstRel, files) ?? t;
+      const put = async (path: string, t: string, crlf: boolean) => {
+        const w = await vapi().write(path, crlf ? t.replace(/\n/g, '\r\n') : t);
+        if (!w.ok) throw new Error(w.error);
+      };
+      // The joined note is written first: if anything fails after that, nothing is lost.
+      await put(dst.path, point(text, dstRel), dstRaw.includes('\r\n'));
+      let changed = 0;
+      for (const n of this.index.values()) {
+        if (n.rel === srcRel || n.rel === dstRel) continue;
+        const next = relink(n.text, n.rel, srcRel, dstRel, files);
+        if (next === null) continue;
+        await put(n.path, next, false);
+        changed++;
+      }
+      const t = await vapi().trash(src.path);
+      this.cur = null;
+      this.drawings.clear();
+      await this.refresh();
+      await this.openNote(dst.path, { record: false });
+      this.goToLine(Math.max(0, this.index.get(dstRel)?.headings.findLast(x => x.text === a)?.line ?? 0));
+      toast(t.ok ? `“${a}” is now part of “${b}”${changed ? `, and links in ${changed === 1 ? '1 note' : changed + ' notes'} were updated` : ''}` : `The notes are joined, but “${a}” couldn’t be moved to the Recycle Bin: ${t.error}`, 5000);
+      return true;
+    } catch (err: any) {
+      toast('Couldn’t merge the notes: ' + (err?.message ?? err), 5000);
+      await this.refresh();
+      return false;
+    }
+  }
+
+  /** What "Move to a new note" would move: the selection, or the section the cursor is in. */
+  private movable(): { from: number; to: number; section: boolean } | null {
+    if (!this.cur || this.mode !== 'edit') return null;
+    const { state } = this.editor, r = state.selection.main;
+    if (!r.empty && state.sliceDoc(r.from, r.to).trim()) return { from: r.from, to: r.to, section: false };
+    const s = sectionAt(this.cur.text, r.head);
+    return s && { ...s, section: true };
+  }
+
+  /** Moves the selection (or the section at the cursor) into a new note and leaves a link to it. */
+  async splitFlow() {
+    const c = this.cur, part = this.movable();
+    if (!c || !part) return void toast('Select the text to move first, or put the cursor under a heading');
+    const text = c.text.slice(part.from, part.to);
+    const name = await promptDialog('Move to a new note', part.section ? 'Name of the new note for this section' : 'Name of the new note', nameFor(text) || 'New note', 'Move');
+    if (name === null || this.cur !== c) return;
+    // Drawings in the moved part must be files before the new note shows them.
+    if (!(await this.saveDrawings())) return;
+    const dir = this.dirOf(c.rel);
+    const r = await vapi().createNote(this.join(dir), name, movedText(text, name));
+    if (!r.ok) return void toast('Couldn’t create the note: ' + r.error, 4000);
+    await this.refresh();
+    const made = r.value.split(/[\\/]/).pop()!, rel = (dir ? dir + '/' : '') + made;
+    const short = noteName(made), link = `[[${this.resolve(short) === rel ? short : rel.replace(/\.md$/i, '')}]]`;
+    const endsLine = text.endsWith('\n');
+    this.editor.dispatch({ changes: { from: part.from, to: part.to, insert: link + (endsLine ? (part.to < c.text.length ? '\n\n' : '\n') : '') }, selection: EditorSelection.cursor(part.from + link.length), userEvent: 'input' });
+    toast(`Moved to “${short}”. Save this note to keep the change here too.`, 6000, { label: 'Open it', run: () => void this.openNote(r.value) });
+  }
+
   private async trashEntry(e: VaultEntry) {
     const what = e.kind === 'folder' ? `the folder “${e.name}” and everything in it` : `“${e.kind === 'note' ? noteName(e.rel) : e.name}”`;
     const losesEdits = this.unsaved && (this.cur!.rel === e.rel || this.cur!.rel.startsWith(e.rel + '/'));
@@ -1219,6 +1302,8 @@ export class NotesView {
       { separator: true },
       { label: this.mode === 'read' ? 'Edit' : 'Reading view', icon: this.mode === 'read' ? 'edit' : 'reading', hint: 'Ctrl+E', disabled: !c, action: () => this.toggleMode() },
       { label: 'Rename…', icon: 'text', disabled: !e, action: () => e && void this.renameEntry(e) },
+      { label: 'Merge into another note…', icon: 'merge', disabled: !c, action: () => void this.mergeFlow() },
+      { label: this.movable()?.section ? 'Move this section to a new note…' : 'Move selection to a new note…', icon: 'moveOut', disabled: !this.movable(), action: () => void this.splitFlow() },
       { label: 'Show in folder', icon: 'folderOpen', disabled: !c, action: () => c && void vapi().show(c.path) },
       { separator: true },
       { label: 'Delete note', icon: 'trash', danger: true, disabled: !e, action: () => e && void this.trashEntry(e) },
@@ -1347,16 +1432,16 @@ export class NotesView {
   // ================================================================== quick switcher
 
   /** Finds or creates a note by name. `notesOnly` leaves PDFs out. Resolves to whether a note was opened. */
-  async quickSwitcher(notesOnly = this.embedded): Promise<boolean> {
+  async quickSwitcher(notesOnly = this.embedded, pick?: { title: string; hint: string; except: string; run(e: VaultEntry): Promise<boolean> }): Promise<boolean> {
     if (!this.vault) return false;
-    const input = h('input', { type: 'text', class: 'field qs-in', placeholder: 'Find or create a note…', spellcheck: false, autofocus: true });
+    const input = h('input', { type: 'text', class: 'field qs-in', placeholder: pick?.hint ?? 'Find or create a note…', spellcheck: false, autofocus: true });
     const list = h('div', { class: 'qs-list', role: 'listbox' });
     let sel = 0;
     let rows: { label: string; detail: string; run: () => Promise<boolean> }[] = [];
     let result: Promise<boolean> | null = null;
     const render = () => {
       const q = input.value.trim();
-      const notes = this.entries.filter(e => e.kind === 'note' || (e.kind === 'pdf' && !notesOnly));
+      const notes = this.entries.filter(e => e.kind === 'note' || (e.kind === 'pdf' && !notesOnly)).filter(e => e.rel !== pick?.except);
       const scored = notes
         .map(e => {
           if (!q) return { e, s: 0 };
@@ -1367,8 +1452,8 @@ export class NotesView {
         .filter(x => Number.isFinite(x.s) && x.s >= 0)
         .sort((a, b) => a.s - b.s || b.e.mtime - a.e.mtime)
         .slice(0, 50);
-      rows = scored.map(({ e }) => ({ label: e.kind === 'note' ? noteName(e.rel) : e.name, detail: this.dirOf(e.rel), run: () => this.openNote(e.path) }));
-      if (q && !notes.some(e => noteName(e.rel).toLowerCase() === q.toLowerCase())) {
+      rows = scored.map(({ e }) => ({ label: e.kind === 'note' ? noteName(e.rel) : e.name, detail: this.dirOf(e.rel), run: () => (pick ? pick.run(e) : this.openNote(e.path)) }));
+      if (q && !pick && !notes.some(e => noteName(e.rel).toLowerCase() === q.toLowerCase())) {
         rows.push({ label: `Create “${q}”`, detail: 'new note', run: async () => { const was = this.cur; await this.openLink(q, ''); return this.cur !== was; } });
       }
       sel = Math.min(sel, Math.max(0, rows.length - 1));
@@ -1392,7 +1477,7 @@ export class NotesView {
       else if (e.key === 'ArrowUp') { sel = Math.max(0, sel - 1); render(); e.preventDefault(); }
       else if (e.key === 'Enter') { e.preventDefault(); done(sel); }
     });
-    const shown = showDialog({ title: 'Find a note', body: h('div', { class: 'qs' }, input, list), actions: [] });
+    const shown = showDialog({ title: pick?.title ?? 'Find a note', body: h('div', { class: 'qs' }, input, list), actions: [] });
     const dlg = input.closest('dialog') as HTMLDialogElement;
     dlg.classList.add('qs-dialog');
     close = () => (dlg.querySelector('header button.icon') as HTMLButtonElement | null)?.click();
