@@ -750,6 +750,8 @@ select.field { padding-right: 4px; }
   animation: dlg-in 0.2s var(--ease);
 }
 @keyframes dlg-in { from { opacity: 0; transform: scale(1.03); } }
+/* pdf.js has a .dialog of its own, in another font. */
+dialog.dialog { font: 13px/1.45 var(--font); }
 .dialog:not([open]) { display: none; }
 .dialog.wide { width: min(600px, calc(100vw - 32px)); }
 /* Save a smaller copy */

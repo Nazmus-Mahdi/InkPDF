@@ -4,6 +4,7 @@ import { COVER_COLOR } from '../canvas/textHighlight';
 import { selectedTextRects } from '../canvas/textHighlight';
 import { cleanText, quoteText } from './cleanCopy';
 import { clear, h, icon } from './dom';
+import { selectToLineEnds } from './lineEnds';
 import { toast } from './overlay';
 
 export class TextBar {
@@ -37,6 +38,7 @@ export class TextBar {
 
   /** Follows a document's scrolling area (call once for each tab). */
   watch(container: HTMLElement) {
+    selectToLineEnds(container);
     container.addEventListener('scroll', () => this.queue(), { passive: true });
     // While the button is held the user is still selecting: show the bar on release.
     container.addEventListener('pointerdown', e => {

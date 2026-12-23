@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 640" width="1200" height="640">
+<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3f6fc4"/><stop offset=".45" stop-color="#e9a3a0"/><stop offset=".8" stop-color="#fdd792"/><stop offset="1" stop-color="#fff0c2"/></linearGradient>
+<linearGradient id="w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbd696"/><stop offset=".25" stop-color="#e59d9c"/><stop offset="1" stop-color="#2f5cae"/></linearGradient>
+<radialGradient id="g"><stop offset="0" stop-color="#fffbe6"/><stop offset=".25" stop-color="#fff0bd" stop-opacity=".9"/><stop offset="1" stop-color="#ffdf94" stop-opacity="0"/></radialGradient></defs>
+<rect width="1200" height="360" fill="url(#s)"/><circle cx="820" cy="300" r="240" fill="url(#g)"/><circle cx="820" cy="300" r="44" fill="#fffdf0"/>
+<g fill="#fff" opacity=".5"><path d="M120 120c60-24 150-20 210 0 50-14 100-6 120 10H90c4-6 16-10 30-10Z"/><path d="M560 74c40-14 100-12 140 2 30-8 64-4 78 8H540c4-6 10-8 20-10Z"/></g>
+<path d="M0 330c120-34 210-10 330-22s190-34 300-16 210 2 320-10 180-6 250 6v72H0Z" fill="#5c6fae" opacity=".55"/>
+<path d="M0 346c90-14 170-22 260-12s160 8 240-2 170 6 260 2 220-14 440 2v24H0Z" fill="#37506f"/>
+<g fill="#2b4160"><path d="M96 344c-8-34 4-58 22-62 6 22 2 46-6 62Zm34 2c4-28 20-44 34-44-2 20-10 34-20 44Z"/><path d="M1010 346c-10-40 6-70 26-74 8 26 2 54-8 74Zm40 0c4-26 20-40 32-40-2 18-10 32-18 40Z"/></g>
+<rect y="356" width="1200" height="284" fill="url(#w)"/><path d="M776 356h88l60 284H716Z" fill="#fff3c9" opacity=".5"/>
+<g stroke="#fff" stroke-linecap="round" opacity=".45" stroke-width="3"><path d="M120 420h150M360 402h90M520 452h170M930 410h130M1000 470h140M80 512h210M420 540h150M840 552h220M240 590h130M640 604h180"/></g>
+<g fill="#1c2f4d"><path d="M330 470c60 22 200 22 262-4-14 34-46 50-124 50s-122-14-138-46Z"/><path d="M452 466c-4-26 2-52 14-60 14 8 18 36 14 60Z"/><circle cx="466" cy="398" r="10"/><path d="M480 420l96-60 3 5-94 66Z"/></g><path d="M340 520c60 16 180 16 240 0-20 20-60 28-118 28s-104-10-122-28Z" fill="#1c2f4d" opacity=".25"/>
+</svg>

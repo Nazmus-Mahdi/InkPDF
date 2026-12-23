@@ -234,12 +234,24 @@ await section('page', async () => {
   await w.locator('.note-card.hlmarks button', { hasText: 'Remove' }).click();
   await w.waitForTimeout(150);
   check('a click on a highlight changes its colour or removes it', fill === '#7ee081' && (await r.count('texthl')) === 0, fill);
+  // Past the end of the line, in the margin: the whole line, not only up to the last letter touched on the way.
+  const line = await w.evaluate(() => { const s = [...document.querySelectorAll('.textLayer span')].find(s => s.textContent.includes('Selectable text')), b = s.getBoundingClientRect(); return { right: b.right, left: b.left, text: s.textContent }; });
+  const picked = async (from, to) => { await w.evaluate(() => getSelection().removeAllRanges()); await drag(w, [[from, y], [(from + to) / 2, y], [to, y]]); await w.waitForTimeout(100); return w.evaluate(() => getSelection().toString()); };
+  const ends = [await picked(line.left + 1, line.right + 3), await picked(line.left + 1, line.right + 60), await picked(line.right - 1, line.left - 20)];
+  check('selecting past either end of a line takes the whole line', ends.every(t => t === line.text), JSON.stringify(ends));
+  await w.evaluate(() => getSelection().removeAllRanges());
   await w.keyboard.press('ArrowRight');
   await w.waitForTimeout(300);
   const second = await w.evaluate(() => window.__app.view.page);
   await w.keyboard.press('ArrowLeft');
   await w.waitForTimeout(300);
   check('→ and ← turn the page while reading', second === 2 && await w.evaluate(() => window.__app.view.page) === 1, String(second));
+  await w.keyboard.press('Control+Shift+n');
+  await w.waitForSelector('dialog.dialog[open]');
+  const fonts = await w.evaluate(() => [document.body, document.querySelector('dialog.dialog[open]'), document.querySelector('dialog.dialog[open] .btn')].map(e => getComputedStyle(e).fontFamily));
+  check('dialogs use the font of the rest of the app', fonts.every(f => f === fonts[0]), fonts.join(' | '));
+  await w.keyboard.press('Escape');
+  await w.waitForTimeout(200);
   const menu = () => w.evaluate(() => [...document.querySelectorAll('.menu .item .ml')].map(x => x.textContent));
   await w.mouse.click(...r.at(300, 400), { button: 'right' });
   await w.waitForSelector('.menu');

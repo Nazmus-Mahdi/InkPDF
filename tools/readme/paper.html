@@ -1,0 +1,48 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Mapping monsoon floods on a delta river</title>
+<style>
+@page { size: 595pt 842pt; margin: 0; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 11.6pt/1.5 "Linux Libertine G", "Linux Libertine", Cambria, serif; color: #16181d; font-variant-ligatures: none; }
+section { width: 595pt; height: 842pt; padding: 56pt 62pt; page-break-after: always; position: relative; overflow: hidden; }
+h1 { font: 600 25pt/1.14 "Linux Libertine G", Cambria, serif; margin: 0 0 9pt; letter-spacing: -0.2pt; }
+.by { color: #4b5261; margin: 0 0 15pt; font-size: 11.5pt; } h2 { font: 600 14.5pt/1.2 "Linux Libertine G", Cambria, serif; margin: 16pt 0 5pt; } p { margin: 0 0 8pt; text-align: left; }
+figure { margin: 12pt 0 6pt; } figcaption { font-size: 10.2pt; color: #4b5261; margin-top: 5pt; } svg { display: block; width: 100%; }
+a { color: #1d5fc2; text-decoration: none; } .no { position: absolute; bottom: 26pt; left: 0; right: 0; text-align: center; font-size: 9.5pt; color: #6b7280; } .ref { padding-left: 20pt; text-indent: -20pt; margin-bottom: 7pt; }
+svg text { font-family: "Linux Libertine G", Cambria, serif; }
+</style>
+<section>
+<h1>Mapping monsoon floods on a delta river</h1>
+<p class="by">A. Rahman, S. Karim and M. Hossain, Department of Water Resources</p>
+<p>Floods in delta rivers change quickly during the monsoon. We map the flooded area along a 60 km reach with a river model and satellite images. Earlier work <a href="#r1">[1]</a> used gauge records alone, while recent studies <a href="#r2">[2]</a> check the simulated flood against the water seen from space.</p>
+<figure>
+<svg viewBox="0 0 471 212" height="212pt">
+<defs><linearGradient id="land" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#eef3e2"/><stop offset="1" stop-color="#e2ecd6"/></linearGradient>
+<linearGradient id="deep" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#1b56b4"/><stop offset=".55" stop-color="#2f7fd6"/><stop offset="1" stop-color="#1c5dbd"/></linearGradient><clipPath id="c"><rect width="471" height="212" rx="5"/></clipPath></defs>
+<g clip-path="url(#c)"><rect width="471" height="212" fill="url(#land)"/>
+<g fill="none" stroke="#cddcbd" stroke-width="1"><path d="M0 30C90 14 160 52 250 30S400 10 471 34"/><path d="M0 188C80 170 190 206 290 182S420 176 471 192"/><path d="M0 200C80 182 190 216 290 194S420 188 471 204"/><path d="M0 16C90 2 160 38 250 16S400-4 471 20"/></g>
+<path d="M0 122C50 74 104 66 152 82S226 58 286 50 402 56 471 38V120C420 128 392 158 330 158S250 176 196 164 96 176 58 168 18 156 0 162Z" fill="#c7e2f7"/>
+<path d="M0 132C52 92 106 82 154 96S230 76 290 68 404 72 471 58V104C416 110 384 138 326 138S246 154 194 146 98 156 58 152 18 146 0 150Z" fill="#8fc4ee"/>
+<path d="M0 142C56 112 108 104 156 114S236 98 294 92 408 92 471 80V92C412 100 372 116 318 116S242 130 192 130 98 138 58 142 18 146 0 148Z" fill="url(#deep)"/>
+<path d="M210 107c26-9 50-9 66-3-18 7-44 12-66 3Z" fill="#e6eed8"/><path d="M96 116c14-5 28-5 38-1-10 5-26 7-38 1Z" fill="#e6eed8"/>
+<g fill="#c8553d"><circle cx="86" cy="118" r="4"/><circle cx="256" cy="94" r="4"/><circle cx="414" cy="86" r="4"/></g>
+<g font-size="10" fill="#33402b"><text x="70" y="104">Gauge A</text><text x="240" y="84">Gauge B</text><text x="396" y="76">Gauge C</text></g>
+<g transform="translate(14 14)"><rect width="104" height="50" rx="4" fill="#fff" opacity=".9"/><g font-size="9.5" fill="#333"><rect x="8" y="8" width="13" height="8" rx="1.5" fill="#1f62c0"/><text x="27" y="15.5">deeper than 3 m</text><rect x="8" y="21" width="13" height="8" rx="1.5" fill="#8fc4ee"/><text x="27" y="28.5">1 to 3 m</text><rect x="8" y="34" width="13" height="8" rx="1.5" fill="#c7e2f7"/><text x="27" y="41.5">under 1 m</text></g></g></g>
+</svg><figcaption><b>Figure 1.</b> Water depth at the flood peak, 24 July 2022, with the three gauges.</figcaption></figure>
+<h2>1. Results</h2>
+<p>The model was tested on the 2022 flood. Simulated depths agree well with the observed peaks (<a href="#f2">Figure 2</a>), with an efficiency of 0.87 and a mean error of 0.31 m. The flooded area at the peak reached 412 km², most of it on the left bank where the embankment is lowest.</p>
+<p>Water stayed on the fields for up to two weeks after the river fell. These results show where early warnings help most.</p>
+<div class="no">1</div></section>
+<section>
+<h2 style="margin-top:0">2. Water levels</h2>
+<p>The peak follows the measured curve closely while the river rises. On the way down the floodplain drains more slowly than the channel.</p>
+<figure id="f2"><svg viewBox="0 0 471 230" height="230pt"><g stroke="#e3e7ee"><path d="M40 20H460M40 65H460M40 110H460M40 155H460M40 200H460" fill="none"/></g>
+<defs><linearGradient id="a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5aa4e6" stop-opacity=".45"/><stop offset="1" stop-color="#5aa4e6" stop-opacity="0"/></linearGradient></defs>
+<path d="M40 186C110 182 150 160 190 96S246 32 268 34 320 84 350 118 420 168 460 176V200H40Z" fill="url(#a)"/><path d="M40 186C110 182 150 160 190 96S246 32 268 34 320 84 350 118 420 168 460 176" fill="none" stroke="#1f62c0" stroke-width="3" stroke-linecap="round"/>
+<g fill="#c8553d"><circle cx="70" cy="184" r="3.6"/><circle cx="105" cy="177" r="3.6"/><circle cx="140" cy="164" r="3.6"/><circle cx="170" cy="124" r="3.6"/><circle cx="196" cy="88" r="3.6"/><circle cx="224" cy="52" r="3.6"/><circle cx="252" cy="38" r="3.6"/><circle cx="282" cy="36" r="3.6"/><circle cx="312" cy="78" r="3.6"/><circle cx="344" cy="106" r="3.6"/><circle cx="380" cy="146" r="3.6"/><circle cx="418" cy="160" r="3.6"/><circle cx="450" cy="177" r="3.6"/></g>
+<g font-size="10.5" fill="#4b5261"><text x="16" y="24">6 m</text><text x="16" y="114">3 m</text><text x="16" y="204">0 m</text><text x="60" y="218">June</text><text x="232" y="218">July</text><text x="404" y="218">August</text></g></svg><figcaption><b>Figure 2.</b> Simulated (line) and observed (dots) water level at gauge B.</figcaption></figure>
+<h2>3. Method</h2><p>The river model solves the shallow water equations on a 30 m grid. Water is found in the satellite image where the index is above zero:</p>
+<p style="text-align:center;font-size:13pt;margin:10pt 0"><i>NDWI</i> = (<i>G</i> − <i>NIR</i>) / (<i>G</i> + <i>NIR</i>)</p><p>Green light is reflected by water and near infrared is not, so open water stands out clearly from fields and villages.</p><div class="no">2</div></section>
+<section><h2 style="margin-top:0">References</h2>
+<p class="ref" id="r1">[1] Islam, M. and Chowdhury, J. (2016). Flood frequency of large rivers from gauge records. <i>Journal of Hydrology</i> 540, 112–125.</p>
+<p class="ref" id="r2">[2] Rahman, A. et al. (2021). Seeing floods in a monsoon delta from space. <i>Remote Sensing Letters</i> 12, 345–356.</p>
+<p class="ref">[3] Karim, S. and Hossain, M. (2023). River models for wide floodplains. <i>Water Resources Research</i> 59, e2022WR033.</p><div class="no">3</div></section></html>

@@ -190,7 +190,7 @@ npm start
 |---|---|
 | `npm run typecheck` | TypeScript check |
 | `npm test` | End-to-end tests of the real app (`tools/e2e.mjs`, 315 checks, then `tools/e2e2.mjs`, 51 checks for the 1.1 features and split view, then `tools/e2e3.mjs`, `e2e4.mjs` and `e2e5.mjs` for notes, web clips and the 1.3 features; it borrows the clipboard and restores your text) |
-| `node tools/screenshots.mjs` | Makes the README pictures in `docs\images` from the real app |
+| `node tools/readme/capture.mjs`, then `node tools/readme/scenes.mjs`, then `python tools/readme/encode.py` | Makes the README pictures in `docs\images` from the real app, 4,000 px wide (600 dpi) |
 | `npm run test:unit` | Quick checks of safe saving (no app window) |
 | `npm run dist` | Builds `release\Ink-PDF-Setup-<version>.exe`. To publish a release, see [RELEASING.md](RELEASING.md) |
 | `python tools/make-icons.py` | Rebuilds `build\icon.png`, `build\icon.ico` and the title-bar logos `build\logo-20..40.png` from `build\logo-4096.png` (needs Pillow) |

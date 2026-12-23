@@ -30,6 +30,8 @@ Fixed:
 - **Comments open with one click**, while reading and with every tool, in a small card with Edit and Delete. Before, a click did nothing while reading, and with the Comment tool it added another one.
 - **Voice notes play with one click**, also right after you add one (that click used to start a new recording). Another click pauses. Pages extracted to a new PDF, or added from another one, keep their voice notes.
 - **Pictures show in a note as soon as you paste them**, instead of their file name. `![text](picture)`, linked pictures and pictures from the web show while editing too, and `|300` sets a width. Words copied from Word or Excel paste as words, not as a picture.
+- **Selecting text reaches the end of the line.** Dragging past the last word, into the margin, lost the last letters, and so did the highlight.
+- Dialogs use the same font as the rest of the app.
 - **Ctrl+B and Ctrl+I in a note** broke the editor: what you typed afterwards was lost.
 - **Undo right after opening a note** could bring in the text of the note before it.
 - **Web links in notes** open in the browser; a click did nothing or said "Can't find". Addresses written out are links too.

@@ -1,63 +1,100 @@
 <p align="center">
-  <img src="build/icon.png" width="112" alt="Ink PDF logo">
+  <img src="docs/images/logo.webp" width="220" alt="Ink PDF logo: curved sheets of coloured glass with a line of ink across them">
 </p>
 
 <h1 align="center">Ink PDF</h1>
 
-<p align="center">A clean PDF reader for Windows, with smart tools only when you want them.</p>
+<p align="center">Read, mark and write on PDFs, and keep your notes beside them.</p>
 
 <p align="center">
-  <a href="../../releases/latest"><b>⬇ Download for Windows</b></a> &nbsp;·&nbsp; Windows 10 and 11, 64-bit &nbsp;·&nbsp; <a href="docs/GUIDE.md">Full guide</a>
+  <a href="../../releases/latest"><b>Download for Windows</b></a><br>
+  Windows 10 and 11, 64-bit
 </p>
 
-<p align="center"><img src="docs/images/hero.png" alt="A paper open in Ink PDF with highlights and handwritten notes" width="860"></p>
+<p align="center"><img src="docs/images/hero.webp" width="100%" alt="A paper open in Ink PDF, with highlights, handwriting on a map, a comment and the pages at the side"></p>
 
-## New in 1.3
+<h2 align="center">Read and mark</h2>
 
-| | |
-|:---:|:---:|
-| <img src="docs/images/edit-text.png" alt="A line of a PDF being changed in place" width="420"><br>**Edit the PDF's own text:** click a line and type | <img src="docs/images/note-handwriting.png" alt="A handwritten formula inside a typed note" width="420"><br>**Handwriting inside a note** |
-| <img src="docs/images/note-beside-pdf.png" alt="A paper on the left and a note on the right" width="420"><br>**A note beside the PDF** | <img src="docs/images/note-table.png" alt="A table in a note with the row and column menu" width="420"><br>**Easy tables** |
-| <img src="docs/images/note-icons.png" alt="Folders with coloured icons and the icon picker" width="420"><br>**Icons and colours for folders** | <img src="docs/images/note-pdf.png" alt="A note exported as a PDF" width="420"><br>**Export a note as PDF** |
+<p align="center"><img src="docs/images/highlight.webp" width="100%" alt="Highlight what matters: select some words and pick a colour, and click a highlight later to change or remove it"></p>
 
-Also: a word count for notes, and merging or splitting notes.
+<p align="center"><img src="docs/images/comment.webp" width="100%" alt="Write it down, or say it: a comment and a voice note on a map, opened with one click"></p>
 
-## Notes, like Obsidian
+<p align="center">
+  <img src="docs/images/edit.webp" width="49%" alt="Fix the PDF's own words: a line of the page being typed over">
+  <img src="docs/images/reference.webp" width="49%" alt="See where a link goes: pointing at a citation shows the reference list">
+</p>
 
-Start Ink PDF and pick **Open notes** or **Create notes**. Your notes are plain Markdown files in a folder, so Obsidian opens the same folder too.
+<h2 align="center">Write by hand</h2>
 
-<p align="center"><img src="docs/images/notes.png" alt="Notes mode: a file tree of notes, a note with links and checkboxes, and the notes that link to it" width="860"></p>
+<p align="center"><img src="docs/images/pen.webp" width="100%" alt="Write as you would on paper: handwriting on a chart, with the pen's colours, thickness and favourites"></p>
 
-| | |
-|:---:|:---:|
-| <img src="docs/images/start-screen.png" alt="Start screen with Open PDF, Create PDF, Open notes and Create notes" width="420"><br>**PDF or notes, from the start** | <img src="docs/images/notes-search.png" alt="Search results for a tag across all notes" width="420"><br>**Search all notes, and tags** |
+<p align="center">
+  <img src="docs/images/circle.webp" width="49%" alt="Circle it to select it: a loop drawn around handwriting, with a Select button">
+  <img src="docs/images/findhand.webp" width="49%" alt="Find your own handwriting: a search for maps marks the handwritten word">
+</p>
 
-A formatting toolbar (headings, bold, highlighter, colours, text size, lists, pictures), [[links]] between notes, linked mentions, tags, checklists, pictures, an outline, Ctrl+O to jump to any note, and links that open a PDF at a page (`[[paper.pdf#page=3]]`). Notes are saved when you press Ctrl+S, like PDFs.
+<p align="center"><img src="docs/images/addpage.webp" width="100%" alt="Always room for one more page: lined pages full of writing, with an Add a page button under the last one"></p>
 
-A **Chrome button** saves web pages into your notes: [how to add it](clipper/README.md).
+<p align="center">
+  <img src="docs/images/math.webp" width="49%" alt="Equations and graphs: a formula and a sine curve on a page">
+  <img src="docs/images/tools.webp" width="49%" alt="A full pencil case: stamps, shapes, a measured length, a ruler and a signature">
+</p>
 
-## Find, listen and select
+<p align="center"><img src="docs/images/canvas.webp" width="100%" alt="A page without edges: a river cross-section sketched on an infinite canvas"></p>
 
-| | |
-|:---:|:---:|
-| <img src="docs/images/reference-preview.png" alt="Pointing at a citation shows the reference" width="420"><br>**Hover a citation to see it** | <img src="docs/images/ocr-search.png" alt="Find highlights words on a scanned page" width="420"><br>**Search scanned PDFs** (offline OCR) |
-| <img src="docs/images/handwriting-search.png" alt="Find marks a handwritten word" width="420"><br>**Find your handwriting** | <img src="docs/images/circle-to-select.png" alt="A loop drawn around handwriting with a Select button" width="420"><br>**Circle to select** with the pen |
-| <img src="docs/images/audio-playing.png" alt="A recording plays from a handwritten note" width="420"><br>**Audio notes:** tap your ink, hear the lecture | <img src="docs/images/voice-note.png" alt="A voice note pinned on the page" width="420"><br>**Voice notes** on the page |
+<h2 align="center">Study</h2>
 
-## Also in Ink PDF
+<p align="center"><img src="docs/images/ocr.webp" width="100%" alt="Scans you can search: Find marks a word on a scanned report"></p>
 
-| | |
-|:---:|:---:|
-| <img src="docs/images/math.png" alt="An equation and a graph on a page" width="420"><br>**Equations and graphs** | <img src="docs/images/notes-list.png" alt="The notes list in the sidebar" width="420"><br>**Notes list** you can search and export |
-| <img src="docs/images/dark-split.png" alt="Dark pages with two tabs and split view" width="420"><br>**Tabs, split view, dark pages** | <img src="docs/images/canvas.png" alt="A sketch on an infinite grid canvas" width="420"><br>**Infinite canvas** |
-| <img src="docs/images/stamps.png" alt="Approved and Reviewed stamps" width="420"><br>**Stamps and your signature** | <img src="docs/images/ocr-offer.png" alt="A message offering to make a scan searchable" width="420"><br>**Scans are spotted for you** |
+<p align="center"><img src="docs/images/audio.webp" width="100%" alt="Hear the lecture again: a recording plays from the words that were written at that moment"></p>
 
-Plus: shapes, text boxes, comments, ruler, zoom box for small writing, laser pointer, present mode, measure, merge and split, page numbers, bookmarks, and pictures of pages. Notes are saved as normal PDF annotations, so Edge and Acrobat show them too. Press **F1** in the app for all shortcuts.
+<p align="center"><img src="docs/images/dark.webp" width="100%" alt="Two papers, side by side: tabs, split view and dark pages"></p>
+
+<p align="center">
+  <img src="docs/images/cover.webp" width="49%" alt="Test yourself: words on a page are covered, and one cover is being peeked at">
+  <img src="docs/images/pages.webp" width="49%" alt="Pages in your order: the menu to insert, duplicate, move, turn and delete pages">
+</p>
+
+<h2 align="center">Notes, like Obsidian</h2>
+
+<p align="center">Your notes are plain Markdown files in a folder, so Obsidian opens the same folder too.<br>They have [[links]], tags, checklists, a formatting toolbar and an outline.</p>
+
+<p align="center"><img src="docs/images/notes.webp" width="100%" alt="Notes in Ink PDF: folders on the left, a note with links and checkboxes, and the notes that link to it on the right"></p>
+
+<p align="center"><img src="docs/images/beside.webp" width="100%" alt="Read here, write there: a paper on the left and a note about it on the right"></p>
+
+<p align="center"><img src="docs/images/notemath.webp" width="100%" alt="Equations and pictures in the note: a drawn formula, and a picture with a handle at its corner"></p>
+
+<p align="center">
+  <img src="docs/images/notehand.webp" width="49%" alt="Draw in a note: a box with a handwritten sketch and formula inside a typed note">
+  <img src="docs/images/notetable.webp" width="49%" alt="Tables that stay tidy: the columns of a table line up while a cell is typed">
+</p>
+
+<p align="center">
+  <img src="docs/images/notesearch.webp" width="49%" alt="Search every note: results with the word marked, and a box to jump to a note by name">
+  <img src="docs/images/notelooks.webp" width="49%" alt="Icons and colours: folders with coloured icons, and the box to pick them">
+</p>
+
+<p align="center"><img src="docs/images/clip.webp" width="100%" alt="Keep web pages as notes: the Chrome button shows an article as a note, ready to save"></p>
+
+<p align="center"><a href="clipper/README.md">How to add the Chrome button</a></p>
+
+<p align="center">
+  <img src="docs/images/notepdf.webp" width="49%" alt="Hand it in as a PDF: a note exported with its equation and picture">
+  <img src="docs/images/start.webp" width="49%" alt="PDF or notes, from the start: the start screen with Open PDF, Create PDF, Open notes and Create notes">
+</p>
+
+## Good to know
+
+- **Nothing is saved until you press Ctrl+S.** There is no autosave and there are no extra copies of your files.
+- **Other readers show your marks.** They are saved as normal PDF annotations, so Edge and Acrobat show them too.
+- **It works offline.** Reading scans and handwriting happens on your own computer.
+- **There is more inside:** text boxes, a laser pointer, present mode, a zoom box for small writing, bookmarks, page numbers, smaller copies, and merging and splitting PDFs. Press **F1** in the app for all shortcuts, or read the [full guide](docs/GUIDE.md).
 
 ## Install
 
 1. Download `Ink-PDF-Setup-1.3.0.exe` from [Releases](../../releases/latest) and run it.
-2. If Windows SmartScreen warns, click **More info → Run anyway** (the installer isn't signed).
+2. If Windows SmartScreen warns, click **More info**, then **Run anyway**. The installer isn't signed.
 
 ## Build from source
 
@@ -70,4 +107,4 @@ npm start          # run it
 npm run dist       # make release\Ink-PDF-Setup-<version>.exe
 ```
 
-`npm test` runs the end-to-end tests. See the [full guide](docs/GUIDE.md) for every feature and command, and [CHANGELOG.md](CHANGELOG.md) for what changed.
+`npm test` runs the end-to-end tests. [CHANGELOG.md](CHANGELOG.md) lists what changed in each version.
