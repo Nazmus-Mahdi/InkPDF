@@ -8,8 +8,14 @@ import { EditorSelection } from '@codemirror/state';
 import { clear, h, icon } from '../ui/dom';
 import { confirmDialog, promptDialog, showDialog, showMenu, toast, type MenuItem } from '../ui/overlay';
 import { createEditor } from './editor';
+import { exportPage } from './exportHtml';
 import { renderNote, toggleTask } from './reading';
 import { clearFormatting, HIGHLIGHTS, insert, setHeading, setLinePrefix, SIZES, TEXT_COLORS, wrap, wrapStyle } from './format';
+import { changeTable, insertTable, inTable } from './tableEditor';
+import { countLabel, countWords } from './words';
+import { mergeText, movedText, nameFor, rebase, sectionAt } from './compose';
+import { cleanLooks, dropLooks, type Looks, lookPicker, moveLooks } from './looks';
+import { DrawingDoc, fromSvg, newDrawing, toSvg } from './drawing';
 import { backlinks, fuzzyScore, makeNote, noteName, relink, resolveLink, search, tagCounts, unlinkedMentions, type NoteInfo } from './model';
 
 type VaultEntry = Awaited<ReturnType<typeof window.ink.vault.list>>[number];
@@ -23,6 +29,10 @@ export interface NotesHost {
   /** Back to the PDFs. */
   leave(): void;
   setTitle(title: string): void;
+  /** True when a tab has this PDF open (an export must not write over it). */
+  pdfOpen(path: string): boolean;
+  /** Shows the open note beside the PDF being read (split view). */
+  besidePdf(): void;
   /** The open note gained or lost unsaved changes (the window asks before closing). */
   dirtyChanged(): void;
 }
@@ -56,13 +66,17 @@ export class NotesView {
   private rightOpen = localStorage.getItem('ink.notes.right') !== '0';
   private urls = new Map<string, string>();
   private loading = false;
+  /** Icons and colours in the file list, by path in the vault. */
+  private looks: Looks = {};
+  /** Drawings of the open note, by path in the vault. A new or changed one is written when the note is saved. */
+  private drawings = new Map<string, DrawingDoc>();
 
   private ui = {} as {
     left: HTMLElement; tree: HTMLElement; searchBox: HTMLInputElement; results: HTMLElement; tags: HTMLElement;
     vaultName: HTMLElement; tabs: Record<string, HTMLButtonElement>; panels: Record<string, HTMLElement>;
     main: HTMLElement; crumbs: HTMLElement; title: HTMLInputElement; editorHost: HTMLElement; reading: HTMLElement;
     empty: HTMLElement; doc: HTMLElement; modeBtn: HTMLButtonElement; backBtn: HTMLButtonElement; fwdBtn: HTMLButtonElement;
-    right: HTMLElement; rightBtn: HTMLButtonElement; status: HTMLElement; picture: HTMLElement; saveBtn: HTMLButtonElement; format: HTMLElement;
+    right: HTMLElement; rightBtn: HTMLButtonElement; status: HTMLElement; picture: HTMLElement; saveBtn: HTMLButtonElement; format: HTMLElement; count: HTMLElement;
   };
 
   constructor(private host: NotesHost) {
@@ -114,7 +128,7 @@ export class NotesView {
     ui.fwdBtn = tb('arrow', 'Forward (Alt+→)', () => void this.go(1));
     ui.crumbs = h('div', { class: 'nv-crumbs' });
     ui.modeBtn = tb('reading', 'Reading view (Ctrl+E)', () => this.toggleMode());
-    ui.rightBtn = tb('panelRight', 'Links and outline', () => this.toggleRight(), this.rightOpen ? 'on' : '');
+    ui.rightBtn = tb('panelRight', 'Links and outline', () => this.toggleRight(), 'nv-right-btn' + (this.rightOpen ? ' on' : ''));
     const linkPdf = tb('link', 'Link to the PDF page you are reading', () => this.linkPdfPage(), 'nv-linkpdf');
     const more = tb('more', 'More', e => this.noteMenu(e.currentTarget as HTMLElement));
     ui.title = h('input', { class: 'nv-title', type: 'text', spellcheck: false, 'aria-label': 'Note name' });
@@ -134,7 +148,7 @@ export class NotesView {
       h('div', { class: 'nv-empty-actions' },
         h('button', { type: 'button', class: 'btn primary', onclick: () => void this.newNote() }, icon('newNote', 16), 'New note'),
         h('button', { type: 'button', class: 'btn', onclick: () => void this.dailyNote() }, icon('calendar', 16), 'Today’s note'),
-        h('button', { type: 'button', class: 'btn', onclick: () => this.quickSwitcher() }, icon('search', 16), 'Find a note'),
+        h('button', { type: 'button', class: 'btn', onclick: () => void this.quickSwitcher() }, icon('search', 16), 'Find a note'),
       ),
       h('p', { class: 'nv-empty-hint' }, 'Ctrl+N new note · Ctrl+O find a note · Ctrl+Shift+F search all notes'),
     );
@@ -142,10 +156,12 @@ export class NotesView {
     ui.saveBtn = tb('save', 'Save note (Ctrl+S)', () => void this.save(), 'nv-save');
     ui.saveBtn.disabled = true;
     ui.format = this.buildFormatBar(tb);
+    ui.count = h('div', { class: 'nv-count-words' });
     ui.main = h('section', { class: 'nv-main' },
       h('div', { class: 'nv-head' }, ui.backBtn, ui.fwdBtn, ui.crumbs, ui.status, ui.saveBtn, linkPdf, ui.modeBtn, more, ui.rightBtn),
       ui.format,
       h('div', { class: 'nv-scroll' }, ui.doc, ui.empty),
+      ui.count,
     );
 
     // ---------------------------------------------------------------- right: links and outline
@@ -159,12 +175,49 @@ export class NotesView {
       imageUrl: t => this.imageUrl(t),
       changed: text => this.changed(text),
       pasteImage: f => this.pasteImage(f),
+      drawing: t => this.drawing(t),
+      selected: () => this.queueCount(),
     }, () => (t: string) => this.resolve(t) !== null);
     this.editor.dom.addEventListener('ink-tag', e => this.searchFor('tag:' + (e as CustomEvent).detail));
     this.showDoc(false);
   }
 
   get active() { return !this.el.hidden; }
+
+  /** True while the note is shown beside a PDF (split view) instead of in the notes workspace. */
+  embedded = false;
+
+  /** Moves the note's part of the workspace into another element (the right half of split view). */
+  attach(into: HTMLElement) {
+    if (this.ui.main.parentElement === into) return;
+    this.embedded = true;
+    this.ui.main.classList.add('in-split');
+    into.append(this.ui.main);
+    this.editor.requestMeasure();
+  }
+
+  /** Puts it back into the notes workspace. */
+  dock() {
+    if (!this.embedded) return;
+    this.embedded = false;
+    this.ui.main.classList.remove('in-split');
+    this.ui.right.before(this.ui.main);
+    this.editor.requestMeasure();
+  }
+
+  get noteTitle() {
+    const n = this.cur ? noteName(this.cur.rel) : 'Notes';
+    return this.unsaved ? '● ' + n : n;
+  }
+
+  /** Asks which note to open. False when none was. */
+  pickNote() {
+    return this.quickSwitcher(true);
+  }
+
+  focusEditor() {
+    if (this.cur && this.mode === 'edit') this.editor.focus();
+  }
 
   show(on: boolean) {
     this.el.hidden = !on;
@@ -178,6 +231,7 @@ export class NotesView {
     if (!(await this.confirmLeave())) return false;
     this.vault = v;
     this.cur = null;
+    this.drawings.clear();
     this.back = [];
     this.fwd = [];
     this.selectedDir = '';
@@ -202,7 +256,8 @@ export class NotesView {
   /** Reads the folder again: file tree and every note (for links, tags and search). */
   async refresh() {
     if (!this.vault) return;
-    const [entries, notes] = await Promise.all([vapi().list(this.vault.path), vapi().readNotes(this.vault.path)]);
+    const [entries, notes, looks] = await Promise.all([vapi().list(this.vault.path), vapi().readNotes(this.vault.path), vapi().readLooks(this.vault.path)]);
+    this.looks = cleanLooks(looks);
     this.entries = entries.sort((a, b) => a.rel.localeCompare(b.rel, undefined, { numeric: true, sensitivity: 'base' }));
     const relOf = new Map(entries.map(e => [e.path, e.rel]));
     this.index = new Map();
@@ -220,7 +275,7 @@ export class NotesView {
 
   /** Back from another app: pick up notes changed outside (Obsidian, Explorer). */
   async onFocus() {
-    if (!this.vault || !this.active || this.loading) return;
+    if (!this.vault || !(this.active || this.embedded) || this.loading) return;
     const c = this.cur;
     await this.refresh();
     if (c && c === this.cur && c.text === c.saved) {
@@ -248,7 +303,10 @@ export class NotesView {
   }
 
   private files() {
-    return this.entries.filter(e => e.kind !== 'folder').map(e => e.rel);
+    const have = this.entries.filter(e => e.kind !== 'folder').map(e => e.rel);
+    // Drawings that aren't files yet (written with the next save) count as there.
+    for (const d of this.drawings.values()) if (d.isNew) have.push(d.rel);
+    return have;
   }
 
   private resolve(target: string, from = this.cur?.rel ?? '') {
@@ -277,6 +335,7 @@ export class NotesView {
       return true;
     }
     if (!(await this.confirmLeave())) return false;
+    this.drawings.clear();
     if (opts.record !== false && this.cur && this.cur.path !== path) {
       this.back.push(this.cur.path);
       this.fwd = [];
@@ -350,10 +409,11 @@ export class NotesView {
   async save(): Promise<boolean> {
     const c = this.cur;
     if (!c) return true;
-    if (c.text === c.saved) {
+    if (!this.unsaved) {
       this.status('Saved');
       return true;
     }
+    if (!(await this.saveDrawings())) return false;
     const text = c.text;
     const r = await vapi().write(c.path, c.crlf ? text.replace(/\n/g, '\r\n') : text);
     if (!r.ok) {
@@ -376,7 +436,7 @@ export class NotesView {
    */
   async confirmLeave(): Promise<boolean> {
     const c = this.cur;
-    if (!c || c.text === c.saved) return true;
+    if (!c || !this.unsaved) return true;
     const choice = await showDialog({
       title: `Save changes to ${noteName(c.rel)}?`,
       body: h('p', { class: 'msg' }, 'Your changes to this note will be lost if you don’t save them.'),
@@ -386,6 +446,12 @@ export class NotesView {
     if (choice !== 'discard') return false;
     // Don't save: the note goes back to what's on disk.
     c.text = c.saved;
+    if (this.drawings.size) {
+      // The boxes on screen go too: they are made again from the files.
+      this.drawings.clear();
+      this.setEditorTextKeep('');
+    }
+    this.setEditorTextKeep(c.saved);
     this.index.set(c.rel, makeNote(c.path, c.rel, c.saved));
     this.updateDirty();
     return true;
@@ -393,7 +459,70 @@ export class NotesView {
 
   /** True while the open note has changes that aren't on disk yet. */
   get unsaved() {
-    return !!this.cur && this.cur.text !== this.cur.saved;
+    return !!this.cur && (this.cur.text !== this.cur.saved || this.changedDrawings().length > 0);
+  }
+
+  // ================================================================== drawings (handwriting in the note)
+
+  /** Drawings in the open note that aren't written yet. One that was taken out of the note doesn't count. */
+  private changedDrawings(): DrawingDoc[] {
+    const c = this.cur;
+    return c ? [...this.drawings.values()].filter(d => d.dirty && c.text.includes(d.rel.split('/').pop()!)) : [];
+  }
+
+  /** The drawing an embed shows, or null when the .svg wasn't drawn in this app. */
+  private async drawing(target: string): Promise<DrawingDoc | null> {
+    const rel = this.resolve(target);
+    if (!rel) return null;
+    const have = this.drawings.get(rel), e = this.entry(rel);
+    if (have && (have.dirty || !e || e.mtime === have.mtime)) return have;
+    if (!e) return null;
+    const bytes = await vapi().readBytes(e.path);
+    const data = bytes && fromSvg(new TextDecoder().decode(bytes));
+    // Two boxes may ask at once: they must share one drawing.
+    const now = this.drawings.get(rel);
+    if (now && now !== have) return now;
+    if (!data) return null;
+    const d = new DrawingDoc(rel, data, false, e.mtime);
+    this.drawings.set(rel, d);
+    d.on(() => this.updateDirty());
+    return d;
+  }
+
+  /** Toolbar: adds an empty drawing box at the cursor and opens its tools. */
+  addDrawing() {
+    const c = this.cur;
+    if (!c || !this.vault) return void toast('Open a note first');
+    if (this.mode === 'read') this.toggleMode();
+    const dir = this.dirOf(c.rel), t = new Date();
+    const stem = `Drawing ${t.getFullYear()}${pad(t.getMonth() + 1)}${pad(t.getDate())}${pad(t.getHours())}${pad(t.getMinutes())}${pad(t.getSeconds())}`;
+    let name = stem + '.svg';
+    for (let n = 1; this.resolve(name); n++) name = `${stem} ${n}.svg`;
+    const d = new DrawingDoc((dir ? dir + '/' : '') + name, newDrawing(), true);
+    d.startEditing = true;
+    this.drawings.set(d.rel, d);
+    d.on(() => this.updateDirty());
+    // On a line of its own, with the cursor on the line after it.
+    const { state } = this.editor, line = state.doc.lineAt(state.selection.main.head);
+    const empty = !line.text.trim();
+    const from = empty ? line.from : line.to, text = `${empty ? '' : '\n'}![[${name}]]\n`;
+    this.editor.dispatch({ changes: { from, to: line.to, insert: text }, selection: EditorSelection.cursor(from + text.length), scrollIntoView: true });
+  }
+
+  /** Writes the note's new and changed drawings. */
+  private async saveDrawings(): Promise<boolean> {
+    const list = this.changedDrawings();
+    if (!list.length) return true;
+    for (const d of list) {
+      const r = await vapi().write(this.join(d.rel), toSvg(d.data));
+      if (!r.ok) {
+        toast('Couldn’t save the drawing: ' + r.error, 5000);
+        return false;
+      }
+      d.markSaved(r.value);
+    }
+    await this.refresh();
+    return true;
   }
 
   /** Shows whether the open note is saved: status text, Save button, a dot in the file list. */
@@ -407,6 +536,24 @@ export class NotesView {
     if (on) this.ui.tree.querySelector(`.nv-row[data-rel="${CSS.escape(this.cur!.rel)}"]`)?.classList.add('dirty');
     this.updateTitle();
     this.host.dirtyChanged();
+  }
+
+  private countTimer = 0;
+  /** The word count follows typing a moment later, so a long note stays quick to type in. */
+  private queueCount() {
+    clearTimeout(this.countTimer);
+    this.countTimer = setTimeout(() => this.showCount(), 150) as unknown as number;
+  }
+
+  /** Words in the note, or in the selected part of it. */
+  private showCount() {
+    const c = this.cur, el = this.ui.count;
+    el.hidden = !c;
+    if (!c) return;
+    const { state } = this.editor, sel = this.mode === 'edit' ? state.selection.ranges.filter(r => !r.empty) : [];
+    const all = countWords(c.text), part = sel.length ? countWords(sel.map(r => state.sliceDoc(r.from, r.to)).join('\n')) : null;
+    el.textContent = countLabel(all, part);
+    el.title = `${(part ?? all).chars.toLocaleString('en')} characters${part ? ' selected' : ''}`;
   }
 
   private status(t: string) {
@@ -455,6 +602,21 @@ export class NotesView {
     const color = tb('fmtColor', 'Text colour', e => swatches('Text colour', TEXT_COLORS, v => wrapStyle(ed(), 'span', 'color', v), 'Default colour')(e.currentTarget as HTMLElement), 'nf-menu');
     color.append(icon('chevronDown', 11));
     const size = menuBtn('fmtSize', 'Text size', () => SIZES.map(([label, v]) => ({ label, action: () => wrapStyle(ed(), 'span', 'font-size', v) })));
+    // In a table: rows, columns and alignment. Elsewhere: pick a size, like Word.
+    const table = tb('table', 'Table', () => (inTable(ed()) ? showMenu(table, [
+      { label: 'Row below', icon: 'plus', hint: 'Enter', action: () => changeTable(ed(), 'rowBelow') },
+      { label: 'Row above', action: () => changeTable(ed(), 'rowAbove') },
+      { label: 'Column right', icon: 'plus', action: () => changeTable(ed(), 'colRight') },
+      { label: 'Column left', action: () => changeTable(ed(), 'colLeft') },
+      { separator: true },
+      { label: 'Align left', icon: 'alignLeft', action: () => changeTable(ed(), 'left') },
+      { label: 'Align centre', icon: 'alignCenter', action: () => changeTable(ed(), 'center') },
+      { label: 'Align right', icon: 'alignRight', action: () => changeTable(ed(), 'right') },
+      { separator: true },
+      { label: 'Delete row', icon: 'trash', action: () => changeTable(ed(), 'deleteRow') },
+      { label: 'Delete column', icon: 'trash', action: () => changeTable(ed(), 'deleteCol') },
+    ]) : this.tableSize(table)), 'nf-menu');
+    table.append(icon('chevronDown', 11));
     const bar = h('div', { class: 'nv-format', role: 'toolbar', 'aria-label': 'Formatting' },
       heading,
       sep(),
@@ -470,15 +632,43 @@ export class NotesView {
       tb('fmtTasks', 'Checklist', () => setLinePrefix(ed(), 'task')),
       tb('quote', 'Quote', () => setLinePrefix(ed(), 'quote')),
       tb('fmtCode', 'Code', () => wrap(ed(), '`')),
+      table,
       sep(),
       tb('link', 'Link to a note ([[ ]])', () => this.linkSelection()),
       tb('fmtImage', 'Insert a picture', () => void this.insertPicture()),
+      tb('brush', 'Handwriting: a box to write or draw in (Ctrl+Shift+D)', () => this.addDrawing()),
       tb('fmtClear', 'Clear formatting', () => clearFormatting(ed())),
     );
     bar.hidden = true;
     // Clicking a toolbar button must not take the cursor out of the note.
     bar.addEventListener('mousedown', e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); });
     return bar;
+  }
+
+  /** A grid of squares: point at the size of the new table and click. */
+  private tableSize(anchor: HTMLElement) {
+    const COLS = 6, ROWS = 6;
+    const label = h('div', { class: 'nf-none nt-label' }, 'Pick a size');
+    const squares: HTMLElement[] = [];
+    const grid = h('div', { class: 'nt-grid' });
+    const pop = h('div', { class: 'nf-pop', role: 'dialog', 'aria-label': 'New table' }, grid, label);
+    const close = () => { pop.remove(); document.removeEventListener('pointerdown', off, true); };
+    const off = (e: Event) => { if (!pop.contains(e.target as Node)) close(); };
+    for (let y = 1; y <= ROWS; y++) for (let x = 1; x <= COLS; x++) {
+      const b = h('button', { type: 'button', title: `${x} columns, ${y} rows`, onclick: () => { close(); insertTable(this.editor, x, y); } });
+      b.addEventListener('pointerenter', () => {
+        squares.forEach((s, i) => s.classList.toggle('on', i % COLS < x && Math.floor(i / COLS) < y));
+        label.textContent = `${x} × ${y}`;
+      });
+      squares.push(b);
+      grid.append(b);
+    }
+    pop.addEventListener('mousedown', e => e.preventDefault());
+    document.body.append(pop);
+    const r = anchor.getBoundingClientRect();
+    pop.style.left = Math.min(r.left, innerWidth - pop.offsetWidth - 8) + 'px';
+    pop.style.top = r.bottom + 4 + 'px';
+    setTimeout(() => document.addEventListener('pointerdown', off, true));
   }
 
   /** Link button: [[selection]], or [[ ]] with the cursor inside (the note list then opens). */
@@ -509,6 +699,7 @@ export class NotesView {
     this.ui.title.hidden = !on;
     this.ui.editorHost.hidden = !on || this.mode === 'read';
     this.ui.reading.hidden = !on || this.mode === 'edit';
+    this.showCount();
     if (!on) {
       this.ui.crumbs.replaceChildren();
       this.status('');
@@ -518,6 +709,7 @@ export class NotesView {
   }
 
   private showPicture(e: VaultEntry) {
+    this.showCount();
     this.ui.format.hidden = true;
     this.ui.doc.hidden = false;
     this.ui.empty.hidden = true;
@@ -538,7 +730,7 @@ export class NotesView {
   }
 
   private updateTitle() {
-    if (!this.active) return;
+    if (!this.active) return; // beside a PDF, the split's header shows the name (host.dirtyChanged)
     const n = this.cur ? noteName(this.cur.rel) : this.vault?.name ?? 'Notes';
     this.host.setTitle(this.unsaved ? '● ' + n : n);
   }
@@ -674,6 +866,15 @@ export class NotesView {
 
   private async imageUrl(target: string): Promise<string | null> {
     const rel = this.resolve(target);
+    // A drawing with changes shows as it is now, not as the file has it.
+    const open = rel ? this.drawings.get(rel) : null;
+    if (open?.dirty) {
+      const old = this.urls.get(rel!);
+      if (old) URL.revokeObjectURL(old);
+      const url = URL.createObjectURL(new Blob([toSvg(open.data)], { type: 'image/svg+xml' }));
+      this.urls.set(rel!, url);
+      return url;
+    }
     const e = rel ? this.entry(rel) : null;
     if (!e || e.kind !== 'image') return null;
     const key = e.path + '|' + e.mtime;
@@ -834,6 +1035,14 @@ export class NotesView {
         localStorage.setItem('ink.notes.last.' + this.vault.path, this.cur.path);
       }
     }
+    for (const d of [...this.drawings.values()]) {
+      const now = movedMap.get(d.rel) ?? (e.kind === 'folder' && d.rel.startsWith(oldRel + '/') ? newRel + d.rel.slice(oldRel.length) : null);
+      if (!now) continue;
+      this.drawings.delete(d.rel);
+      d.rel = now;
+      this.drawings.set(now, d);
+    }
+    if (Object.keys(this.looks).length) await this.saveLooks(moveLooks(this.looks, oldRel, newRel));
     this.back = this.back.map(p => this.repath(p, moved));
     this.fwd = this.fwd.map(p => this.repath(p, moved));
     if (e.kind === 'folder') {
@@ -884,6 +1093,115 @@ export class NotesView {
     await this.move(e.rel, (dir ? dir + '/' : '') + name.trim().replace(/[\\/:*?"<>|]/g, ' ') + (isNote ? '.md' : ''));
   }
 
+  // ================================================================== export as PDF
+
+  /** Saves the note, as it is on screen now, as a PDF. The note itself doesn't change. */
+  async exportPdf() {
+    const c = this.cur;
+    if (!c || !this.vault) return;
+    const name = noteName(c.rel);
+    const target = await window.ink.saveAsDialog(this.join((this.dirOf(c.rel) ? this.dirOf(c.rel) + '/' : '') + name + '.pdf'), 'Export note as PDF');
+    if (!target) return;
+    const file = /\.pdf$/i.test(target) ? target : target + '.pdf';
+    if (this.host.pdfOpen(file)) return void toast('That PDF is open in a tab. Close it first, or pick another name.', 5000);
+    this.status('Exporting…');
+    const picture = async (t: string): Promise<string | null> => {
+      const url = await this.imageUrl(t);
+      if (!url) return null;
+      const blob = await (await fetch(url)).blob();
+      return new Promise(res => { const f = new FileReader(); f.onload = () => res(f.result as string); f.onerror = () => res(null); f.readAsDataURL(blob); });
+    };
+    const r = await vapi().toPdf(await exportPage(c.text, name, picture), file);
+    this.status('');
+    this.updateDirty();
+    if (!r.ok) return void toast('Couldn’t export the note: ' + r.error, 5000);
+    toast(`Saved ${file.split(/[\\/]/).pop()}`, 6000, { label: 'Open', run: () => this.host.openPdf(file) });
+    await this.refresh();
+  }
+
+  // ================================================================== merge and split
+
+  /** Joins this note onto the end of another one; this one then goes to the Recycle Bin. */
+  async mergeFlow() {
+    const c = this.cur;
+    if (!c || !(await this.confirmLeave())) return;
+    await this.quickSwitcher(true, {
+      title: `Merge “${noteName(c.rel)}” into…`,
+      hint: 'Which note should it be added to?',
+      except: c.rel,
+      run: async e => this.mergeInto(c.rel, e.rel),
+    });
+  }
+
+  private async mergeInto(srcRel: string, dstRel: string): Promise<boolean> {
+    const src = this.entry(srcRel), dst = this.entry(dstRel);
+    if (!src || !dst) return false;
+    const a = noteName(srcRel), b = noteName(dstRel);
+    if (!(await confirmDialog('Merge notes?', `The text of “${a}” goes to the end of “${b}”. “${a}” then moves to the Recycle Bin, and links to it will open “${b}”.`, 'Merge', false))) return false;
+    try {
+      const files = this.files();
+      const [srcText, dstRaw] = [lf((await vapi().read(src.path)).text), (await vapi().read(dst.path)).text];
+      const text = mergeText(lf(dstRaw), rebase(srcText, srcRel, dstRel, files), a);
+      const point = (t: string, rel: string) => relink(t, rel, srcRel, dstRel, files) ?? t;
+      const put = async (path: string, t: string, crlf: boolean) => {
+        const w = await vapi().write(path, crlf ? t.replace(/\n/g, '\r\n') : t);
+        if (!w.ok) throw new Error(w.error);
+      };
+      // The joined note is written first: if anything fails after that, nothing is lost.
+      await put(dst.path, point(text, dstRel), dstRaw.includes('\r\n'));
+      let changed = 0;
+      for (const n of this.index.values()) {
+        if (n.rel === srcRel || n.rel === dstRel) continue;
+        const next = relink(n.text, n.rel, srcRel, dstRel, files);
+        if (next === null) continue;
+        await put(n.path, next, false);
+        changed++;
+      }
+      const t = await vapi().trash(src.path);
+      if (t.ok) await this.saveLooks(dropLooks(this.looks, srcRel));
+      this.cur = null;
+      this.drawings.clear();
+      await this.refresh();
+      await this.openNote(dst.path, { record: false });
+      this.goToLine(Math.max(0, this.index.get(dstRel)?.headings.findLast(x => x.text === a)?.line ?? 0));
+      toast(t.ok ? `“${a}” is now part of “${b}”${changed ? `, and links in ${changed === 1 ? '1 note' : changed + ' notes'} were updated` : ''}` : `The notes are joined, but “${a}” couldn’t be moved to the Recycle Bin: ${t.error}`, 5000);
+      return true;
+    } catch (err: any) {
+      toast('Couldn’t merge the notes: ' + (err?.message ?? err), 5000);
+      await this.refresh();
+      return false;
+    }
+  }
+
+  /** What "Move to a new note" would move: the selection, or the section the cursor is in. */
+  private movable(): { from: number; to: number; section: boolean } | null {
+    if (!this.cur || this.mode !== 'edit') return null;
+    const { state } = this.editor, r = state.selection.main;
+    if (!r.empty && state.sliceDoc(r.from, r.to).trim()) return { from: r.from, to: r.to, section: false };
+    const s = sectionAt(this.cur.text, r.head);
+    return s && { ...s, section: true };
+  }
+
+  /** Moves the selection (or the section at the cursor) into a new note and leaves a link to it. */
+  async splitFlow() {
+    const c = this.cur, part = this.movable();
+    if (!c || !part) return void toast('Select the text to move first, or put the cursor under a heading');
+    const text = c.text.slice(part.from, part.to);
+    const name = await promptDialog('Move to a new note', part.section ? 'Name of the new note for this section' : 'Name of the new note', nameFor(text) || 'New note', 'Move');
+    if (name === null || this.cur !== c) return;
+    // Drawings in the moved part must be files before the new note shows them.
+    if (!(await this.saveDrawings())) return;
+    const dir = this.dirOf(c.rel);
+    const r = await vapi().createNote(this.join(dir), name, movedText(text, name));
+    if (!r.ok) return void toast('Couldn’t create the note: ' + r.error, 4000);
+    await this.refresh();
+    const made = r.value.split(/[\\/]/).pop()!, rel = (dir ? dir + '/' : '') + made;
+    const short = noteName(made), link = `[[${this.resolve(short) === rel ? short : rel.replace(/\.md$/i, '')}]]`;
+    const endsLine = text.endsWith('\n');
+    this.editor.dispatch({ changes: { from: part.from, to: part.to, insert: link + (endsLine ? (part.to < c.text.length ? '\n\n' : '\n') : '') }, selection: EditorSelection.cursor(part.from + link.length), userEvent: 'input' });
+    toast(`Moved to “${short}”. Save this note to keep the change here too.`, 6000, { label: 'Open it', run: () => void this.openNote(r.value) });
+  }
+
   private async trashEntry(e: VaultEntry) {
     const what = e.kind === 'folder' ? `the folder “${e.name}” and everything in it` : `“${e.kind === 'note' ? noteName(e.rel) : e.name}”`;
     const losesEdits = this.unsaved && (this.cur!.rel === e.rel || this.cur!.rel.startsWith(e.rel + '/'));
@@ -891,8 +1209,10 @@ export class NotesView {
     if (!(await confirmDialog('Delete?', `Move ${what} to the Recycle Bin? You can restore it from there.${extra}`, 'Delete'))) return;
     const r = await vapi().trash(e.path);
     if (!r.ok) return void toast('Couldn’t delete: ' + r.error, 4000);
+    await this.saveLooks(dropLooks(this.looks, e.rel));
     if (this.cur && (this.cur.rel === e.rel || this.cur.rel.startsWith(e.rel + '/'))) {
       this.cur = null;
+      this.drawings.clear();
       this.showDoc(false);
     }
     await this.refresh();
@@ -922,7 +1242,7 @@ export class NotesView {
     const add = (dir: string, depth: number) => {
       for (const e of (kids.get(dir) ?? []).sort(order)) {
         const open = this.expanded.has(e.rel);
-        const label = e.kind === 'note' ? noteName(e.rel) : e.name;
+        const label = e.kind === 'note' ? noteName(e.rel) : e.name, look = this.looks[e.rel];
         const row = h('div', {
           class: 'nv-row ' + e.kind + (this.cur?.rel === e.rel ? ' active' + (this.unsaved ? ' dirty' : '') : '') + (e.kind === 'folder' && this.selectedDir === e.rel ? ' selected' : ''),
           role: 'treeitem', tabindex: '0', draggable: 'true', title: e.rel,
@@ -931,8 +1251,9 @@ export class NotesView {
           'data-rel': e.rel,
         },
           e.kind === 'folder' ? h('span', { class: 'nv-caret' + (open ? ' open' : '') }, icon('next', 13)) : h('span', { class: 'nv-caret' }),
-          e.kind === 'pdf' ? h('span', { class: 'nv-ext' }, 'PDF') : null,
-          e.kind === 'image' ? icon('image', 14) : null,
+          look ? h('span', { class: 'nv-look', style: { '--look': look.color ?? 'var(--text-2)' } }, icon(look.icon ?? (e.kind === 'folder' ? 'folder' : 'file'), 15)) : null,
+          e.kind === 'pdf' && !look ? h('span', { class: 'nv-ext' }, 'PDF') : null,
+          e.kind === 'image' && !look ? icon('image', 14) : null,
           h('span', { class: 'nv-label' }, label),
         );
         row.addEventListener('click', () => {
@@ -982,11 +1303,36 @@ export class NotesView {
     }
     items.push(
       { label: 'Rename…', icon: 'text', hint: 'F2', action: () => void this.renameEntry(e) },
+      { label: 'Icon and colour…', icon: 'palette', action: () => this.pickLook(e, at) },
       { label: 'Show in folder', icon: 'folderOpen', action: () => void vapi().show(e.path) },
       { separator: true },
       { label: 'Delete', icon: 'trash', danger: true, hint: 'Del', action: () => void this.trashEntry(e) },
     );
     showMenu(at, items);
+  }
+
+  /** Icon and colour of a folder or note, shown in the list at once. */
+  private pickLook(e: VaultEntry, at: { x: number; y: number }) {
+    lookPicker(at, e.kind === 'note' ? noteName(e.rel) : e.name, this.looks[e.rel] ?? {}, e.kind === 'folder' ? 'folder' : 'file', l => {
+      const next = { ...this.looks };
+      if (l.icon || l.color) next[e.rel] = l;
+      else delete next[e.rel];
+      void this.saveLooks(next);
+      this.renderTree();
+    });
+  }
+
+  private looksSaving: Promise<unknown> = Promise.resolve();
+  /** Keeps the icons and colours. Writes go one after another; nothing is written when nothing changed. */
+  private saveLooks(next: Looks): Promise<unknown> {
+    const same = JSON.stringify(next) === JSON.stringify(this.looks);
+    this.looks = next;
+    if (same || !this.vault) return this.looksSaving;
+    const root = this.vault.path;
+    return (this.looksSaving = this.looksSaving.then(async () => {
+      const r = await vapi().writeLooks(root, next);
+      if (!r.ok) toast('Couldn’t keep the icon: ' + r.error, 4000);
+    }));
   }
 
   private vaultMenu(anchor: HTMLElement) {
@@ -1012,11 +1358,15 @@ export class NotesView {
       { label: 'Save', icon: 'save', hint: 'Ctrl+S', disabled: !c, action: () => void this.save() },
       { separator: true },
       { label: 'New note', icon: 'newNote', hint: 'Ctrl+N', action: () => void this.newNote() },
-      { label: 'Find a note…', icon: 'search', hint: 'Ctrl+O', action: () => this.quickSwitcher() },
+      { label: 'Find a note…', icon: 'search', hint: 'Ctrl+O', action: () => void this.quickSwitcher() },
       { label: 'Link to the PDF page you are reading', icon: 'link', hint: 'Ctrl+Shift+L', disabled: !c, action: () => this.linkPdfPage() },
+      ...(this.embedded ? [] : [{ label: 'Show beside the PDF', icon: 'split', disabled: !c || !this.host.activePdf(), action: () => this.host.besidePdf() }]),
       { separator: true },
       { label: this.mode === 'read' ? 'Edit' : 'Reading view', icon: this.mode === 'read' ? 'edit' : 'reading', hint: 'Ctrl+E', disabled: !c, action: () => this.toggleMode() },
       { label: 'Rename…', icon: 'text', disabled: !e, action: () => e && void this.renameEntry(e) },
+      { label: 'Export as PDF…', icon: 'toPdf', disabled: !c, action: () => void this.exportPdf() },
+      { label: 'Merge into another note…', icon: 'merge', disabled: !c, action: () => void this.mergeFlow() },
+      { label: this.movable()?.section ? 'Move this section to a new note…' : 'Move selection to a new note…', icon: 'moveOut', disabled: !this.movable(), action: () => void this.splitFlow() },
       { label: 'Show in folder', icon: 'folderOpen', disabled: !c, action: () => c && void vapi().show(c.path) },
       { separator: true },
       { label: 'Delete note', icon: 'trash', danger: true, disabled: !e, action: () => e && void this.trashEntry(e) },
@@ -1144,15 +1494,17 @@ export class NotesView {
 
   // ================================================================== quick switcher
 
-  quickSwitcher() {
-    if (!this.vault) return;
-    const input = h('input', { type: 'text', class: 'field qs-in', placeholder: 'Find or create a note…', spellcheck: false, autofocus: true });
+  /** Finds or creates a note by name. `notesOnly` leaves PDFs out. Resolves to whether a note was opened. */
+  async quickSwitcher(notesOnly = this.embedded, pick?: { title: string; hint: string; except: string; run(e: VaultEntry): Promise<boolean> }): Promise<boolean> {
+    if (!this.vault) return false;
+    const input = h('input', { type: 'text', class: 'field qs-in', placeholder: pick?.hint ?? 'Find or create a note…', spellcheck: false, autofocus: true });
     const list = h('div', { class: 'qs-list', role: 'listbox' });
     let sel = 0;
-    let rows: { label: string; detail: string; run: () => void }[] = [];
+    let rows: { label: string; detail: string; run: () => Promise<boolean> }[] = [];
+    let result: Promise<boolean> | null = null;
     const render = () => {
       const q = input.value.trim();
-      const notes = this.entries.filter(e => e.kind === 'note' || e.kind === 'pdf');
+      const notes = this.entries.filter(e => e.kind === 'note' || (e.kind === 'pdf' && !notesOnly)).filter(e => e.rel !== pick?.except);
       const scored = notes
         .map(e => {
           if (!q) return { e, s: 0 };
@@ -1163,9 +1515,9 @@ export class NotesView {
         .filter(x => Number.isFinite(x.s) && x.s >= 0)
         .sort((a, b) => a.s - b.s || b.e.mtime - a.e.mtime)
         .slice(0, 50);
-      rows = scored.map(({ e }) => ({ label: e.kind === 'note' ? noteName(e.rel) : e.name, detail: this.dirOf(e.rel), run: () => void this.openNote(e.path) }));
-      if (q && !notes.some(e => noteName(e.rel).toLowerCase() === q.toLowerCase())) {
-        rows.push({ label: `Create “${q}”`, detail: 'new note', run: () => void this.openLink(q, '') });
+      rows = scored.map(({ e }) => ({ label: e.kind === 'note' ? noteName(e.rel) : e.name, detail: this.dirOf(e.rel), run: () => (pick ? pick.run(e) : this.openNote(e.path)) }));
+      if (q && !pick && !notes.some(e => noteName(e.rel).toLowerCase() === q.toLowerCase())) {
+        rows.push({ label: `Create “${q}”`, detail: 'new note', run: async () => { const was = this.cur; await this.openLink(q, ''); return this.cur !== was; } });
       }
       sel = Math.min(sel, Math.max(0, rows.length - 1));
       clear(list);
@@ -1179,8 +1531,8 @@ export class NotesView {
     let close: () => void = () => {};
     const done = (i: number) => {
       const r = rows[i];
+      result = r?.run() ?? null;
       close();
-      r?.run();
     };
     input.addEventListener('input', () => { sel = 0; render(); });
     input.addEventListener('keydown', e => {
@@ -1188,12 +1540,14 @@ export class NotesView {
       else if (e.key === 'ArrowUp') { sel = Math.max(0, sel - 1); render(); e.preventDefault(); }
       else if (e.key === 'Enter') { e.preventDefault(); done(sel); }
     });
-    void showDialog({ title: 'Find a note', body: h('div', { class: 'qs' }, input, list), actions: [] });
+    const shown = showDialog({ title: pick?.title ?? 'Find a note', body: h('div', { class: 'qs' }, input, list), actions: [] });
     const dlg = input.closest('dialog') as HTMLDialogElement;
     dlg.classList.add('qs-dialog');
     close = () => (dlg.querySelector('header button.icon') as HTMLButtonElement | null)?.click();
     render();
     requestAnimationFrame(() => input.focus());
+    await shown;
+    return (await (result as Promise<boolean> | null)) ?? false;
   }
 
   // ================================================================== keys
@@ -1204,12 +1558,13 @@ export class NotesView {
     const k = e.key.toLowerCase();
     if (document.querySelector('dialog[open]')) return false;
     const run = (fn: () => void) => { e.preventDefault(); e.stopPropagation(); fn(); return true; };
-    if (ctrl && e.shiftKey && k === 'f') return run(() => this.showLeft('search'));
+    if (ctrl && e.shiftKey && k === 'f') return this.embedded ? false : run(() => this.showLeft('search'));
     if (ctrl && e.shiftKey && k === 'l') return run(() => this.linkPdfPage());
     if (ctrl && !e.shiftKey && k === 'n') return run(() => void this.newNote());
-    if (ctrl && !e.shiftKey && k === 'o') return run(() => this.quickSwitcher());
+    if (ctrl && !e.shiftKey && k === 'o') return run(() => void this.quickSwitcher());
     if (ctrl && !e.shiftKey && k === 'e') return run(() => this.toggleMode());
     if (ctrl && e.shiftKey && k === 'h' && this.cur && this.mode === 'edit') return run(() => wrap(this.editor, '=='));
+    if (ctrl && e.shiftKey && k === 'd') return run(() => this.addDrawing());
     if (ctrl && !e.shiftKey && k === 's') return run(() => void this.save());
     if (e.altKey && e.key === 'ArrowLeft') return run(() => void this.go(-1));
     if (e.altKey && e.key === 'ArrowRight') return run(() => void this.go(1));

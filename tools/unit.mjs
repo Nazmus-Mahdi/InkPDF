@@ -107,6 +107,151 @@ const N = await import(pathToFileURL(path.join(root, 'clipper', 'note.js')).href
   check('unsafe styles and attributes are dropped', F.safeTag('<span style="background:url(evil); position: fixed">').html === '<span>' && F.safeTag('<span onclick="x">') === null && F.safeTag('<script>') === null);
 }
 
+/** Bundles a renderer module that needs no browser and imports it. */
+const load = async (...parts) => {
+  const f = path.join(work, parts.join('-') + '.mjs');
+  await esbuild.build({ entryPoints: [path.join(root, 'src', 'renderer', ...parts) + '.ts'], outfile: f, bundle: true, platform: 'node', format: 'esm', logLevel: 'error' });
+  return import(pathToFileURL(f).href);
+};
+
+// Handwriting in notes: the .svg file keeps the picture and the pen strokes (src/renderer/vault/drawing.ts).
+{
+  const D = await load('vault', 'drawing');
+  const d = D.newDrawing();
+  d.strokes.push({ c: '#1f1f1f', w: 3, p: [10, 10, 0.5, 60, 40.04, 0.5, 100, 10, 0.5] }, { c: '#ffd400', w: 18, hl: 1, p: [10, 100, 0.5, 200, 100, 0.5] });
+  const svg = D.toSvg(d), back = D.fromSvg(svg);
+  check('a drawing comes back from its .svg file with the same strokes', back.strokes.length === 2 && back.strokes[0].p[4] === 40 && back.strokes[1].hl === 1 && back.h === d.h && (svg.match(/<path/g) ?? []).length === 2);
+  check('an .svg from elsewhere is not a drawing; bad stroke data is dropped', D.fromSvg('<svg></svg>') === null && D.fromSvg(svg.replace('"#1f1f1f"', '"url(x)"')).strokes.length === 1 && D.fromSvg('<metadata id="ink-pdf-drawing">{oops</metadata>') === null);
+  check('the eraser finds strokes it crosses, even between two far points', D.strokesAt(d, 35, 0, 35, 60, 2).length === 1 && D.strokesAt(d, 300, 0, 300, 200, 2).length === 0);
+  const doc = new D.DrawingDoc('x.svg', d, false, 1);
+  doc.change(x => { x.strokes.pop(); });
+  const changed = doc.dirty;
+  doc.undo();
+  check('undo brings a drawing back to its saved state', changed && !doc.dirty && doc.data.strokes.length === 2 && doc.canRedo);
+}
+
+// Easy tables (src/renderer/vault/tables.ts).
+{
+  const T = await load('vault', 'tables');
+  const src = ['Intro', '', '|Name|Depth (m)|', '|:--|--:|', '|Flume A|0.25', '| B \\| C | 12 | x |', '', 'after'];
+  const line = i => src[i];
+  const t = T.tableAt(src.length, line, 4);
+  check('a table is found around any of its lines, short rows filled up, \\| kept as text', t.first === 2 && t.last === 5 && JSON.stringify(t.rows) === JSON.stringify([['Name', 'Depth (m)', ''], ['Flume A', '0.25', ''], ['B \\| C', '12', 'x']]) && t.align.join() === 'left,right,' && T.tableAt(src.length, line, 7) === null, JSON.stringify(t));
+  const f = T.formatTable(t.rows, t.align);
+  check('its columns are lined up', JSON.stringify(f) === JSON.stringify(['| Name    | Depth (m) |     |', '| :------ | --------: | --- |', '| Flume A |      0.25 |     |', '| B \\| C  |        12 | x   |']), JSON.stringify(f));
+  check('lining up twice changes nothing', JSON.stringify(T.formatTable(T.tableAt(4, i => f[i], 0).rows, t.align)) === JSON.stringify(f));
+  const c = T.cellAt('| ab |c|', 4);
+  check('the cursor keeps its place in the cell', c.col === 0 && c.at === 2 && T.offsetIn('| ab     | c |', 0, 3) === 5 && T.cellAt('|  |c|', 2).at === 0, JSON.stringify(c));
+  check('accents and vowel signs take no width, wide letters two', T.textWidth('জলের') === 3 && T.textWidth('水位') === 4 && T.textWidth('e\u0301') === 1, String(T.textWidth('জলের')));
+  const ed = T.editTable(t, 1, 1, 'deleteCol'), up = T.editTable(t, 0, 0, 'rowAbove');
+  check('rows and columns are added and deleted; the header stays first', ed.align.join() === 'left,' && ed.rows[1].join() === 'Flume A,' && up.row === 1 && up.rows[0][0] === 'Name' && up.rows[1].join('') === '' && T.editTable({ first: 0, last: 1, rows: [['a']], align: [''] }, 0, 0, 'deleteCol') === null);
+  const doc = ['```', '| a | b |', '| - | - |', '```', '| a | b |', '| - | - |', '| 1 | 2 |', 'x', 'a | b', '---'];
+  check('tables in code and setext headings are not tables', JSON.stringify(T.findTables(doc.length, i => doc[i])) === '[[4,6]]', JSON.stringify(T.findTables(doc.length, i => doc[i])));
+}
+
+// Word count (src/renderer/vault/words.ts).
+{
+  const W = await load('vault', 'words');
+  const n = t => W.countWords(t).words;
+  check('words are counted as a reader sees them, without Markdown marks', n('---\ntags: [a, b]\n---\n# My title\n\nSome **bold** text with [[Note|two words]] and [a link](https://x.org/a/b).\n\n- [ ] one task\n\n| A | B |\n| --- | --- |\n| 1 | 2.5 |\n\n![[pic.png]]\n') === 17, String(n('---\ntags: [a, b]\n---\n# My title\n\nSome **bold** text with [[Note|two words]] and [a link](https://x.org/a/b).\n\n- [ ] one task\n\n| A | B |\n| --- | --- |\n| 1 | 2.5 |\n\n![[pic.png]]\n')));
+  check('hyphens, apostrophes and Bangla words count as one word each', n("It's well-known: হাওরের জলের স্তর") === 5 && n('') === 0 && n('   \n') === 0, String(n("It's well-known: হাওরের জলের স্তর")));
+  check('the label shows the selection too', W.countLabel({ words: 1204, chars: 1 }, { words: 12, chars: 1 }) === '12 of 1,204 words' && W.countLabel({ words: 1, chars: 1 }, null) === '1 word');
+}
+
+// Merge and split notes (src/renderer/vault/compose.ts).
+{
+  const P = await load('vault', 'compose');
+  const m = P.mergeText('---\ntags: [a]\ntitle: One\n---\nFirst\n', '---\ntags: [b, a]\nyear: 2026\n---\nSecond\n', 'Two');
+  check('merging joins the text under a heading, and the properties and tags', m === '---\ntags: [a, b]\ntitle: One\nyear: 2026\n---\nFirst\n\n# Two\n\nSecond\n', JSON.stringify(m));
+  check('a note that starts with its own name keeps one heading; an empty target works', P.mergeText('', '# Two\nx\n', 'Two') === '# Two\nx\n' && P.mergeText('A\n', '', 'B') === 'A\n\n# B\n');
+  const files = ['a/fig.png', 'b/fig.png', 'a/Src.md', 'b/Dst.md', 'c/Far.md'];
+  const r = P.rebase('![[fig.png]] [x](fig.png) [[Far]] [[Nope]]', 'a/Src.md', 'b/Dst.md', files);
+  check('links in moved text still find the same files', r === '![[a/fig.png]] [x](../a/fig.png) [[Far]] [[Nope]]', r);
+  const t = 'top\n# A\none\n## B\ntwo\n# C\nthree';
+  check('the section around the cursor ends at the next heading of its level', t.slice(...Object.values(P.sectionAt(t, 9)).slice(0, 2)) === '# A\none\n## B\ntwo\n' && P.sectionAt(t, 1) === null && P.sectionAt(t, t.length).title === 'C');
+  check('the new note gets a name from its heading or first words, and no doubled heading', P.nameFor('## Field **work**\ntext') === 'Field work' && P.nameFor('- one two three four five six seven eight') === 'one two three four five six seven' && P.movedText('## Plan\n\ntext\n\n', 'Plan') === 'text\n');
+}
+
+// Icons and colours of folders and notes (src/renderer/vault/looks.ts).
+{
+  const L = await load('vault', 'looks');
+  const looks = L.cleanLooks({ looks: { a: { icon: 'waves', color: '#1c7ed6' }, 'a/n.md': { icon: 'star' }, ab: { color: '#e03131' }, bad: { icon: 'nope', color: 'url(x)' } } });
+  check('only known icons and plain colours are read', JSON.stringify(Object.keys(looks)) === '["a","a/n.md","ab"]' && JSON.stringify(L.cleanLooks(null)) === '{}');
+  check('icons follow a renamed folder and its notes, and go when it is deleted', JSON.stringify(Object.keys(L.moveLooks(looks, 'a', 'x/b'))) === '["x/b","x/b/n.md","ab"]' && JSON.stringify(Object.keys(L.dropLooks(looks, 'a'))) === '["ab"]');
+}
+
+// Editing the PDF's own text (src/renderer/pdf/textEdit.ts). The letters are read back with pdf.js, which shares no code with it.
+{
+  const out = path.join(work, 'textEdit.mjs');
+  await esbuild.build({
+    stdin: { contents: "export * from './src/renderer/pdf/textEdit'; export * as lib from '@cantoo/pdf-lib';", resolveDir: root, loader: 'ts' },
+    outfile: out, bundle: true, platform: 'node', format: 'esm', logLevel: 'error',
+    banner: { js: "import { createRequire as _req } from 'node:module'; const require = _req(import.meta.url);" },
+  });
+  const X = await import(pathToFileURL(out).href);
+  const pdfjs = await import(pathToFileURL(path.join(root, 'node_modules', 'pdfjs-dist', 'legacy', 'build', 'pdf.mjs')).href);
+  const { PDFDocument, PDFName } = X.lib;
+  const fixture = n => new Uint8Array(fs.readFileSync(path.join(root, 'tools', 'fixtures', n)));
+  const open = b => PDFDocument.load(b, { updateMetadata: false });
+  /** Every text piece of a page with its place, as pdf.js sees it. */
+  const seen = async (bytes, page = 1) => {
+    const d = await pdfjs.getDocument({ data: bytes.slice(), verbosity: 0, standardFontDataUrl: path.join(root, 'node_modules', 'pdfjs-dist', 'standard_fonts') + '/' }).promise;
+    const items = (await (await d.getPage(page)).getTextContent()).items.filter(x => x.str.trim());
+    await d.loadingTask.destroy();
+    return { text: items.map(x => x.str).join(' ').replace(/\s+/g, ' ').normalize('NFKC'), at: items.map(x => `${x.str}@${x.transform[4].toFixed(1)},${x.transform[5].toFixed(1)}`) };
+  };
+  const line = (doc, page, start) => X.readPage(doc, page).lines.find(l => l.text.startsWith(start));
+  const change = (doc, page, start, fn) => { const l = line(doc, page, start); return X.changeLine(doc, page, l.index, l.text, fn(l.text)); };
+  const save = doc => doc.save({ useObjectStreams: false, updateFieldAppearances: false });
+  const why = fn => { try { fn(); return ''; } catch (e) { return `${e.reason}:${e.detail}`; } };
+
+  const word = fixture('edit-word.pdf'), plain = fixture('edit-plain.pdf');
+  const was = await seen(word);
+  {
+    const doc = await open(word), end = line(doc, 0, 'hills to the sea').u1;
+    const r = change(doc, 0, 'hills to the sea', t => t.replace('hills', 'mountains').replace(' the flow', ' flow'));
+    const got = await seen(await save(doc)), l = line(doc, 0, 'mountains');
+    const others = a => a.filter(x => !/,637\.\d$/.test(x)).join('|');
+    check('a line of a Word-like PDF is rewritten with the PDF’s own letters', r.otherFont === '' && !r.tooLong && got.text.includes('mountains to the sea. In the dry season flow is small') && !got.text.includes('hills to the sea. In the dry season flow'), JSON.stringify(r) + got.text.slice(0, 400));
+    check('nothing else on the page moves, and the straight right edge stays', others(got.at) === others(was.at) && Math.abs(l.u1 - end) < 0.1, String(l.u1));
+  }
+  {
+    const doc = await open(word);
+    const r = change(doc, 0, 'Bold start', t => t.replace('normal', 'QUIZ'));
+    const got = await seen(await save(doc));
+    check('letters the PDF’s font lacks come from a similar font', r.otherFont === 'QUIZ' && got.text.includes('then QUIZ text, then italic words'), JSON.stringify(r) + got.text);
+    const before = await save(doc);
+    check('Bangla lines and letters no font has are refused, and the page stays as it was', line(doc, 0, 'বাংলা').problem === 'letters' && why(() => change(doc, 0, 'Rahim', () => 'রহিম')).startsWith('script') && why(() => change(doc, 0, 'Rahim', t => t + ' 水')) === 'missing:水' && Buffer.compare(Buffer.from(before), Buffer.from(await save(doc))) === 0);
+    const l = line(doc, 0, 'Rahim');
+    check('a line that is no longer the same is not touched', why(() => X.changeLine(doc, 0, l.index, 'Karim', 'x')) === 'changed:');
+    X.changeLine(doc, 0, l.index, l.text, '');
+    check('an emptied line is gone', !(await seen(await save(doc))).text.includes('Rahim') && !line(doc, 0, 'Rahim'));
+  }
+  {
+    const doc = await open(plain);
+    change(doc, 0, 'Monthly', () => 'Weekly river report');
+    change(doc, 0, 'Turned', t => t.replace('label', 'words here'));
+    change(doc, 0, '410 mm', () => '9 mm');
+    const bytes = await save(doc), one = await seen(bytes), two = await seen(bytes, 2);
+    check('a heading shared by two pages changes only on the page being edited', one.text.includes('Weekly river report') && !one.text.includes('Monthly') && two.text.includes('Monthly river report'), two.text);
+    check('turned text and table cells are edited in place', one.at.some(x => x.startsWith('Turned words here@500.0,300.0')) && one.at.some(x => x.startsWith('9 mm@182.0')) && one.at.some(x => x.startsWith('1530@292.0')), one.at.join('|'));
+    const r = change(doc, 0, 'near the banks.', t => t.replace('carries', 'slowly and always carries'));
+    check('a line that outgrows its space is reported', r.tooLong);
+  }
+  {
+    // As LaTeX writes: gaps instead of spaces, kerning, a joined "fi", and only the letters the page uses.
+    const doc = await PDFDocument.create(), page = doc.addPage([300, 200]), ctx = doc.context;
+    const widths = Array(256).fill(500);
+    const font = ctx.register(ctx.obj({ Type: 'Font', Subtype: 'Type1', BaseFont: 'ABCDEF+CMR10', FirstChar: 0, LastChar: 255, Widths: widths, Encoding: { Type: 'Encoding', Differences: [12, 'fi'] }, FontDescriptor: ctx.register(ctx.obj({ Type: 'FontDescriptor', FontName: 'ABCDEF+CMR10', Flags: 4, FontFile3: ctx.register(ctx.stream('x', { Subtype: 'Type1C' })) })) }));
+    page.node.set(PDFName.of('Resources'), ctx.obj({ Font: { F1: font } }));
+    page.node.set(PDFName.of('Contents'), ctx.register(ctx.stream('BT /F1 10 Tf 20 100 Td [(The)-333(\\014rst)-333(v)27(alue)-333(is)-333(here)]TJ 0 -14 Td [(second)-333(line)]TJ ET')));
+    const l = line(doc, 0, 'The');
+    const r = change(doc, 0, 'The', t => t.replace('value is', 'fire truth is'));
+    const after = X.readPage(doc, 0), codes = after.shows[0].glyphs.map(g => g.code.code);
+    check('LaTeX text: gaps read as spaces and joined letters are used again', l.text === 'The first value is here' && r.otherFont === '' && after.lines[0].text === 'The first fire truth is here' && codes.filter(c => c === 12).length === 2 && after.lines[1].text === 'second line' && Math.abs(after.lines[1].y - 86) < 0.01, JSON.stringify([l.text, r, after.lines.map(x => x.text)]));
+  }
+}
+
 fs.rmSync(work, { recursive: true, force: true });
 const failed = results.filter(r => !r).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);

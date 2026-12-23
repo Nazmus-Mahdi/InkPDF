@@ -10,7 +10,7 @@ Everything Ink PDF does, and how. The short version with pictures is in the [REA
 
 ## 1. Install
 
-1. Download `Ink-PDF-Setup-1.2.0.exe` from the repository's **Releases** page, or build it (section 5).
+1. Download `Ink-PDF-Setup-1.3.0.exe` from the repository's **Releases** page, or build it (section 5).
 2. Run it.
 3. Windows SmartScreen may warn, because the installer is not signed. Click **More info**, then **Run anyway**.
 4. Choose the install folder (the default is your user folder, so no admin rights are needed).
@@ -77,6 +77,18 @@ PDFs you open in Edge from the web are not affected.
 | Save pages as pictures | More → Pages → Save pages as pictures…: type the pages (like 1-3, 5, or all), pick **For the screen** (150 dpi) or **For printing** (300 dpi), and a folder. Each page becomes a PNG named after the file and page, for slides, reports or a chat. Highlighters keep the text under them readable. Switch off **Include my annotations** for the page alone. Files already there are kept |
 | All shortcuts | F1 |
 
+### Edit the PDF's own text
+
+More → Pages → **Edit the PDF's text** (Ctrl+Shift+E). Every line you can change gets a thin frame.
+
+1. Click a line, type, and press **Enter**. **Esc** drops the change. Clicking another line keeps the first one.
+2. **Undo** in the bar (or Ctrl+Z) takes back the last change.
+3. **Done** (or Esc) ends it. Nothing is written to the file until you save.
+
+- One line at a time: words don't move to the next line. In a paragraph with straight edges the spaces are adjusted to fit; when a line gets too long, Ink PDF says so.
+- PDFs often hold only the letters they use. If you type one that is missing, that word gets a similar font.
+- It can't change scans (they are pictures), Bangla, Arabic and other joined scripts, text from top to bottom, or PDFs that don't say which letters they show. Ink PDF says so when you click such a line, and leaves it alone.
+
 ### Tools
 
 | Tool | Key | Notes |
@@ -129,6 +141,13 @@ Notes live in a **notes folder** (Obsidian calls it a vault): a normal folder of
 | Search | Ctrl+Shift+F searches every note. All words must match; `"exact phrase"`, `tag:#exam` and `path:folder` narrow it down. Ctrl+F searches inside the open note |
 | Find a note | Ctrl+O: type a few letters, Enter. If nothing matches, Enter creates it |
 | Links panel | On the right: **Linked mentions** (notes that link here), outgoing links, unlinked mentions, the outline of headings and the note's tags |
+| Handwriting | The brush in the toolbar (Ctrl+Shift+D) puts a drawing box in the note. Write with a pen, or with the mouse; pick a colour, width, highlighter, eraser and plain, lined or grid paper; drag the bottom edge to make it taller. **Done** closes the tools; writing on it again opens them. It is saved with the note (Ctrl+S) as a `Drawing ….svg` picture, so Obsidian shows it too |
+| Tables | The **Table** button: pick the size. **Tab** goes to the next cell, **Enter** to the row below (a new one at the end), and the columns line up while you type. In a table, the button adds, deletes and aligns rows and columns. Typing `| A | B` and Tab starts a table too |
+| Word count | At the bottom right of the note. With text selected it counts only that |
+| Note beside a PDF | **Split view** in the PDF, then **A note…**. Or, in a note: More → **Show beside the PDF**. Ctrl+Shift+L adds a link to the page you are reading |
+| Merge and split | In a note, More → **Merge into another note…** adds it to the end of the other one, and links to it follow. More → **Move this section to a new note…** (or the selected text) splits a long note and leaves a link |
+| Icons and colours | Right-click a folder or note → **Icon and colour…**. They show only in Ink PDF (kept in the hidden `.ink-pdf.json` in the notes folder), not in Obsidian |
+| Export as PDF | More → **Export as PDF…** makes an A4 PDF of the note as it looks in reading view, with real text, pictures and headings as contents, and offers to open it |
 | Back and forward | Alt+← and Alt+→, or the arrows above the note |
 | Save web pages | A Chrome button saves the page you are reading as a note in `clippings`, without opening Ink PDF's window. See [clipper/README.md](../clipper/README.md) |
 | Today's note | The calendar button opens (or makes) a note named after today, like `2026-12-22` |
@@ -164,7 +183,7 @@ npm start
 | Command | Does |
 |---|---|
 | `npm run typecheck` | TypeScript check |
-| `npm test` | End-to-end tests of the real app (`tools/e2e.mjs`, 315 checks, then `tools/e2e2.mjs`, 51 checks for the 1.1 features and split view, then `tools/e2e3.mjs`, 36 checks for notes; it borrows the clipboard and restores your text) |
+| `npm test` | End-to-end tests of the real app (`tools/e2e.mjs`, 315 checks, then `tools/e2e2.mjs`, 51 checks for the 1.1 features and split view, then `tools/e2e3.mjs`, `e2e4.mjs` and `e2e5.mjs` for notes, web clips and the 1.3 features; it borrows the clipboard and restores your text) |
 | `node tools/screenshots.mjs` | Makes the README pictures in `docs\images` from the real app |
 | `npm run test:unit` | Quick checks of safe saving (no app window) |
 | `npm run dist` | Builds `release\Ink-PDF-Setup-<version>.exe`. To publish a release, see [RELEASING.md](RELEASING.md) |

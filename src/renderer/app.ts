@@ -43,6 +43,7 @@ import { NUMBER_PLACES, NUMBER_STYLES, addPageNumbers, numberText, type NumberPl
 import { MEASURE_UNITS, PAPER_SCALE, formatScale, formatValue, measureHook, ratioFor, type MeasureScale, type MeasureUnit } from './canvas/tools/measure';
 import { Sidebar } from './ui/sidebar';
 import { FocusLine, type FocusSize } from './ui/focusLine';
+import { EditText } from './ui/editText';
 import { TextBar } from './ui/textBar';
 import { RefPreview } from './ui/refPreview';
 import { fmtTime, LEAD_IN_MS, micError, Player, Recorder, type AudioClip } from './ui/audio';
@@ -111,6 +112,7 @@ export class App {
   private root = document.getElementById('app')!;
   /** Reading focus: dims all but a band of lines around the pointer (F). */
   private focusLine!: FocusLine;
+  private editText!: EditText;
   private busy = false;
   private textBar!: TextBar;
   /** Popup that shows where a link in the PDF points (citations, figures) while you hover it. */
@@ -183,6 +185,13 @@ export class App {
     this.refPreview = new RefPreview(() => (this.doc && !this.canvas ? this.view : null), () => !this.ann.annotating);
     this.activate(this.createTab());
     this.focusLine = new FocusLine(this.el.stage);
+    this.editText = new EditText({
+      stage: this.el.stage,
+      view: () => this.view,
+      source: () => (this.doc && !this.canvas ? { base: this.doc.base, password: this.doc.password } : null),
+      apply: edit => this.changePages(edit, i => i, this.view.page - 1, '', {}, true),
+      onStop: () => this.el.container.focus({ preventScroll: true }),
+    });
     this.wireWindow();
     const init = await api.initial();
     this.root.classList.toggle('dev', !!init.dev);
@@ -314,7 +323,12 @@ export class App {
       openPdf: (p, page) => void this.openPdfAt(p, page),
       activePdf: () => this.activePdf(),
       leave: () => this.leaveNotes(),
-      dirtyChanged: () => this.syncWindow(),
+      dirtyChanged: () => {
+        this.syncWindow();
+        for (const x of this.splits.values()) x.noteChanged();
+      },
+      pdfOpen: p => this.tabs.some(t => t.doc?.path && t.doc.path.toLowerCase() === p.toLowerCase()),
+      besidePdf: () => void this.noteBesidePdf(),
       setTitle: t => {
         this.el.name.textContent = t;
         this.el.name.title = this.nv.vault?.path ?? '';
@@ -427,9 +441,11 @@ export class App {
   }
 
   private enterNotes() {
+    this.editText.stop();
     if (!this.el.findbar.hidden) this.closeFind();
     closeMenu();
     this.ann.setSpace(false);
+    this.nv.dock();
     this.root.classList.add('notes-mode');
     this.el.notesBtn.classList.add('on');
     this.el.notesBtn.setAttribute('aria-pressed', 'true');
@@ -511,6 +527,7 @@ export class App {
     const prev = this.tab; // undefined at start-up; may be a tab that was just closed
     const old = this.tabs.includes(prev) ? prev : null;
     if (old && old !== tab) {
+      this.editText.stop();
       if (!this.el.findbar.hidden) this.closeFind();
       closeMenu();
       old.ann.setSpace(false);
@@ -544,6 +561,7 @@ export class App {
     api.setTitle(`${d.name} – Ink PDF`);
     this.showDirty();
     this.syncAnnotateUi(tab.ann.annotating);
+    this.placeNote();
     if (tab.canvas) {
       this.updateZoomLabel();
       this.updateFitBtn();
@@ -600,6 +618,8 @@ export class App {
   private async confirmClose(tab: DocTab): Promise<boolean> {
     // An audio notes recording in this tab is kept first, so closing asks to save it too.
     if (this.rec?.tab === tab) await this.stopRecording();
+    // So is a line of the PDF's text that is still being typed.
+    if (tab === this.tab && !(await this.editText.commit())) return false;
     if (!tab.dirty || !tab.doc) return true;
     if (tab !== this.tab) this.activate(tab);
     const choice = await showDialog({
@@ -671,7 +691,7 @@ export class App {
       for (let n = 0; this.busy && n < 600; n++) await new Promise(r => setTimeout(r, 100));
       // A note with unsaved changes asks first, like a PDF.
       if (this.nv.unsaved) {
-        if (!this.nv.active) this.enterNotes();
+        if (!this.nv.active && !this.nv.embedded) this.enterNotes();
         if (!(await this.nv.confirmLeave())) return;
       }
       for (const t of [...this.tabs]) if (!(await this.confirmClose(t))) return;
@@ -891,6 +911,7 @@ export class App {
     if (this.zb?.on) void this.zb.set(false);
     if (this.ruler.visible) this.ruler.toggle(false);
     if (this.focusLine?.on) this.focusLine.set(false);
+    this.editText?.stop();
     this.inkWatch?.();
     this.inkWatch = null;
     this.root.classList.remove('ink-hidden');
@@ -1093,11 +1114,15 @@ export class App {
 
   /**
    * Edits the page list of the base document, moves annotations with their pages and reloads.
-   * The change is part of the next save; a toast offers to undo it.
+   * The change is part of the next save; a toast offers to undo it. `quiet` is for changes inside
+   * the pages (Edit text): no toast, the view stays where it is, and errors go to the caller.
+   * Returns a function that takes the change back, or null when there was an error.
    */
-  private async changePages(edit: (doc: PDFDocument) => void | Promise<void>, remap: (i: number) => number | null, goTo: number, label: string, extra: Record<number, string[]> = {}) {
+  private async changePages(edit: (doc: PDFDocument) => void | Promise<void>, remap: (i: number) => number | null, goTo: number, label: string, extra: Record<number, string[]> = {}, quiet = false): Promise<(() => Promise<boolean>) | null> {
     const d = this.doc!;
+    if (this.busy) return null;
     this.busy = true;
+    if (!quiet) this.editText.close();
     try {
       this.ann.finishEditing();
       const pdfDoc = this.view.doc!;
@@ -1119,21 +1144,26 @@ export class App {
       Object.assign(pages, extra);
       const marksBefore = d.bookmarks;
       d.bookmarks = remapBookmarks(d.bookmarks, remap);
-      await this.reloadPdf(next, pages, goTo);
+      await this.reloadPdf(next, pages, goTo, quiet);
       this.setDirty(true);
       // Undo belongs to this tab: if another tab is showing, switch back first.
       const tab = this.tab;
-      toast(label, 6000, {
-        label: 'Undo',
-        run: () => {
-          if (this.busy || !this.tabs.includes(tab) || tab.doc !== d) return;
-          if (this.tab !== tab) this.activate(tab);
-          d.bookmarks = marksBefore;
-          void this.reloadPdf(base, Object.fromEntries(before), page).then(() => this.setDirty(true, tab));
-        },
-      });
+      const back = async () => {
+        if (this.busy || !this.tabs.includes(tab) || tab.doc !== d) return false;
+        // Another change since then: going back would drop that one too.
+        if (quiet && d.base !== next) return false;
+        if (this.tab !== tab) this.activate(tab);
+        d.bookmarks = marksBefore;
+        await this.reloadPdf(base, quiet ? Object.fromEntries(this.ann.snapshot()) : Object.fromEntries(before), page, quiet);
+        this.setDirty(true, tab);
+        return true;
+      };
+      if (!quiet) toast(label, 6000, { label: 'Undo', run: () => void back() });
+      return back;
     } catch (err) {
+      if (quiet) throw err;
       await showDialog({ title: 'Couldn’t change the pages', body: h('p', { class: 'msg' }, friendlyError(err)), actions: [{ id: 'ok', label: 'OK', primary: true }] });
+      return null;
     } finally {
       this.busy = false;
     }
@@ -1355,8 +1385,9 @@ export class App {
   }
 
   /** Shows new base bytes with these annotations, keeping zoom and annotate mode. */
-  private async reloadPdf(bytes: Uint8Array, pages: Record<number, string[]>, goTo: number) {
+  private async reloadPdf(bytes: Uint8Array, pages: Record<number, string[]>, goTo: number, stay = false) {
     const scale = this.view.scaleValue;
+    const place = stay ? this.holdPlace() : null;
     this.ann.reset(pages);
     await this.view.open(bytes.slice(), this.doc!.password);
     this.doc!.base = bytes;
@@ -1366,6 +1397,54 @@ export class App {
     this.el.pageIn.value = String(this.view.page);
     this.afterPdfOpen();
     if (this.ann.annotating) this.ann.setTool(this.ann.toolName);
+    place?.();
+  }
+
+  /**
+   * Remembers what is on screen and shows a still picture of it while the document is read again.
+   * The returned function scrolls back to the same place and removes the picture once the page is drawn.
+   */
+  private holdPlace(): () => void {
+    const c = this.el.container, view = this.view, page = view.page;
+    const div = () => view.pageView(page - 1)?.div as HTMLElement | undefined;
+    const dy = c.scrollTop - (div()?.offsetTop ?? 0), left = c.scrollLeft;
+    const at = this.el.stage.getBoundingClientRect(), seen = c.getBoundingClientRect();
+    const still = h('div', { class: 'page-still', 'aria-hidden': 'true' });
+    still.style.cssText = `left:${seen.left - at.left}px;top:${seen.top - at.top}px;width:${c.clientWidth}px;height:${c.clientHeight}px`;
+    for (const src of c.querySelectorAll<HTMLCanvasElement>('.page canvas')) {
+      const b = src.getBoundingClientRect();
+      if (!b.width || !src.width || b.bottom < seen.top || b.top > seen.bottom) continue;
+      const copy = h('canvas', {}) as HTMLCanvasElement;
+      copy.width = src.width;
+      copy.height = src.height;
+      copy.getContext('2d')!.drawImage(src, 0, 0);
+      copy.style.cssText = `left:${b.left - seen.left}px;top:${b.top - seen.top}px;width:${b.width}px;height:${b.height}px`;
+      still.append(copy);
+    }
+    this.el.stage.append(still);
+    const drop = () => { view.eventBus.off('pagerendered', drop); clearTimeout(timer); requestAnimationFrame(() => still.remove()); };
+    const timer = setTimeout(drop, 4000);
+    return () => {
+      const go = () => { c.scrollTop = (div()?.offsetTop ?? 0) + dy; c.scrollLeft = left; };
+      go();
+      // Pages of other sizes find their place a little later.
+      void (view.viewer as any).pagesPromise?.then(() => { if (still.isConnected) go(); });
+      view.eventBus.on('pagerendered', drop);
+    };
+  }
+
+  private present() {
+    this.editText.stop();
+    void this.presenter.start();
+  }
+
+  /** Clicking a line of the PDF's own text changes it (Ctrl+Shift+E). */
+  toggleEditText() {
+    if (this.editText.on) return void this.editText.done();
+    if (!this.doc || this.canvas || this.busy) return;
+    if (this.ann.annotating) this.setAnnotating(false);
+    if (this.zb?.on) void this.zb.set(false);
+    this.editText.start();
   }
 
   private pageMenu(page: number, x: number, y: number) {
@@ -1537,6 +1616,7 @@ export class App {
   }
 
   async save(): Promise<boolean> {
+    if (!(await this.editText.commit())) return false;
     if (!this.doc || this.busy) return false;
     if (!this.doc.path) return this.saveAs();
     // The tab, file and edit count this save started with: the user may switch tabs or keep drawing meanwhile.
@@ -1572,6 +1652,7 @@ export class App {
   }
 
   async saveAs(): Promise<boolean> {
+    if (!(await this.editText.commit())) return false;
     if (!this.doc) return false;
     const untitled = !this.doc.path;
     const suggested = untitled ? this.doc.name + '.pdf' : this.doc.path.replace(/(\.pdf)?$/i, ' (annotated).pdf');
@@ -1618,6 +1699,7 @@ export class App {
 
   setAnnotating(on: boolean) {
     if (on && !this.doc) return;
+    if (on) this.editText.stop();
     if (on) this.root.classList.remove('ink-hidden'); // drawing shows your annotations again
     this.ann.setAnnotating(on);
     this.syncAnnotateUi(on);
@@ -2337,20 +2419,63 @@ export class App {
     }
     const cur = this.splits.get(tab);
     if (cur) {
-      cur.close();
       this.splits.delete(tab);
+      cur.close();
     } else {
       // The right half waits for a pick: this PDF or another open one (PPC's wish: not automatically this one).
       const s = new SplitView(tab.pane, {
         choices: () => this.tabs.filter(t => t.doc && !t.canvas).map(t => ({ source: this.splitSource(t), same: t === tab })),
         openOther: () => this.openForSplit(tab),
         close: () => { if (this.splits.get(tab) === s) void this.toggleSplit(); },
+        showNote: into => this.pickSplitNote(into),
+        noteName: () => this.nv.noteTitle,
+        noteGone: () => this.noteLeft(),
       });
       this.splits.set(tab, s);
     }
     // The left side changed width: fit its pages again.
     tab.view.setScale(tab.view.scaleValue as any);
     this.syncSplitBtn();
+  }
+
+  /** The split's "A note…": the notes folder used last (or a pick), then which note. */
+  private async pickSplitNote(into: HTMLElement): Promise<boolean> {
+    if (!this.nv.vault) {
+      let v = null;
+      for (const r of await api.vault.recent()) if ((v = await api.vault.openRecent(r.path))) break;
+      v ??= await api.vault.pick();
+      if (!v || !(await this.nv.open(v))) return false;
+    }
+    if (!(await this.nv.pickNote())) return false;
+    this.nv.attach(into);
+    requestAnimationFrame(() => this.nv.focusEditor());
+    return true;
+  }
+
+  /** Notes → Show beside the PDF: the open note goes to the right half of the PDF being read. */
+  private async noteBesidePdf() {
+    const t = [this.tab, ...this.tabs].find(x => x.doc?.path && !x.canvas);
+    if (!t) return;
+    this.leaveNotes();
+    if (t !== this.tab) this.activate(t);
+    if (!this.splits.has(t)) await this.toggleSplit();
+    this.splits.get(t)!.holdNote();
+    this.placeNote();
+    this.nv.focusEditor();
+  }
+
+  /** The note belongs to the shown tab's split, or to the notes workspace. There is one open note. */
+  private placeNote() {
+    const s = this.splits.get(this.tab);
+    if (s?.note && !this.nv.active) this.nv.attach(s.noteHost);
+    else this.nv.dock();
+  }
+
+  /** The note went out of view. Its unsaved text is kept, but say so. */
+  private noteLeft() {
+    this.placeNote();
+    if (!this.nv.unsaved || this.nv.embedded) return;
+    toast(`“${this.nv.noteTitle.replace(/^● /, '')}” still has unsaved changes`, 6000, { label: 'Save', run: () => void this.nv.save() });
   }
 
   /** A tab as something the right half of split view can show. */
@@ -2420,6 +2545,8 @@ export class App {
   private pagesMenu(): MenuItem[] {
     const p = this.view.page;
     return [
+      { label: 'Edit the PDF’s text', icon: 'textEdit', hint: 'Ctrl+Shift+E', checked: this.editText.on ? true : undefined, action: () => this.toggleEditText() },
+      { separator: true },
       { label: 'Insert page…', icon: 'pageAdd', action: () => void this.insertPageFlow() },
       { label: 'Duplicate this page', icon: 'copy', action: () => void this.duplicatePage(p) },
       { label: 'Delete this page', icon: 'pageRemove', disabled: this.view.pageCount <= 1, action: () => void this.deletePage(p) },
@@ -2448,7 +2575,7 @@ export class App {
       ]),
       { separator: true },
       { label: 'Full screen', icon: 'fullscreen', hint: 'F11', action: () => this.toggleFullScreen() },
-      { label: 'Present', icon: 'present', hint: 'F5', disabled: !pdf, action: () => void this.presenter.start() },
+      { label: 'Present', icon: 'present', hint: 'F5', disabled: !pdf, action: () => this.present() },
       { separator: true },
       { label: 'Theme', icon: 'theme', hint: '›', action: () => this.themeMenu() },
       { label: 'Page colour', icon: 'file', hint: '›', action: () => this.pageColorMenu() },
@@ -2544,7 +2671,7 @@ export class App {
       ['Reading', [
         ['Ctrl+O', 'Open'], ['Ctrl+Shift+N', 'New PDF (pages or infinite canvas)'], ['Ctrl+S', 'Save'], ['Ctrl+Shift+S', 'Save a copy'], ['Ctrl+P', 'Print'], ['R', 'Ruler (strokes along its edge are straight)'],
         ['Ctrl+F · F3', 'Find · next match'], ['Ctrl + wheel · Ctrl+= / −', 'Zoom'], ['Ctrl+0', 'Fit to width'],
-        ['Page Up / Down · Home / End', 'Move through pages'], ['Ctrl+G', 'Go to page'], ['Ctrl+D', 'Bookmark this page (again removes it)'], ['H', 'Highlight selected text'],
+        ['Ctrl+Shift+E', 'Edit the PDF’s own text'], ['Page Up / Down · Home / End', 'Move through pages'], ['Ctrl+G', 'Go to page'], ['Ctrl+D', 'Bookmark this page (again removes it)'], ['H', 'Highlight selected text'],
       ]],
       ['Tabs', [
         ['Ctrl+O', 'Open a PDF in a new tab'], ['Ctrl+Tab · Ctrl+Shift+Tab', 'Next tab · previous tab'], ['Ctrl+W', 'Close tab'],
@@ -2755,6 +2882,8 @@ export class App {
       depth = 0;
       this.el.drop.hidden = true;
       const files = [...(e.dataTransfer?.files ?? [])];
+      // A picture dropped on the note beside the PDF goes into the note (the editor takes it).
+      if ((e.target as HTMLElement).closest?.('.split-note') && !files.some(f => /\.pdf$/i.test(f.name))) return;
       const pdfs = files.filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
       const imgs = files.filter(f => f.type.startsWith('image/'));
       if (!pdfs.length && imgs.length && this.doc) {
@@ -2817,6 +2946,16 @@ export class App {
       return;
     }
 
+    // Keys typed in the note beside the PDF belong to the note (Ctrl+S saves the note, not the PDF).
+    if (this.nv.embedded && t.closest('.split-note')) {
+      if (this.nv.onKey(e)) return;
+      if (e.key === 'F1') return run(() => this.showShortcuts());
+      if (e.key === 'F11') return run(() => this.toggleFullScreen());
+      if (ctrl && e.key === 'Tab') return run(() => this.cycleTab(e.shiftKey ? -1 : 1));
+      if (ctrl && (e.key === '\\' || e.code === 'Backslash' || e.code === 'IntlBackslash')) return run(() => void this.toggleSplit());
+      return;
+    }
+
     // Global
     if (ctrl && k === 'o') return run(() => void this.openDialog());
     if (ctrl && e.shiftKey && k === 'n') return run(() => void this.newDocDialog());
@@ -2824,7 +2963,7 @@ export class App {
     if (e.key === 'F1') return run(() => this.showShortcuts());
     if (e.key === 'F11') return run(() => this.toggleFullScreen());
     if (e.key === 'Escape' && !typing && this.root.classList.contains('fullscreen') && !this.pres?.on && !this.ann.annotating) return run(() => this.toggleFullScreen());
-    if (e.key === 'F5' && this.doc && !this.canvas) return run(() => void this.presenter.start());
+    if (e.key === 'F5' && this.doc && !this.canvas) return run(() => this.present());
     if (!this.doc) return;
     if (ctrl && e.key === 'Tab') return run(() => this.cycleTab(e.shiftKey ? -1 : 1));
     if (ctrl && (k === 'w' || e.key === 'F4')) return run(() => void this.closeTab());
@@ -2840,6 +2979,8 @@ export class App {
     if (ctrl && k === '0') return run(() => (this.canvas ? this.canvas.fit(this.canvasBounds()) : this.view.setScale('page-width')));
     if (ctrl && e.shiftKey && k === 'g') return run(() => void this.insertGraph());
     if (ctrl && k === 'g' && !this.canvas) return run(() => this.el.pageIn.focus());
+    if (ctrl && e.shiftKey && k === 'e' && !this.canvas) return run(() => this.toggleEditText());
+    if (this.editText.onKey(e)) return run(() => {});
     if (ctrl && k === 'e') return run(() => void this.insertEquation());
     if (typing) return;
 

@@ -11,6 +11,9 @@ import { search, searchKeymap, highlightSelectionMatches } from '@codemirror/sea
 import { tags as t } from '@lezer/highlight';
 import type { MarkdownConfig } from '@lezer/markdown';
 import { cleanStyle } from './format';
+import type { DrawingDoc } from './drawing';
+import { DrawingPad } from './drawingPad';
+import { tables } from './tableEditor';
 
 /** YAML front matter (--- … --- at the very top) is one block, so its closing --- isn't read as a heading underline. */
 const frontMatter: MarkdownConfig = {
@@ -44,8 +47,12 @@ export interface EditorHost {
   linkTargets(): { insert: string; label: string; detail: string }[];
   /** A blob URL for a picture embed, or null. */
   imageUrl(target: string): Promise<string | null>;
-  /** The text changed (the host saves it a moment later). */
+  /** The drawing behind an .svg embed, or null when it's an ordinary picture. */
+  drawing(target: string): Promise<DrawingDoc | null>;
+  /** The text changed. */
   changed(text: string): void;
+  /** The selection changed (for the word count). */
+  selected(): void;
   /** A picture was pasted; returns the text to insert (an embed), or null. */
   pasteImage(file: File): Promise<string | null>;
 }
@@ -122,19 +129,42 @@ class LinkChip extends WidgetType {
 class Picture extends WidgetType {
   constructor(readonly target: string, readonly host: EditorHost) { super(); }
   eq(o: Picture) { return o.target === this.target; }
-  toDOM() {
+  toDOM(view: EditorView) {
     const wrap = document.createElement('span');
     wrap.className = 'md-embed';
-    const img = document.createElement('img');
-    img.alt = this.target;
-    void this.host.imageUrl(this.target).then(u => {
-      if (u) img.src = u;
-      else wrap.textContent = `Can't find ${this.target}`;
+    const picture = () => {
+      const img = document.createElement('img');
+      img.alt = this.target;
+      img.addEventListener('load', () => view.requestMeasure());
+      void this.host.imageUrl(this.target).then(u => {
+        if (u) img.src = u;
+        else wrap.textContent = `Can't find ${this.target}`;
+      });
+      wrap.append(img);
+    };
+    if (!/\.svg$/i.test(this.target)) picture();
+    else void this.host.drawing(this.target).then(doc => {
+      if (!doc) return picture();
+      if (pads.get(wrap) === null) return; // gone before the file was read
+      wrap.classList.add('drawing');
+      const pad = new DrawingPad(doc, { resized: () => view.requestMeasure(), done: () => view.focus() });
+      pads.set(wrap, pad);
+      wrap.append(pad.el);
+      view.requestMeasure();
     });
-    wrap.append(img);
     return wrap;
   }
+  destroy(dom: HTMLElement) {
+    pads.get(dom)?.destroy();
+    pads.set(dom, null);
+  }
+  ignoreEvent(e: Event) {
+    // The box handles its own pointer and keys.
+    return !!(e.target as HTMLElement).closest?.('.dp');
+  }
 }
+/** The drawing box inside each embed (null once the embed is gone). */
+const pads = new WeakMap<HTMLElement, DrawingPad | null>();
 
 const WIKI = /(!?)\[\[([^\[\]\n|#]*)(?:#([^\[\]\n|]*))?(?:\|([^\[\]\n]*))?\]\]/g;
 const TAG = /(^|[\s(,;])(#[\p{L}\p{N}_\-/]*[\p{L}_\-/][\p{L}\p{N}_\-/]*)/gu;
@@ -153,6 +183,7 @@ function livePreview(host: EditorHost, exists: () => (target: string) => boolean
     const items: { from: number; to: number; deco: Decoration }[] = [];
     const add = (from: number, to: number, deco: Decoration) => items.push({ from, to, deco });
     const codeRanges: [number, number][] = [];
+    const tableRanges: [number, number][] = [];
     const known = exists();
 
     for (const { from, to } of view.visibleRanges) {
@@ -181,6 +212,15 @@ function livePreview(host: EditorHost, exists: () => (target: string) => boolean
               const line = state.doc.line(l);
               add(line.from, line.from, Decoration.line({ class: 'md-codeblock' }));
             }
+            return false;
+          }
+          if (n === 'Table') {
+            // The table being edited: fixed-width letters, so the columns line up, with every mark
+            // showing (hiding ** or [[ ]] would push them out of line).
+            const first = state.doc.lineAt(node.from).number, last = state.doc.lineAt(node.to).number;
+            for (let l = first; l <= last && state.doc.line(l).text.includes('|'); l++) add(state.doc.line(l).from, state.doc.line(l).from, Decoration.line({ class: 'md-tableline' + (l === first ? ' md-tablehead' : l === first + 1 ? ' md-tablerule' : '') }));
+            tableRanges.push([node.from, node.to]);
+            for (const d of node.node.getChildren('TableHeader').concat(node.node.getChildren('TableRow'))) for (const b of d.getChildren('TableDelimiter')) add(b.from, b.to, Decoration.mark({ class: 'md-tablebar' }));
             return false;
           }
           if (n === 'InlineCode') codeRanges.push([node.from, node.to]);
@@ -237,7 +277,7 @@ function livePreview(host: EditorHost, exists: () => (target: string) => boolean
       });
       // Wiki links, embeds and tags: not part of CommonMark, found by pattern.
       const text = state.doc.sliceString(from, to);
-      const inCode = (p: number) => codeRanges.some(([a, b]) => p >= a && p < b);
+      const inCode = (p: number) => codeRanges.some(([a, b]) => p >= a && p < b) || tableRanges.some(([a, b]) => p >= a && p < b);
       for (const m of text.matchAll(WIKI)) {
         const a = from + m.index!, b = a + m[0].length;
         if (inCode(a)) continue;
@@ -414,6 +454,7 @@ export function extensions(host: EditorHost, exists: () => (target: string) => b
     placeholder('Start writing…'),
     autocompletion({ override: [linkCompletion(host)], icons: false }),
     livePreview(host, exists),
+    tables(host, exists),
     Prec.high(keymap.of([
       // Like Obsidian: Enter continues a list, and Enter on an empty item ends it.
       { key: 'Enter', run: insertNewlineContinueMarkupCommand({ nonTightLists: false }) },
@@ -425,7 +466,10 @@ export function extensions(host: EditorHost, exists: () => (target: string) => b
       { key: 'Mod-i', run: toggleWrap('*') },
     ])),
     keymap.of([...closeBracketsKeymap, ...completionKeymap, ...searchKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
-    EditorView.updateListener.of(u => { if (u.docChanged) host.changed(u.state.doc.toString()); }),
+    EditorView.updateListener.of(u => {
+      if (u.docChanged) host.changed(u.state.doc.toString());
+      if (u.docChanged || u.selectionSet) host.selected();
+    }),
     EditorView.domEventHandlers({
       paste(e, view) {
         const file = [...(e.clipboardData?.files ?? [])].find(f => f.type.startsWith('image/'));

@@ -352,12 +352,14 @@ li.open > .tree-item .twisty { transform: rotate(90deg); }
 .pages-warm .pdfViewer .canvasWrapper::after,
 .pages-warm .thumb-frame::after { content: ''; position: absolute; inset: 0; background: #f4ecd8; mix-blend-mode: multiply; pointer-events: none; }
 .pages-dark .pdfViewer .page { --page-bg-color: #1e1e1e; }
+.pages-dark .page-still canvas,
 .pages-dark .pdfViewer .canvasWrapper,
 .pages-dark .pdfViewer .ink-layer,
 .pages-dark .pdfViewer .annotationLayer,
 .pages-dark .thumb-frame { filter: invert(0.88) hue-rotate(180deg); }
 @media (prefers-color-scheme: dark) {
   .pages-auto .pdfViewer .page { --page-bg-color: #1e1e1e; }
+  .pages-auto .page-still canvas,
   .pages-auto .pdfViewer .canvasWrapper,
   .pages-auto .pdfViewer .ink-layer,
   .pages-auto .pdfViewer .annotationLayer,
@@ -1055,3 +1057,89 @@ kbd { display: inline-block; font: 11.5px var(--font); padding: 1px 6px; border:
 @media (prefers-color-scheme: dark) { .md-hl, .markdown mark { background: rgba(255, 214, 0, 0.3); } }
 /* Pastel highlight colours keep dark text, in dark mode too. */
 .md-styled[style*="background"], .markdown mark[style*="background"] { color: #1b1b1f; border-radius: 2px; padding: 0 1px; }
+
+/* Handwriting box inside a note (vault/drawingPad.ts) */
+.md-embed.drawing { margin: 8px 0; }
+.dp { position: relative; border-radius: 8px; outline: none; user-select: none; }
+.dp-body { position: relative; }
+.dp-sheet { display: block; width: 100%; background: #fff; border-radius: 8px; box-shadow: 0 0 0 1px var(--stroke-2); cursor: pointer; }
+.dp.pen-near .dp-sheet, .dp.editing .dp-sheet { touch-action: none; }
+.dp.editing .dp-sheet { cursor: crosshair; box-shadow: 0 0 0 1.5px var(--accent); }
+.dp.editing .dp-sheet.erasing { cursor: cell; }
+.dp-hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px; color: #9a9aa5; font-size: 13px; pointer-events: none; }
+.dp-bar { display: none; align-items: center; flex-wrap: wrap; gap: 2px; margin-bottom: 6px; padding: 4px 6px; border: 1px solid var(--stroke-2); border-radius: 8px; background: var(--card); box-shadow: var(--shadow-1); line-height: 1; }
+.dp.editing .dp-bar { display: flex; }
+.dp-color { width: 24px; height: 24px; margin: 0 1px; padding: 0; border: 3px solid var(--card); border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1px var(--stroke-2); }
+.dp-color.on { box-shadow: 0 0 0 2px var(--accent); }
+.dp-width span { width: var(--w); height: var(--w); border-radius: 50%; background: currentColor; }
+.dp-done { margin-left: auto; height: 28px; padding: 0 14px; border: 0; border-radius: var(--r); background: var(--accent); color: var(--accent-text); font-size: 12.5px; font-weight: 600; }
+.dp-done:hover { background: var(--accent-hover); }
+.dp-grip { position: absolute; left: 0; right: 0; bottom: -7px; height: 14px; display: grid; place-items: center; cursor: ns-resize; touch-action: none; opacity: 0; transition: opacity 0.12s; }
+.dp-grip span { width: 44px; height: 5px; border-radius: 3px; background: var(--accent); }
+.dp:hover .dp-grip { opacity: 0.6; }
+.dp.editing .dp-grip, .dp-grip:hover { opacity: 1; }
+
+/* A note beside the PDF (split view) */
+.split-note { display: none; }
+.split-half.has-note .split-note { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.split-half.has-note .doc-scroll.split-view { display: none; }
+.split-pick-row.note svg { color: #6b3fd6; }
+.nv-main.in-split { flex: 1; border: 0; }
+.nv-main.in-split .nv-doc { padding: 18px 26px 90px; }
+.nv-main.in-split .nv-title { font-size: 21px; }
+.nv-main.in-split .nv-right-btn, .nv-main.in-split .nv-crumbs .dim, .nv-main.in-split .nv-crumbs .sep { display: none; }
+
+/* Tables in notes (vault/tableEditor.ts) */
+.nv-editor .md-tableline { font-family: var(--mono); font-size: 13.5px; line-height: 1.75; white-space: pre; overflow-wrap: normal; padding: 0 !important; background: var(--accent-softer); }
+.nv-editor .md-tablehead { font-weight: 700; border-radius: 6px 6px 0 0; }
+.nv-editor .md-tablerule, .nv-editor .md-tablebar { color: var(--text-3); font-weight: 400; }
+.md-tablewidget { padding: 4px 0; cursor: text; overflow-x: auto; }
+.md-tablewidget table, .markdown table { font-size: 14.5px; line-height: 1.5; }
+.md-tablewidget table { min-width: 40%; }
+.md-tablewidget th, .markdown th { background: var(--hover); font-weight: 600; text-align: left; }
+.markdown .md-props th { background: none; }
+.md-tablewidget td:empty::after, .md-tablewidget th:empty::after { content: "\00a0"; }
+.nt-grid { display: grid; grid-template-columns: repeat(6, 22px); gap: 3px; }
+.nt-grid button { width: 22px; height: 22px; padding: 0; border: 1px solid var(--stroke-2); border-radius: 3px; background: var(--card); }
+.nt-grid button.on { border-color: var(--accent); background: var(--accent-soft); }
+.nt-label { display: grid; place-items: center; background: none !important; color: var(--text-2) !important; height: 20px !important; }
+
+.nv-main { position: relative; }
+.nv-count-words { position: absolute; right: 18px; bottom: 8px; z-index: 3; padding: 2px 10px; border: 1px solid var(--stroke); border-radius: 999px; background: var(--card); color: var(--text-2); font-size: 11.5px; line-height: 18px; }
+
+/* Icons and colours in the file list (vault/looks.ts) */
+.nv-look { flex: none; display: grid; place-items: center; }
+.nv-row .nv-look svg, .lk-now svg { color: var(--look); }
+.lk-pop { width: 246px; }
+.lk-head { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+.lk-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.lk-icons { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; }
+.lk-icons .nb { width: 100%; height: 32px; }
+.lk-icons .nb.on { color: var(--look); background: var(--accent-soft); }
+.lk-colors { display: flex; justify-content: space-between; padding: 2px; }
+.lk-colors .nf-swatch { width: 22px; height: 22px; }
+.nf-swatch.on { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--accent); }
+
+/* ---- editing the PDF's own text */
+.et-bar {
+  position: absolute; z-index: 31; left: 50%; top: 14px; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; border-radius: var(--r-l); white-space: nowrap;
+}
+.et-bar[hidden] { display: none; }
+.et-msg { min-width: 226px; }
+.et-bar .btn { height: 28px; padding: 0 10px; box-shadow: none; }
+.editing-text .textLayer { pointer-events: none; user-select: none; }
+.et-layer { position: absolute; inset: 0; z-index: 25; }
+.et-line {
+  position: absolute; padding: 0; border: 0; border-radius: 2px; background: transparent; cursor: text;
+  box-shadow: 0 0 0 1px color-mix(in srgb, #0f6cbd 32%, transparent);
+}
+.et-line:hover, .et-line:focus-visible { background: color-mix(in srgb, #0f6cbd 14%, transparent); box-shadow: 0 0 0 1.5px #0f6cbd; outline: none; }
+.et-line.no { cursor: not-allowed; box-shadow: none; }
+.et-line.no:hover { background: color-mix(in srgb, #888 16%, transparent); box-shadow: 0 0 0 1px #999; }
+.et-layer.typing .et-line { box-shadow: none; }
+.et-box { position: absolute; z-index: 2; margin-left: -3px; background: #fff; border-radius: 2px; box-shadow: 0 0 0 2px #0f6cbd, 0 4px 14px rgb(0 0 0 / 0.22); }
+.et-box.dark { background: #2b2b2b; }
+.et-input { display: block; width: 100%; height: 100%; margin: 0; padding: 0 3px; border: 0; outline: none; background: transparent; line-height: 1; }
+.page-still { position: absolute; z-index: 24; overflow: hidden; pointer-events: none; }
+.page-still canvas { position: absolute; }

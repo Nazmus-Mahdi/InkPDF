@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { saveErrorMessage, writeAtomic } from './fileio';
 import { CLIP_SCHEME, clipArg, clipText, isClip, parseClipLink } from './clip';
 import { saveClip, wireVault } from './vault';
+import { notePage, wireNotePdf } from './notePdf';
 
 declare const __DEV__: boolean;
 
@@ -550,12 +551,15 @@ if (!app.requestSingleInstanceLock()) {
     protocol.handle(SCHEME, req => {
       const { host, pathname } = new URL(req.url);
       if (host !== 'bundle') return new Response('Not found', { status: 404 });
+      const note = notePage(pathname);
+      if (note) return note;
       const file = path.resolve(distDir, decodeURIComponent(pathname).replace(/^\/+/, ''));
       const rel = path.relative(distDir, file);
       if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return new Response('Forbidden', { status: 403 });
       return net.fetch(pathToFileURL(file).toString());
     });
     wireIpc();
+    wireNotePdf(SCHEME);
     nativeTheme.on('updated', () => {
       for (const w of BrowserWindow.getAllWindows()) w.setTitleBarOverlay(themeColors());
     });
