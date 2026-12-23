@@ -314,7 +314,11 @@ export class App {
       openPdf: (p, page) => void this.openPdfAt(p, page),
       activePdf: () => this.activePdf(),
       leave: () => this.leaveNotes(),
-      dirtyChanged: () => this.syncWindow(),
+      dirtyChanged: () => {
+        this.syncWindow();
+        for (const x of this.splits.values()) x.noteChanged();
+      },
+      besidePdf: () => void this.noteBesidePdf(),
       setTitle: t => {
         this.el.name.textContent = t;
         this.el.name.title = this.nv.vault?.path ?? '';
@@ -430,6 +434,7 @@ export class App {
     if (!this.el.findbar.hidden) this.closeFind();
     closeMenu();
     this.ann.setSpace(false);
+    this.nv.dock();
     this.root.classList.add('notes-mode');
     this.el.notesBtn.classList.add('on');
     this.el.notesBtn.setAttribute('aria-pressed', 'true');
@@ -544,6 +549,7 @@ export class App {
     api.setTitle(`${d.name} – Ink PDF`);
     this.showDirty();
     this.syncAnnotateUi(tab.ann.annotating);
+    this.placeNote();
     if (tab.canvas) {
       this.updateZoomLabel();
       this.updateFitBtn();
@@ -671,7 +677,7 @@ export class App {
       for (let n = 0; this.busy && n < 600; n++) await new Promise(r => setTimeout(r, 100));
       // A note with unsaved changes asks first, like a PDF.
       if (this.nv.unsaved) {
-        if (!this.nv.active) this.enterNotes();
+        if (!this.nv.active && !this.nv.embedded) this.enterNotes();
         if (!(await this.nv.confirmLeave())) return;
       }
       for (const t of [...this.tabs]) if (!(await this.confirmClose(t))) return;
@@ -2337,20 +2343,63 @@ export class App {
     }
     const cur = this.splits.get(tab);
     if (cur) {
-      cur.close();
       this.splits.delete(tab);
+      cur.close();
     } else {
       // The right half waits for a pick: this PDF or another open one (PPC's wish: not automatically this one).
       const s = new SplitView(tab.pane, {
         choices: () => this.tabs.filter(t => t.doc && !t.canvas).map(t => ({ source: this.splitSource(t), same: t === tab })),
         openOther: () => this.openForSplit(tab),
         close: () => { if (this.splits.get(tab) === s) void this.toggleSplit(); },
+        showNote: into => this.pickSplitNote(into),
+        noteName: () => this.nv.noteTitle,
+        noteGone: () => this.noteLeft(),
       });
       this.splits.set(tab, s);
     }
     // The left side changed width: fit its pages again.
     tab.view.setScale(tab.view.scaleValue as any);
     this.syncSplitBtn();
+  }
+
+  /** The split's "A note…": the notes folder used last (or a pick), then which note. */
+  private async pickSplitNote(into: HTMLElement): Promise<boolean> {
+    if (!this.nv.vault) {
+      let v = null;
+      for (const r of await api.vault.recent()) if ((v = await api.vault.openRecent(r.path))) break;
+      v ??= await api.vault.pick();
+      if (!v || !(await this.nv.open(v))) return false;
+    }
+    if (!(await this.nv.pickNote())) return false;
+    this.nv.attach(into);
+    requestAnimationFrame(() => this.nv.focusEditor());
+    return true;
+  }
+
+  /** Notes → Show beside the PDF: the open note goes to the right half of the PDF being read. */
+  private async noteBesidePdf() {
+    const t = [this.tab, ...this.tabs].find(x => x.doc?.path && !x.canvas);
+    if (!t) return;
+    this.leaveNotes();
+    if (t !== this.tab) this.activate(t);
+    if (!this.splits.has(t)) await this.toggleSplit();
+    this.splits.get(t)!.holdNote();
+    this.placeNote();
+    this.nv.focusEditor();
+  }
+
+  /** The note belongs to the shown tab's split, or to the notes workspace. There is one open note. */
+  private placeNote() {
+    const s = this.splits.get(this.tab);
+    if (s?.note && !this.nv.active) this.nv.attach(s.noteHost);
+    else this.nv.dock();
+  }
+
+  /** The note went out of view. Its unsaved text is kept, but say so. */
+  private noteLeft() {
+    this.placeNote();
+    if (!this.nv.unsaved || this.nv.embedded) return;
+    toast(`“${this.nv.noteTitle.replace(/^● /, '')}” still has unsaved changes`, 6000, { label: 'Save', run: () => void this.nv.save() });
   }
 
   /** A tab as something the right half of split view can show. */
@@ -2755,6 +2804,8 @@ export class App {
       depth = 0;
       this.el.drop.hidden = true;
       const files = [...(e.dataTransfer?.files ?? [])];
+      // A picture dropped on the note beside the PDF goes into the note (the editor takes it).
+      if ((e.target as HTMLElement).closest?.('.split-note') && !files.some(f => /\.pdf$/i.test(f.name))) return;
       const pdfs = files.filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
       const imgs = files.filter(f => f.type.startsWith('image/'));
       if (!pdfs.length && imgs.length && this.doc) {
@@ -2814,6 +2865,16 @@ export class App {
       if (e.key === 'F1') return run(() => this.showShortcuts());
       if (e.key === 'F11') return run(() => this.toggleFullScreen());
       if (ctrl && e.shiftKey && k === 'n') return run(() => void this.newDocDialog());
+      return;
+    }
+
+    // Keys typed in the note beside the PDF belong to the note (Ctrl+S saves the note, not the PDF).
+    if (this.nv.embedded && t.closest('.split-note')) {
+      if (this.nv.onKey(e)) return;
+      if (e.key === 'F1') return run(() => this.showShortcuts());
+      if (e.key === 'F11') return run(() => this.toggleFullScreen());
+      if (ctrl && e.key === 'Tab') return run(() => this.cycleTab(e.shiftKey ? -1 : 1));
+      if (ctrl && (e.key === '\\' || e.code === 'Backslash' || e.code === 'IntlBackslash')) return run(() => void this.toggleSplit());
       return;
     }
 

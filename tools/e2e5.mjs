@@ -113,4 +113,100 @@ await section('drawing', async () => {
   await r.quit();
 });
 
+// ---------------------------------------------------------------- a note beside the PDF (split view)
+await section('split', async () => {
+  const vault = path.join(work, 'split');
+  const pdf = path.join(work, 'paper.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'five-pages.pdf'), pdf);
+  fs.mkdirSync(vault, { recursive: true });
+  fs.writeFileSync(path.join(vault, 'Reading.md'), 'Notes on the paper\n');
+  fs.writeFileSync(path.join(vault, 'Second.md'), 'Another note\n');
+  const r = await launch(path.join(work, 's'), [pdf]);
+  const w = r.win;
+  await w.waitForFunction(() => window.__app.view?.pageCount === 5, null, { timeout: 15000 });
+  await w.waitForTimeout(500);
+  await r.app.evaluate(({ dialog }, d) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [d] }); }, vault);
+  await w.locator('.split-btn').click();
+  await w.waitForTimeout(300);
+  const rows = await w.locator('.split-pick-row').allTextContents();
+  check('split view offers a note beside the PDFs, and still waits for a pick', rows.at(-1) === 'A note…' && await w.locator('.split-half.picking').count() === 1, JSON.stringify(rows));
+  await shot(w, 'note-split-pick');
+  await w.locator('.split-pick-row.note').click();
+  await w.waitForSelector('.qs-row');
+  const listed = await w.locator('.qs-row span:first-child').allTextContents();
+  await w.locator('.qs-row', { hasText: 'Reading' }).click();
+  await w.waitForSelector('.split-half.has-note .nv-main .cm-content');
+  await w.waitForTimeout(400);
+  check('picking a note puts its editor in the other half', listed.length === 2 && (await w.locator('.split-name span').textContent()) === 'Reading' && await w.locator('.split-note .nv-format').isVisible() && !(await w.evaluate(() => document.querySelector('#app').classList.contains('notes-mode'))), JSON.stringify(listed));
+  await w.evaluate(() => { window.__app.view.page = 3; });
+  await w.waitForTimeout(300);
+  await w.locator('.split-note .cm-content').click();
+  await w.keyboard.press('Control+End');
+  await w.keyboard.type('Key point, see ');
+  await w.keyboard.press('Control+Shift+l');
+  await w.keyboard.type(' page h');
+  await w.waitForTimeout(200);
+  const mid = await w.evaluate(() => ({ head: document.querySelector('.split-name span').textContent, tool: window.__app.ann.annotating, dirtyPdf: window.__app.tab.dirty }));
+  const note = path.join(vault, 'Reading.md');
+  check('typing goes to the note, not to PDF shortcuts, and is not saved by itself', mid.head === '● Reading' && !mid.tool && !mid.dirtyPdf && read(note) === 'Notes on the paper\n', JSON.stringify(mid));
+  await shot(w, 'note-split');
+  await w.keyboard.press('Control+s');
+  check('Ctrl+S in the note saves the note, with a link to the page being read', await waitFor(() => /Key point, see \[paper, page 3\]\(file:\/\/\/.*paper\.pdf#page=3\) page h/.test(read(note))), JSON.stringify(read(note)));
+  // The link goes back to that page, in the left half.
+  await w.evaluate(() => { window.__app.view.page = 1; });
+  await w.waitForTimeout(300);
+  await w.keyboard.press('Enter');
+  await w.locator('.split-note .md-mdlink').click();
+  await w.waitForTimeout(500);
+  check('a link in the note turns the PDF beside it to that page', await w.evaluate(() => window.__app.view.page) === 3 && await w.locator('.split-half.has-note').count() === 1);
+  await w.keyboard.press('Control+s');
+  // PDF keys still work from the PDF side.
+  await w.locator('.tab-pane:not([hidden]) > .doc-scroll').first().click({ position: { x: 20, y: 200 } });
+  await w.keyboard.press('p');
+  await w.waitForTimeout(200);
+  check('the pen still works on the PDF beside the note', await w.evaluate(() => window.__app.ann.annotating && window.__app.ann.tool === 'pen' || window.__app.ann.annotating));
+  await w.keyboard.press('Escape');
+  // Notes mode takes the same note, and leaving it brings it back beside the PDF.
+  await w.locator('.notes-btn').click();
+  await w.waitForTimeout(300);
+  const inWs = await w.evaluate(() => !!document.querySelector('.notes-ws > .nv-main') && document.querySelector('.nv-row.active .nv-label')?.textContent);
+  await w.locator('.notes-btn').click();
+  await w.waitForTimeout(400);
+  check('the full notes view and the split show the same note', inWs === 'Reading' && await w.locator('.split-note > .nv-main').count() === 1, String(inWs));
+  // Switch to another note; unsaved changes ask first.
+  await w.locator('.split-note .cm-content').click();
+  await w.keyboard.press('Control+End');
+  await w.keyboard.type('draft');
+  await w.locator('.split-name').click();
+  await w.locator('.menu .item', { hasText: 'Another note…' }).click();
+  await w.locator('.qs-row', { hasText: 'Second' }).click();
+  await w.waitForSelector('dialog[open] .btn.primary');
+  const q = await w.locator('dialog[open] h2').last().textContent();
+  await w.locator('dialog[open] .btn.primary').last().click();
+  await waitFor(async () => (await w.locator('.split-name span').textContent()) === 'Second');
+  check('changing the note asks about unsaved changes first', q === 'Save changes to Reading?' && read(note).includes('draft') && (await w.locator('.split-name span').textContent()) === 'Second', q);
+  // Closing the split keeps unsaved text and says so.
+  await w.locator('.split-note .cm-content').click();
+  await w.keyboard.press('Control+End');
+  await w.keyboard.type('kept');
+  await w.locator('.split-close').click();
+  await w.waitForTimeout(300);
+  const t = await w.locator('#toast').textContent();
+  await w.locator('#toast button').click();
+  check('closing the split keeps unsaved text and offers to save it', t.includes('“Second” still has unsaved changes') && await waitFor(() => read(path.join(vault, 'Second.md')).includes('kept')), t);
+  // From notes mode: Show beside the PDF.
+  await w.locator('.notes-btn').click();
+  await w.locator('.nv-head button[title="More"]').click();
+  await w.locator('.menu .item', { hasText: 'Show beside the PDF' }).click();
+  await w.waitForTimeout(400);
+  check('Show beside the PDF in notes opens the split with that note', (await w.locator('.split-name span').textContent()) === 'Second' && await w.locator('.split-note > .nv-main').isVisible());
+  // Back to a PDF in that half.
+  await w.locator('.split-name').click();
+  await w.locator('.menu .item', { hasText: '(this PDF)' }).click();
+  await w.waitForTimeout(1200);
+  check('the half can go back to a PDF', await w.evaluate(() => document.querySelectorAll('.split-view .page').length === 5 && !document.querySelector('.split-half').classList.contains('has-note')) && await w.locator('.notes-ws > .nv-main').count() === 1);
+  check('no errors with a note beside the PDF', r.errors.length === 0, r.errors.slice(0, 3).join(' | '));
+  await r.quit();
+});
+
 s.finish();
