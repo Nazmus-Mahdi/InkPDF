@@ -318,6 +318,7 @@ export class App {
         this.syncWindow();
         for (const x of this.splits.values()) x.noteChanged();
       },
+      pdfOpen: p => this.tabs.some(t => t.doc?.path && t.doc.path.toLowerCase() === p.toLowerCase()),
       besidePdf: () => void this.noteBesidePdf(),
       setTitle: t => {
         this.el.name.textContent = t;

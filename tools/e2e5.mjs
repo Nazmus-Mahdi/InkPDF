@@ -414,4 +414,53 @@ await section('icons', async () => {
   await r.quit();
 });
 
+// ---------------------------------------------------------------- export a note as PDF
+await section('export', async () => {
+  const vault = path.join(work, 'export');
+  const r = await launch(path.join(work, 'e'));
+  const w = r.win;
+  const D = `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="280" viewBox="0 0 720 280"><rect width="720" height="280" fill="#fff"/><path d="M50 200C200 20 400 260 650 60" fill="none" stroke="#1c5fd4" stroke-width="6"/></svg>`;
+  await openVault(r, vault, {
+    'Field report.md': `---\ntags: [secretprop]\n---\nVisited [[Itna]] and [the board](https://bwdb.gov.bd).\n\n# Findings\n\n**Depth** was ==4.2 m==. হাওরের পানি বাড়ছে।\n\n- [x] measure depth\n- [ ] upload data\n\n| Station | Depth |\n| ------- | ----: |\n| Itna    |   4.2 |\n\n![[curve.svg]]\n\n![[lost.png]]\n\n${'## Day\n\nLong text to fill the page. '.repeat(1)}${'More text for a second page.\n\n'.repeat(45)}`,
+    'Itna.md': 'x\n', 'curve.svg': D,
+  });
+  await openNote(w, 'Field report');
+  const note = read(path.join(vault, 'Field report.md'));
+  const target = path.join(vault, 'Field report.pdf');
+  let asked = '';
+  await r.app.evaluate(({ dialog }, t) => { dialog.showSaveDialog = async (_w, o) => { globalThis.__asked = o.defaultPath; return { canceled: false, filePath: t }; }; }, target);
+  await w.locator('.nv-editor .cm-content').click();
+  await w.keyboard.press('Control+End');
+  await w.keyboard.type('Unsaved last line.');
+  await w.locator('.nv-head button[title="More"]').click();
+  await w.locator('.menu .item', { hasText: 'Export as PDF…' }).click();
+  check('the PDF is written next to the note', await waitFor(() => fs.existsSync(target), 25000));
+  asked = await r.app.evaluate(() => globalThis.__asked);
+  await waitFor(async () => (await w.locator('#toast').textContent()).includes('Saved Field report.pdf'));
+  const status = await w.locator('.nv-status').textContent();
+  await w.locator('#toast button', { hasText: 'Open' }).click();
+  await w.waitForFunction(() => window.__app.view?.pageCount > 0 && window.__app.doc?.name === 'Field report.pdf', null, { timeout: 15000 });
+  await w.waitForTimeout(900);
+  const got = await w.evaluate(async () => {
+    const d = window.__app.view.doc, out = [];
+    for (let i = 1; i <= d.numPages; i++) out.push((await (await d.getPage(i)).getTextContent()).items.map(x => x.str + (x.hasEOL ? '\n' : '')).join(''));
+    const p = await d.getPage(1), links = (await p.getAnnotations()).map(a => a.url).filter(Boolean);
+    return { pages: d.numPages, size: p.view.slice(2).map(Math.round), text: out.join('\n'), links, outline: (await d.getOutline())?.map(o => o.title) ?? [], outlineSub: JSON.stringify(await d.getOutline()).includes('Findings') };
+  });
+  await shot(w, 'note-export');
+  const has = x => got.text.replace(/\s+/g, ' ').includes(x);
+  check('it holds the finished note as real text, with its name on top', got.pages >= 2 && has('Field report') && has('Depth was 4.2 m') && has('Itna') && has('Unsaved last line.') && !has('**') && !has('[[') && !has('secretprop') && /Can[’ʼ]t find lost\.png/.test(got.text), got.text.slice(0, 500));
+  check('Bangla text, web links and headings as contents come along', [...'হাওরপানিবাড়ছে'].every(ch => got.text.includes(ch)) && got.links.includes('https://bwdb.gov.bd/') && got.outlineSub, JSON.stringify([got.links, got.outline, got.text.slice(0, 300)]));
+  check('exporting changes nothing in the note', read(path.join(vault, 'Field report.md')) === note && status === 'Not saved' && asked === target, JSON.stringify([status, asked]));
+  // The exported file is open now: it isn't overwritten behind the tab.
+  const t0 = fs.statSync(target).mtimeMs;
+  await w.locator('.notes-btn').click();
+  await w.locator('.nv-head button[title="More"]').click();
+  await w.locator('.menu .item', { hasText: 'Export as PDF…' }).click();
+  await w.waitForTimeout(700);
+  check('a PDF that is open in a tab is not overwritten', (await w.locator('#toast').textContent()).includes('open in a tab') && fs.statSync(target).mtimeMs === t0);
+  check('no errors exporting', r.errors.length === 0, r.errors.slice(0, 3).join(' | '));
+  await r.quit();
+});
+
 s.finish();
