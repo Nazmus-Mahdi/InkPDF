@@ -320,4 +320,57 @@ await section('words', async () => {
   await r.quit();
 });
 
+// ---------------------------------------------------------------- merge and split notes
+await section('merge', async () => {
+  const vault = path.join(work, 'merge');
+  const r = await launch(path.join(work, 'm'));
+  const w = r.win;
+  await openVault(r, vault, {
+    'Chapter 1.md': 'Rain in June.\n', 'Chapter 2.md': 'Floods in July.\n\nSee [[Chapter 1]].\n', 'Index.md': 'Read [[Chapter 2|the second]] first.\n',
+    'Long.md': 'Intro\n\n# Method\nWe used HEC-RAS.\n\n## Mesh\n50 m cells.\n\n# Results\nDepth rose.\n',
+  });
+  await r.app.evaluate(({ shell }, bin) => { const fs = process.mainModule.require('node:fs'), path = process.mainModule.require('node:path'); fs.mkdirSync(bin, { recursive: true }); shell.trashItem = async p => fs.renameSync(p, path.join(bin, path.basename(p))); }, path.join(work, 'bin'));
+  const file = n => path.join(vault, n + '.md');
+  const menu = async label => { await w.locator('.nv-head button[title="More"]').click(); await w.locator('.menu .item', { hasText: label }).click(); };
+  await openNote(w, 'Chapter 2');
+  await menu('Merge into another note…');
+  await w.waitForSelector('.qs-row');
+  const offered = await w.locator('.qs-row span:first-child').allTextContents();
+  await w.locator('.qs-row', { hasText: 'Chapter 1' }).click();
+  await w.waitForSelector('dialog[open] .msg');
+  await shot(w, 'note-merge');
+  await w.locator('dialog[open] .btn', { hasText: 'Merge' }).click();
+  await waitFor(() => !fs.existsSync(file('Chapter 2')));
+  await waitFor(async () => (await w.locator('.nv-row.active .nv-label').textContent().catch(() => '')) === 'Chapter 1');
+  check('merging adds a note to the end of another, and the old one goes to the Recycle Bin', !offered.includes('Chapter 2') && read(file('Chapter 1')) === 'Rain in June.\n\n# Chapter 2\n\nFloods in July.\n\nSee [[Chapter 1]].\n' && fs.existsSync(path.join(work, 'bin', 'Chapter 2.md')), JSON.stringify([offered, read(file('Chapter 1'))]));
+  check('links to the merged note now open the joined one', read(file('Index')) === 'Read [[Chapter 1|the second]] first.\n', read(file('Index')));
+
+  // Split: the section at the cursor, then a selection.
+  await openNote(w, 'Long');
+  await w.locator('.nv-editor .cm-line', { hasText: 'We used' }).click();
+  await menu('Move this section to a new note…');
+  const suggested = await w.locator('dialog[open] input').inputValue();
+  await w.locator('dialog[open] .btn.primary').click();
+  await waitFor(() => fs.existsSync(file('Method')));
+  await w.waitForTimeout(300);
+  const before = read(file('Long'));
+  const status = await w.locator('.nv-status').textContent();
+  await w.keyboard.press('Control+s');
+  await waitFor(() => read(file('Long')) !== before);
+  check('a section moves into a new note named after its heading, with a link left behind', suggested === 'Method' && read(file('Method')) === 'We used HEC-RAS.\n\n## Mesh\n50 m cells.\n' && read(file('Long')) === 'Intro\n\n[[Method]]\n\n# Results\nDepth rose.\n', JSON.stringify([suggested, read(file('Method')), read(file('Long'))]));
+  check('the note you split waits for your Save', before.includes('We used HEC-RAS') && status === 'Not saved');
+  await w.locator('.nv-editor .cm-line', { hasText: 'Depth rose' }).click();
+  await w.keyboard.press('Home');
+  await w.keyboard.press('Shift+End');
+  await menu('Move selection to a new note…');
+  await w.locator('dialog[open] input').fill('Outcome');
+  await w.locator('dialog[open] .btn.primary').click();
+  await waitFor(() => fs.existsSync(file('Outcome')));
+  await w.waitForTimeout(200);
+  await w.keyboard.press('Control+s');
+  check('selected text moves too', await waitFor(() => read(file('Long')).endsWith('# Results\n[[Outcome]]\n')) && read(file('Outcome')) === 'Depth rose.\n', JSON.stringify(read(file('Long'))));
+  check('no errors merging and splitting', r.errors.length === 0, r.errors.slice(0, 3).join(' | '));
+  await r.quit();
+});
+
 s.finish();

@@ -158,6 +158,20 @@ const load = async (...parts) => {
   check('the label shows the selection too', W.countLabel({ words: 1204, chars: 1 }, { words: 12, chars: 1 }) === '12 of 1,204 words' && W.countLabel({ words: 1, chars: 1 }, null) === '1 word');
 }
 
+// Merge and split notes (src/renderer/vault/compose.ts).
+{
+  const P = await load('vault', 'compose');
+  const m = P.mergeText('---\ntags: [a]\ntitle: One\n---\nFirst\n', '---\ntags: [b, a]\nyear: 2026\n---\nSecond\n', 'Two');
+  check('merging joins the text under a heading, and the properties and tags', m === '---\ntags: [a, b]\ntitle: One\nyear: 2026\n---\nFirst\n\n# Two\n\nSecond\n', JSON.stringify(m));
+  check('a note that starts with its own name keeps one heading; an empty target works', P.mergeText('', '# Two\nx\n', 'Two') === '# Two\nx\n' && P.mergeText('A\n', '', 'B') === 'A\n\n# B\n');
+  const files = ['a/fig.png', 'b/fig.png', 'a/Src.md', 'b/Dst.md', 'c/Far.md'];
+  const r = P.rebase('![[fig.png]] [x](fig.png) [[Far]] [[Nope]]', 'a/Src.md', 'b/Dst.md', files);
+  check('links in moved text still find the same files', r === '![[a/fig.png]] [x](../a/fig.png) [[Far]] [[Nope]]', r);
+  const t = 'top\n# A\none\n## B\ntwo\n# C\nthree';
+  check('the section around the cursor ends at the next heading of its level', t.slice(...Object.values(P.sectionAt(t, 9)).slice(0, 2)) === '# A\none\n## B\ntwo\n' && P.sectionAt(t, 1) === null && P.sectionAt(t, t.length).title === 'C');
+  check('the new note gets a name from its heading or first words, and no doubled heading', P.nameFor('## Field **work**\ntext') === 'Field work' && P.nameFor('- one two three four five six seven eight') === 'one two three four five six seven' && P.movedText('## Plan\n\ntext\n\n', 'Plan') === 'text\n');
+}
+
 fs.rmSync(work, { recursive: true, force: true });
 const failed = results.filter(r => !r).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);
