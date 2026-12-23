@@ -107,6 +107,29 @@ const N = await import(pathToFileURL(path.join(root, 'clipper', 'note.js')).href
   check('unsafe styles and attributes are dropped', F.safeTag('<span style="background:url(evil); position: fixed">').html === '<span>' && F.safeTag('<span onclick="x">') === null && F.safeTag('<script>') === null);
 }
 
+/** Bundles a renderer module that needs no browser and imports it. */
+const load = async (...parts) => {
+  const f = path.join(work, parts.join('-') + '.mjs');
+  await esbuild.build({ entryPoints: [path.join(root, 'src', 'renderer', ...parts) + '.ts'], outfile: f, bundle: true, platform: 'node', format: 'esm', logLevel: 'error' });
+  return import(pathToFileURL(f).href);
+};
+
+// Handwriting in notes: the .svg file keeps the picture and the pen strokes (src/renderer/vault/drawing.ts).
+{
+  const D = await load('vault', 'drawing');
+  const d = D.newDrawing();
+  d.strokes.push({ c: '#1f1f1f', w: 3, p: [10, 10, 0.5, 60, 40.04, 0.5, 100, 10, 0.5] }, { c: '#ffd400', w: 18, hl: 1, p: [10, 100, 0.5, 200, 100, 0.5] });
+  const svg = D.toSvg(d), back = D.fromSvg(svg);
+  check('a drawing comes back from its .svg file with the same strokes', back.strokes.length === 2 && back.strokes[0].p[4] === 40 && back.strokes[1].hl === 1 && back.h === d.h && (svg.match(/<path/g) ?? []).length === 2);
+  check('an .svg from elsewhere is not a drawing; bad stroke data is dropped', D.fromSvg('<svg></svg>') === null && D.fromSvg(svg.replace('"#1f1f1f"', '"url(x)"')).strokes.length === 1 && D.fromSvg('<metadata id="ink-pdf-drawing">{oops</metadata>') === null);
+  check('the eraser finds strokes it crosses, even between two far points', D.strokesAt(d, 35, 0, 35, 60, 2).length === 1 && D.strokesAt(d, 300, 0, 300, 200, 2).length === 0);
+  const doc = new D.DrawingDoc('x.svg', d, false, 1);
+  doc.change(x => { x.strokes.pop(); });
+  const changed = doc.dirty;
+  doc.undo();
+  check('undo brings a drawing back to its saved state', changed && !doc.dirty && doc.data.strokes.length === 2 && doc.canRedo);
+}
+
 fs.rmSync(work, { recursive: true, force: true });
 const failed = results.filter(r => !r).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);

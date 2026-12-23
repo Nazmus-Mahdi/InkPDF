@@ -1055,3 +1055,24 @@ kbd { display: inline-block; font: 11.5px var(--font); padding: 1px 6px; border:
 @media (prefers-color-scheme: dark) { .md-hl, .markdown mark { background: rgba(255, 214, 0, 0.3); } }
 /* Pastel highlight colours keep dark text, in dark mode too. */
 .md-styled[style*="background"], .markdown mark[style*="background"] { color: #1b1b1f; border-radius: 2px; padding: 0 1px; }
+
+/* Handwriting box inside a note (vault/drawingPad.ts) */
+.md-embed.drawing { margin: 8px 0; }
+.dp { position: relative; border-radius: 8px; outline: none; user-select: none; }
+.dp-body { position: relative; }
+.dp-sheet { display: block; width: 100%; background: #fff; border-radius: 8px; box-shadow: 0 0 0 1px var(--stroke-2); cursor: pointer; }
+.dp.pen-near .dp-sheet, .dp.editing .dp-sheet { touch-action: none; }
+.dp.editing .dp-sheet { cursor: crosshair; box-shadow: 0 0 0 1.5px var(--accent); }
+.dp.editing .dp-sheet.erasing { cursor: cell; }
+.dp-hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px; color: #9a9aa5; font-size: 13px; pointer-events: none; }
+.dp-bar { display: none; align-items: center; flex-wrap: wrap; gap: 2px; margin-bottom: 6px; padding: 4px 6px; border: 1px solid var(--stroke-2); border-radius: 8px; background: var(--card); box-shadow: var(--shadow-1); line-height: 1; }
+.dp.editing .dp-bar { display: flex; }
+.dp-color { width: 24px; height: 24px; margin: 0 1px; padding: 0; border: 3px solid var(--card); border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1px var(--stroke-2); }
+.dp-color.on { box-shadow: 0 0 0 2px var(--accent); }
+.dp-width span { width: var(--w); height: var(--w); border-radius: 50%; background: currentColor; }
+.dp-done { margin-left: auto; height: 28px; padding: 0 14px; border: 0; border-radius: var(--r); background: var(--accent); color: var(--accent-text); font-size: 12.5px; font-weight: 600; }
+.dp-done:hover { background: var(--accent-hover); }
+.dp-grip { position: absolute; left: 0; right: 0; bottom: -7px; height: 14px; display: grid; place-items: center; cursor: ns-resize; touch-action: none; opacity: 0; transition: opacity 0.12s; }
+.dp-grip span { width: 44px; height: 5px; border-radius: 3px; background: var(--accent); }
+.dp:hover .dp-grip { opacity: 0.6; }
+.dp.editing .dp-grip, .dp-grip:hover { opacity: 1; }

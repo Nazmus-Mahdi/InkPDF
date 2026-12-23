@@ -10,6 +10,7 @@ import { confirmDialog, promptDialog, showDialog, showMenu, toast, type MenuItem
 import { createEditor } from './editor';
 import { renderNote, toggleTask } from './reading';
 import { clearFormatting, HIGHLIGHTS, insert, setHeading, setLinePrefix, SIZES, TEXT_COLORS, wrap, wrapStyle } from './format';
+import { DrawingDoc, fromSvg, newDrawing, toSvg } from './drawing';
 import { backlinks, fuzzyScore, makeNote, noteName, relink, resolveLink, search, tagCounts, unlinkedMentions, type NoteInfo } from './model';
 
 type VaultEntry = Awaited<ReturnType<typeof window.ink.vault.list>>[number];
@@ -56,6 +57,8 @@ export class NotesView {
   private rightOpen = localStorage.getItem('ink.notes.right') !== '0';
   private urls = new Map<string, string>();
   private loading = false;
+  /** Drawings of the open note, by path in the vault. A new or changed one is written when the note is saved. */
+  private drawings = new Map<string, DrawingDoc>();
 
   private ui = {} as {
     left: HTMLElement; tree: HTMLElement; searchBox: HTMLInputElement; results: HTMLElement; tags: HTMLElement;
@@ -159,6 +162,7 @@ export class NotesView {
       imageUrl: t => this.imageUrl(t),
       changed: text => this.changed(text),
       pasteImage: f => this.pasteImage(f),
+      drawing: t => this.drawing(t),
     }, () => (t: string) => this.resolve(t) !== null);
     this.editor.dom.addEventListener('ink-tag', e => this.searchFor('tag:' + (e as CustomEvent).detail));
     this.showDoc(false);
@@ -178,6 +182,7 @@ export class NotesView {
     if (!(await this.confirmLeave())) return false;
     this.vault = v;
     this.cur = null;
+    this.drawings.clear();
     this.back = [];
     this.fwd = [];
     this.selectedDir = '';
@@ -248,7 +253,10 @@ export class NotesView {
   }
 
   private files() {
-    return this.entries.filter(e => e.kind !== 'folder').map(e => e.rel);
+    const have = this.entries.filter(e => e.kind !== 'folder').map(e => e.rel);
+    // Drawings that aren't files yet (written with the next save) count as there.
+    for (const d of this.drawings.values()) if (d.isNew) have.push(d.rel);
+    return have;
   }
 
   private resolve(target: string, from = this.cur?.rel ?? '') {
@@ -277,6 +285,7 @@ export class NotesView {
       return true;
     }
     if (!(await this.confirmLeave())) return false;
+    this.drawings.clear();
     if (opts.record !== false && this.cur && this.cur.path !== path) {
       this.back.push(this.cur.path);
       this.fwd = [];
@@ -350,10 +359,11 @@ export class NotesView {
   async save(): Promise<boolean> {
     const c = this.cur;
     if (!c) return true;
-    if (c.text === c.saved) {
+    if (!this.unsaved) {
       this.status('Saved');
       return true;
     }
+    if (!(await this.saveDrawings())) return false;
     const text = c.text;
     const r = await vapi().write(c.path, c.crlf ? text.replace(/\n/g, '\r\n') : text);
     if (!r.ok) {
@@ -376,7 +386,7 @@ export class NotesView {
    */
   async confirmLeave(): Promise<boolean> {
     const c = this.cur;
-    if (!c || c.text === c.saved) return true;
+    if (!c || !this.unsaved) return true;
     const choice = await showDialog({
       title: `Save changes to ${noteName(c.rel)}?`,
       body: h('p', { class: 'msg' }, 'Your changes to this note will be lost if you don’t save them.'),
@@ -386,6 +396,12 @@ export class NotesView {
     if (choice !== 'discard') return false;
     // Don't save: the note goes back to what's on disk.
     c.text = c.saved;
+    if (this.drawings.size) {
+      // The boxes on screen go too: they are made again from the files.
+      this.drawings.clear();
+      this.setEditorTextKeep('');
+    }
+    this.setEditorTextKeep(c.saved);
     this.index.set(c.rel, makeNote(c.path, c.rel, c.saved));
     this.updateDirty();
     return true;
@@ -393,7 +409,70 @@ export class NotesView {
 
   /** True while the open note has changes that aren't on disk yet. */
   get unsaved() {
-    return !!this.cur && this.cur.text !== this.cur.saved;
+    return !!this.cur && (this.cur.text !== this.cur.saved || this.changedDrawings().length > 0);
+  }
+
+  // ================================================================== drawings (handwriting in the note)
+
+  /** Drawings in the open note that aren't written yet. One that was taken out of the note doesn't count. */
+  private changedDrawings(): DrawingDoc[] {
+    const c = this.cur;
+    return c ? [...this.drawings.values()].filter(d => d.dirty && c.text.includes(d.rel.split('/').pop()!)) : [];
+  }
+
+  /** The drawing an embed shows, or null when the .svg wasn't drawn in this app. */
+  private async drawing(target: string): Promise<DrawingDoc | null> {
+    const rel = this.resolve(target);
+    if (!rel) return null;
+    const have = this.drawings.get(rel), e = this.entry(rel);
+    if (have && (have.dirty || !e || e.mtime === have.mtime)) return have;
+    if (!e) return null;
+    const bytes = await vapi().readBytes(e.path);
+    const data = bytes && fromSvg(new TextDecoder().decode(bytes));
+    // Two boxes may ask at once: they must share one drawing.
+    const now = this.drawings.get(rel);
+    if (now && now !== have) return now;
+    if (!data) return null;
+    const d = new DrawingDoc(rel, data, false, e.mtime);
+    this.drawings.set(rel, d);
+    d.on(() => this.updateDirty());
+    return d;
+  }
+
+  /** Toolbar: adds an empty drawing box at the cursor and opens its tools. */
+  addDrawing() {
+    const c = this.cur;
+    if (!c || !this.vault) return void toast('Open a note first');
+    if (this.mode === 'read') this.toggleMode();
+    const dir = this.dirOf(c.rel), t = new Date();
+    const stem = `Drawing ${t.getFullYear()}${pad(t.getMonth() + 1)}${pad(t.getDate())}${pad(t.getHours())}${pad(t.getMinutes())}${pad(t.getSeconds())}`;
+    let name = stem + '.svg';
+    for (let n = 1; this.resolve(name); n++) name = `${stem} ${n}.svg`;
+    const d = new DrawingDoc((dir ? dir + '/' : '') + name, newDrawing(), true);
+    d.startEditing = true;
+    this.drawings.set(d.rel, d);
+    d.on(() => this.updateDirty());
+    // On a line of its own, with the cursor on the line after it.
+    const { state } = this.editor, line = state.doc.lineAt(state.selection.main.head);
+    const empty = !line.text.trim();
+    const from = empty ? line.from : line.to, text = `${empty ? '' : '\n'}![[${name}]]\n`;
+    this.editor.dispatch({ changes: { from, to: line.to, insert: text }, selection: EditorSelection.cursor(from + text.length), scrollIntoView: true });
+  }
+
+  /** Writes the note's new and changed drawings. */
+  private async saveDrawings(): Promise<boolean> {
+    const list = this.changedDrawings();
+    if (!list.length) return true;
+    for (const d of list) {
+      const r = await vapi().write(this.join(d.rel), toSvg(d.data));
+      if (!r.ok) {
+        toast('Couldn’t save the drawing: ' + r.error, 5000);
+        return false;
+      }
+      d.markSaved(r.value);
+    }
+    await this.refresh();
+    return true;
   }
 
   /** Shows whether the open note is saved: status text, Save button, a dot in the file list. */
@@ -473,6 +552,7 @@ export class NotesView {
       sep(),
       tb('link', 'Link to a note ([[ ]])', () => this.linkSelection()),
       tb('fmtImage', 'Insert a picture', () => void this.insertPicture()),
+      tb('brush', 'Handwriting: a box to write or draw in (Ctrl+Shift+D)', () => this.addDrawing()),
       tb('fmtClear', 'Clear formatting', () => clearFormatting(ed())),
     );
     bar.hidden = true;
@@ -674,6 +754,15 @@ export class NotesView {
 
   private async imageUrl(target: string): Promise<string | null> {
     const rel = this.resolve(target);
+    // A drawing with changes shows as it is now, not as the file has it.
+    const open = rel ? this.drawings.get(rel) : null;
+    if (open?.dirty) {
+      const old = this.urls.get(rel!);
+      if (old) URL.revokeObjectURL(old);
+      const url = URL.createObjectURL(new Blob([toSvg(open.data)], { type: 'image/svg+xml' }));
+      this.urls.set(rel!, url);
+      return url;
+    }
     const e = rel ? this.entry(rel) : null;
     if (!e || e.kind !== 'image') return null;
     const key = e.path + '|' + e.mtime;
@@ -834,6 +923,13 @@ export class NotesView {
         localStorage.setItem('ink.notes.last.' + this.vault.path, this.cur.path);
       }
     }
+    for (const d of [...this.drawings.values()]) {
+      const now = movedMap.get(d.rel) ?? (e.kind === 'folder' && d.rel.startsWith(oldRel + '/') ? newRel + d.rel.slice(oldRel.length) : null);
+      if (!now) continue;
+      this.drawings.delete(d.rel);
+      d.rel = now;
+      this.drawings.set(now, d);
+    }
     this.back = this.back.map(p => this.repath(p, moved));
     this.fwd = this.fwd.map(p => this.repath(p, moved));
     if (e.kind === 'folder') {
@@ -893,6 +989,7 @@ export class NotesView {
     if (!r.ok) return void toast('Couldn’t delete: ' + r.error, 4000);
     if (this.cur && (this.cur.rel === e.rel || this.cur.rel.startsWith(e.rel + '/'))) {
       this.cur = null;
+      this.drawings.clear();
       this.showDoc(false);
     }
     await this.refresh();
@@ -1210,6 +1307,7 @@ export class NotesView {
     if (ctrl && !e.shiftKey && k === 'o') return run(() => this.quickSwitcher());
     if (ctrl && !e.shiftKey && k === 'e') return run(() => this.toggleMode());
     if (ctrl && e.shiftKey && k === 'h' && this.cur && this.mode === 'edit') return run(() => wrap(this.editor, '=='));
+    if (ctrl && e.shiftKey && k === 'd') return run(() => this.addDrawing());
     if (ctrl && !e.shiftKey && k === 's') return run(() => void this.save());
     if (e.altKey && e.key === 'ArrowLeft') return run(() => void this.go(-1));
     if (e.altKey && e.key === 'ArrowRight') return run(() => void this.go(1));
