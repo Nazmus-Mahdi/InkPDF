@@ -13,6 +13,7 @@ import { clearFormatting, HIGHLIGHTS, insert, setHeading, setLinePrefix, SIZES, 
 import { changeTable, insertTable, inTable } from './tableEditor';
 import { countLabel, countWords } from './words';
 import { mergeText, movedText, nameFor, rebase, sectionAt } from './compose';
+import { cleanLooks, dropLooks, type Looks, lookPicker, moveLooks } from './looks';
 import { DrawingDoc, fromSvg, newDrawing, toSvg } from './drawing';
 import { backlinks, fuzzyScore, makeNote, noteName, relink, resolveLink, search, tagCounts, unlinkedMentions, type NoteInfo } from './model';
 
@@ -62,6 +63,8 @@ export class NotesView {
   private rightOpen = localStorage.getItem('ink.notes.right') !== '0';
   private urls = new Map<string, string>();
   private loading = false;
+  /** Icons and colours in the file list, by path in the vault. */
+  private looks: Looks = {};
   /** Drawings of the open note, by path in the vault. A new or changed one is written when the note is saved. */
   private drawings = new Map<string, DrawingDoc>();
 
@@ -250,7 +253,8 @@ export class NotesView {
   /** Reads the folder again: file tree and every note (for links, tags and search). */
   async refresh() {
     if (!this.vault) return;
-    const [entries, notes] = await Promise.all([vapi().list(this.vault.path), vapi().readNotes(this.vault.path)]);
+    const [entries, notes, looks] = await Promise.all([vapi().list(this.vault.path), vapi().readNotes(this.vault.path), vapi().readLooks(this.vault.path)]);
+    this.looks = cleanLooks(looks);
     this.entries = entries.sort((a, b) => a.rel.localeCompare(b.rel, undefined, { numeric: true, sensitivity: 'base' }));
     const relOf = new Map(entries.map(e => [e.path, e.rel]));
     this.index = new Map();
@@ -1035,6 +1039,7 @@ export class NotesView {
       d.rel = now;
       this.drawings.set(now, d);
     }
+    if (Object.keys(this.looks).length) await this.saveLooks(moveLooks(this.looks, oldRel, newRel));
     this.back = this.back.map(p => this.repath(p, moved));
     this.fwd = this.fwd.map(p => this.repath(p, moved));
     if (e.kind === 'folder') {
@@ -1124,6 +1129,7 @@ export class NotesView {
         changed++;
       }
       const t = await vapi().trash(src.path);
+      if (t.ok) await this.saveLooks(dropLooks(this.looks, srcRel));
       this.cur = null;
       this.drawings.clear();
       await this.refresh();
@@ -1174,6 +1180,7 @@ export class NotesView {
     if (!(await confirmDialog('Delete?', `Move ${what} to the Recycle Bin? You can restore it from there.${extra}`, 'Delete'))) return;
     const r = await vapi().trash(e.path);
     if (!r.ok) return void toast('Couldn’t delete: ' + r.error, 4000);
+    await this.saveLooks(dropLooks(this.looks, e.rel));
     if (this.cur && (this.cur.rel === e.rel || this.cur.rel.startsWith(e.rel + '/'))) {
       this.cur = null;
       this.drawings.clear();
@@ -1206,7 +1213,7 @@ export class NotesView {
     const add = (dir: string, depth: number) => {
       for (const e of (kids.get(dir) ?? []).sort(order)) {
         const open = this.expanded.has(e.rel);
-        const label = e.kind === 'note' ? noteName(e.rel) : e.name;
+        const label = e.kind === 'note' ? noteName(e.rel) : e.name, look = this.looks[e.rel];
         const row = h('div', {
           class: 'nv-row ' + e.kind + (this.cur?.rel === e.rel ? ' active' + (this.unsaved ? ' dirty' : '') : '') + (e.kind === 'folder' && this.selectedDir === e.rel ? ' selected' : ''),
           role: 'treeitem', tabindex: '0', draggable: 'true', title: e.rel,
@@ -1215,8 +1222,9 @@ export class NotesView {
           'data-rel': e.rel,
         },
           e.kind === 'folder' ? h('span', { class: 'nv-caret' + (open ? ' open' : '') }, icon('next', 13)) : h('span', { class: 'nv-caret' }),
-          e.kind === 'pdf' ? h('span', { class: 'nv-ext' }, 'PDF') : null,
-          e.kind === 'image' ? icon('image', 14) : null,
+          look ? h('span', { class: 'nv-look', style: { '--look': look.color ?? 'var(--text-2)' } }, icon(look.icon ?? (e.kind === 'folder' ? 'folder' : 'file'), 15)) : null,
+          e.kind === 'pdf' && !look ? h('span', { class: 'nv-ext' }, 'PDF') : null,
+          e.kind === 'image' && !look ? icon('image', 14) : null,
           h('span', { class: 'nv-label' }, label),
         );
         row.addEventListener('click', () => {
@@ -1266,11 +1274,36 @@ export class NotesView {
     }
     items.push(
       { label: 'Rename…', icon: 'text', hint: 'F2', action: () => void this.renameEntry(e) },
+      { label: 'Icon and colour…', icon: 'palette', action: () => this.pickLook(e, at) },
       { label: 'Show in folder', icon: 'folderOpen', action: () => void vapi().show(e.path) },
       { separator: true },
       { label: 'Delete', icon: 'trash', danger: true, hint: 'Del', action: () => void this.trashEntry(e) },
     );
     showMenu(at, items);
+  }
+
+  /** Icon and colour of a folder or note, shown in the list at once. */
+  private pickLook(e: VaultEntry, at: { x: number; y: number }) {
+    lookPicker(at, e.kind === 'note' ? noteName(e.rel) : e.name, this.looks[e.rel] ?? {}, e.kind === 'folder' ? 'folder' : 'file', l => {
+      const next = { ...this.looks };
+      if (l.icon || l.color) next[e.rel] = l;
+      else delete next[e.rel];
+      void this.saveLooks(next);
+      this.renderTree();
+    });
+  }
+
+  private looksSaving: Promise<unknown> = Promise.resolve();
+  /** Keeps the icons and colours. Writes go one after another; nothing is written when nothing changed. */
+  private saveLooks(next: Looks): Promise<unknown> {
+    const same = JSON.stringify(next) === JSON.stringify(this.looks);
+    this.looks = next;
+    if (same || !this.vault) return this.looksSaving;
+    const root = this.vault.path;
+    return (this.looksSaving = this.looksSaving.then(async () => {
+      const r = await vapi().writeLooks(root, next);
+      if (!r.ok) toast('Couldn’t keep the icon: ' + r.error, 4000);
+    }));
   }
 
   private vaultMenu(anchor: HTMLElement) {

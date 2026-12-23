@@ -123,6 +123,7 @@ export function cleanName(name: string): string {
 }
 
 const CLIP_FOLDER = 'clippings';
+const LOOKS_FILE = '.ink-pdf.json';
 
 /**
  * Saves a web clip as a new note in the "clippings" folder of the notes folder opened last. Never
@@ -311,6 +312,19 @@ export function wireVault(winOf: (e: Electron.IpcMainInvokeEvent) => BrowserWind
     const p = await uniquePath(inside(dir), cleanName(stem) || 'Pasted image', '.' + ext.replace(/[^a-z0-9]/gi, '').slice(0, 5));
     await fsp.writeFile(p, bytes, { flag: 'wx' });
     return p;
+  }));
+
+  /** Icons and colours of folders and notes: one hidden file in the notes folder. */
+  ipcMain.handle('vault:read-looks', async (_e, root: string) => {
+    try {
+      return JSON.parse(await fsp.readFile(path.join(inside(root), LOOKS_FILE), 'utf8'));
+    } catch {
+      return null;
+    }
+  });
+  ipcMain.handle('vault:write-looks', (_e, root: string, looks: unknown) => ok(async () => {
+    await writeAtomic(path.join(inside(root), LOOKS_FILE), new TextEncoder().encode(JSON.stringify({ about: 'Icons and colours picked in Ink PDF', looks }, null, 1)));
+    return true;
   }));
 
   ipcMain.handle('vault:show', (_e, p: string) => shell.showItemInFolder(inside(p)));

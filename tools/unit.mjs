@@ -172,6 +172,14 @@ const load = async (...parts) => {
   check('the new note gets a name from its heading or first words, and no doubled heading', P.nameFor('## Field **work**\ntext') === 'Field work' && P.nameFor('- one two three four five six seven eight') === 'one two three four five six seven' && P.movedText('## Plan\n\ntext\n\n', 'Plan') === 'text\n');
 }
 
+// Icons and colours of folders and notes (src/renderer/vault/looks.ts).
+{
+  const L = await load('vault', 'looks');
+  const looks = L.cleanLooks({ looks: { a: { icon: 'waves', color: '#1c7ed6' }, 'a/n.md': { icon: 'star' }, ab: { color: '#e03131' }, bad: { icon: 'nope', color: 'url(x)' } } });
+  check('only known icons and plain colours are read', JSON.stringify(Object.keys(looks)) === '["a","a/n.md","ab"]' && JSON.stringify(L.cleanLooks(null)) === '{}');
+  check('icons follow a renamed folder and its notes, and go when it is deleted', JSON.stringify(Object.keys(L.moveLooks(looks, 'a', 'x/b'))) === '["x/b","x/b/n.md","ab"]' && JSON.stringify(Object.keys(L.dropLooks(looks, 'a'))) === '["ab"]');
+}
+
 fs.rmSync(work, { recursive: true, force: true });
 const failed = results.filter(r => !r).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);
