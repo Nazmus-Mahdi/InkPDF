@@ -51,6 +51,8 @@ export interface EditorHost {
   drawing(target: string): Promise<DrawingDoc | null>;
   /** The text changed. */
   changed(text: string): void;
+  /** The selection changed (for the word count). */
+  selected(): void;
   /** A picture was pasted; returns the text to insert (an embed), or null. */
   pasteImage(file: File): Promise<string | null>;
 }
@@ -464,7 +466,10 @@ export function extensions(host: EditorHost, exists: () => (target: string) => b
       { key: 'Mod-i', run: toggleWrap('*') },
     ])),
     keymap.of([...closeBracketsKeymap, ...completionKeymap, ...searchKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
-    EditorView.updateListener.of(u => { if (u.docChanged) host.changed(u.state.doc.toString()); }),
+    EditorView.updateListener.of(u => {
+      if (u.docChanged) host.changed(u.state.doc.toString());
+      if (u.docChanged || u.selectionSet) host.selected();
+    }),
     EditorView.domEventHandlers({
       paste(e, view) {
         const file = [...(e.clipboardData?.files ?? [])].find(f => f.type.startsWith('image/'));

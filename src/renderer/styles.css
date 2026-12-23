@@ -1101,3 +1101,6 @@ kbd { display: inline-block; font: 11.5px var(--font); padding: 1px 6px; border:
 .nt-grid button { width: 22px; height: 22px; padding: 0; border: 1px solid var(--stroke-2); border-radius: 3px; background: var(--card); }
 .nt-grid button.on { border-color: var(--accent); background: var(--accent-soft); }
 .nt-label { display: grid; place-items: center; background: none !important; color: var(--text-2) !important; height: 20px !important; }
+
+.nv-main { position: relative; }
+.nv-count-words { position: absolute; right: 18px; bottom: 8px; z-index: 3; padding: 2px 10px; border: 1px solid var(--stroke); border-radius: 999px; background: var(--card); color: var(--text-2); font-size: 11.5px; line-height: 18px; }

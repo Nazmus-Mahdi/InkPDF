@@ -11,6 +11,7 @@ import { createEditor } from './editor';
 import { renderNote, toggleTask } from './reading';
 import { clearFormatting, HIGHLIGHTS, insert, setHeading, setLinePrefix, SIZES, TEXT_COLORS, wrap, wrapStyle } from './format';
 import { changeTable, insertTable, inTable } from './tableEditor';
+import { countLabel, countWords } from './words';
 import { DrawingDoc, fromSvg, newDrawing, toSvg } from './drawing';
 import { backlinks, fuzzyScore, makeNote, noteName, relink, resolveLink, search, tagCounts, unlinkedMentions, type NoteInfo } from './model';
 
@@ -68,7 +69,7 @@ export class NotesView {
     vaultName: HTMLElement; tabs: Record<string, HTMLButtonElement>; panels: Record<string, HTMLElement>;
     main: HTMLElement; crumbs: HTMLElement; title: HTMLInputElement; editorHost: HTMLElement; reading: HTMLElement;
     empty: HTMLElement; doc: HTMLElement; modeBtn: HTMLButtonElement; backBtn: HTMLButtonElement; fwdBtn: HTMLButtonElement;
-    right: HTMLElement; rightBtn: HTMLButtonElement; status: HTMLElement; picture: HTMLElement; saveBtn: HTMLButtonElement; format: HTMLElement;
+    right: HTMLElement; rightBtn: HTMLButtonElement; status: HTMLElement; picture: HTMLElement; saveBtn: HTMLButtonElement; format: HTMLElement; count: HTMLElement;
   };
 
   constructor(private host: NotesHost) {
@@ -148,10 +149,12 @@ export class NotesView {
     ui.saveBtn = tb('save', 'Save note (Ctrl+S)', () => void this.save(), 'nv-save');
     ui.saveBtn.disabled = true;
     ui.format = this.buildFormatBar(tb);
+    ui.count = h('div', { class: 'nv-count-words' });
     ui.main = h('section', { class: 'nv-main' },
       h('div', { class: 'nv-head' }, ui.backBtn, ui.fwdBtn, ui.crumbs, ui.status, ui.saveBtn, linkPdf, ui.modeBtn, more, ui.rightBtn),
       ui.format,
       h('div', { class: 'nv-scroll' }, ui.doc, ui.empty),
+      ui.count,
     );
 
     // ---------------------------------------------------------------- right: links and outline
@@ -166,6 +169,7 @@ export class NotesView {
       changed: text => this.changed(text),
       pasteImage: f => this.pasteImage(f),
       drawing: t => this.drawing(t),
+      selected: () => this.queueCount(),
     }, () => (t: string) => this.resolve(t) !== null);
     this.editor.dom.addEventListener('ink-tag', e => this.searchFor('tag:' + (e as CustomEvent).detail));
     this.showDoc(false);
@@ -526,6 +530,24 @@ export class NotesView {
     this.host.dirtyChanged();
   }
 
+  private countTimer = 0;
+  /** The word count follows typing a moment later, so a long note stays quick to type in. */
+  private queueCount() {
+    clearTimeout(this.countTimer);
+    this.countTimer = setTimeout(() => this.showCount(), 150) as unknown as number;
+  }
+
+  /** Words in the note, or in the selected part of it. */
+  private showCount() {
+    const c = this.cur, el = this.ui.count;
+    el.hidden = !c;
+    if (!c) return;
+    const { state } = this.editor, sel = this.mode === 'edit' ? state.selection.ranges.filter(r => !r.empty) : [];
+    const all = countWords(c.text), part = sel.length ? countWords(sel.map(r => state.sliceDoc(r.from, r.to)).join('\n')) : null;
+    el.textContent = countLabel(all, part);
+    el.title = `${(part ?? all).chars.toLocaleString('en')} characters${part ? ' selected' : ''}`;
+  }
+
   private status(t: string) {
     this.ui.status.textContent = t;
     this.ui.status.classList.toggle('warn', t === 'Not saved');
@@ -669,6 +691,7 @@ export class NotesView {
     this.ui.title.hidden = !on;
     this.ui.editorHost.hidden = !on || this.mode === 'read';
     this.ui.reading.hidden = !on || this.mode === 'edit';
+    this.showCount();
     if (!on) {
       this.ui.crumbs.replaceChildren();
       this.status('');
@@ -678,6 +701,7 @@ export class NotesView {
   }
 
   private showPicture(e: VaultEntry) {
+    this.showCount();
     this.ui.format.hidden = true;
     this.ui.doc.hidden = false;
     this.ui.empty.hidden = true;
