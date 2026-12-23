@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { removeWork } from './lib/cleanup.mjs';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
@@ -19,6 +20,8 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'inkpdf-e2e4-'));
 const exe = createRequire(import.meta.url)('electron');
 const main = path.join(root, 'dist', 'main.js');
 const windowsCi = process.platform === 'win32' && !!process.env.CI;
+const electronLnk = process.platform === 'win32' && path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Electron.lnk');
+const hadLnk = electronLnk && fs.existsSync(electronLnk);
 
 const results = [];
 const check = (name, ok, detail = '') => {
@@ -205,7 +208,7 @@ check('Windows line ends on the clipboard still match', await waitFor(() => read
 const vault2 = path.join(work, 'Closed');
 fs.mkdirSync(path.join(vault2, 'Clippings'), { recursive: true });
 await copy('Saved while closed');
-let code = await start(settings('closed', vault2), link('Quiet', 'Saved while closed'));
+let code = await start(settings('closed-settings', vault2), link('Quiet', 'Saved while closed'));
 check('with Ink PDF closed, a clip is saved and the app closes again; “Clippings” is used as it is', code === 0 && read(path.join(vault2, 'Clippings', 'Quiet.md')) === 'Saved while closed' && list(vault2).length === 1, `exit ${code} ${JSON.stringify(list(vault2))}`);
 code = await start(settings('none', null), link('Nowhere', 'Saved while closed'));
 check('with no notes folder yet, nothing is saved and the app still closes', code === 0, `exit ${code}`);
@@ -235,7 +238,9 @@ server.closeAllConnections();
 server.close();
 await app.evaluate(({ app: a }) => a.exit(0)).catch(() => {});
 await sleep(500);
-fs.rmSync(work, { recursive: true, force: true, maxRetries: 5 });
+await removeWork(work);
+// Electron makes a Start-menu shortcut for the notification above; take it away if it wasn't there before.
+if (electronLnk && !hadLnk) fs.rmSync(electronLnk, { force: true });
 const failed = results.filter(r => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);
 process.exit(failed.length ? 1 : 0);

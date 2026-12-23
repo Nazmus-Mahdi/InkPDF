@@ -12,6 +12,9 @@ New:
 - **Export a note as PDF** (A4, real text, pictures, headings as contents).
 - **Icons and colours** for folders and notes in the list (they show in Ink PDF only).
 
+Fixed:
+- **Bangla and other joined scripts copy and search correctly** in PDFs that carry their real text, such as exported notes. Letters came out in the wrong order or were missing.
+
 ## 1.2.0
 
 (Never published on its own: these changes go out in 1.3.0.)

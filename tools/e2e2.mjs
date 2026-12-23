@@ -7,6 +7,7 @@ import { PDFDocument, PDFName, PDFArray, PDFDict, StandardFonts, rgb } from '@ca
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { removeWork } from './lib/cleanup.mjs';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
@@ -573,5 +574,5 @@ if (run('split')) {
 fs.writeFileSync(path.join(out, 'e2e2-results.json'), JSON.stringify(results, null, 1));
 const failed = results.filter(x => !x.ok).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);
-fs.rmSync(work, { recursive: true, force: true });
+await removeWork(work);
 process.exit(failed ? 1 : 0);

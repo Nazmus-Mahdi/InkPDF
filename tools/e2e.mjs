@@ -6,6 +6,7 @@ const PDFHexStr = t => PDFHexString.fromText(t);
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { removeWork } from './lib/cleanup.mjs';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
@@ -2959,5 +2960,5 @@ fs.copyFileSync(canvasFile, path.join(out, 'saved-canvas.pdf'));
 fs.copyFileSync(pagesFile, path.join(out, 'saved-inserted-pages.pdf'));
 const failed = results.filter(r => !r.ok).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);
-fs.rmSync(work, { recursive: true, force: true });
+await removeWork(work);
 process.exit(failed ? 1 : 0);

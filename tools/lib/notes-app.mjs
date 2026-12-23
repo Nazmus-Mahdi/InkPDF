@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { removeWork } from './cleanup.mjs';
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const out = path.join(root, 'test-output');
@@ -20,11 +21,11 @@ export function suite(name) {
       results.push({ name: label, ok: !!ok, detail });
       console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail && !ok ? '  — ' + detail : ''}`);
     },
-    finish() {
+    async finish() {
       fs.writeFileSync(path.join(out, `${name}-results.json`), JSON.stringify(results, null, 1));
       const failed = results.filter(x => !x.ok).length;
       console.log(`\n${results.length - failed}/${results.length} passed`);
-      fs.rmSync(work, { recursive: true, force: true });
+      await removeWork(work);
       process.exit(failed ? 1 : 0);
     },
   };

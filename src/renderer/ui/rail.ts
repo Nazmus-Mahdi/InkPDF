@@ -191,9 +191,11 @@ export class Rail {
 
   private onStageMove(e: PointerEvent) {
     if (!this.enabled || this.state === 'active' || e.pointerType === 'touch') return;
-    const r = this.stage.getBoundingClientRect();
+    // With a note in the other half, the tools belong to the PDF: its right edge is where the note starts.
+    const note = this.stage.querySelector(':scope > .split-half.has-note');
+    const right = note ? note.getBoundingClientRect().left : this.stage.getBoundingClientRect().right;
     const scrollbar = 14;
-    const near = e.clientX > r.right - 84 && e.clientX < r.right - scrollbar;
+    const near = e.clientX > right - 84 && e.clientX < right - scrollbar;
     const overRail = this.el.contains(e.target as Node);
     if (near || overRail) {
       clearTimeout(this.hideTimer);

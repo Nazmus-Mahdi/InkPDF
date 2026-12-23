@@ -4,6 +4,7 @@ import * as esbuild from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { withActualText } from './lib/pdfWorker.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
@@ -33,7 +34,9 @@ for (const n of [20, 25, 30, 35, 40]) copy(path.join(root, 'build', `logo-${n}.p
 
 // pdf.js worker and data files
 const pdfjs = path.join(nm, 'pdfjs-dist');
-copy(path.join(pdfjs, 'build', 'pdf.worker.min.mjs'), path.join(dist, 'vendor', 'pdfjs', 'pdf.worker.min.mjs'));
+const worker = withActualText(fs.readFileSync(path.join(pdfjs, 'build', 'pdf.worker.mjs'), 'utf8'));
+fs.mkdirSync(path.join(dist, 'vendor', 'pdfjs'), { recursive: true });
+fs.writeFileSync(path.join(dist, 'vendor', 'pdfjs', 'pdf.worker.min.mjs'), dev ? worker : (await esbuild.transform(worker, { minify: true, format: 'esm', target: 'chrome140', legalComments: 'none' })).code);
 for (const d of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) {
   if (fs.existsSync(path.join(pdfjs, d))) copy(path.join(pdfjs, d), path.join(dist, 'vendor', 'pdfjs', d));
 }

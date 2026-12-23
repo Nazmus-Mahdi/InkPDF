@@ -18,7 +18,9 @@ protocol.registerSchemesAsPrivileged([
   { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
 ]);
 
-app.setAppUserModelId('app.inkpdf.reader');
+// A copy run from the source (development, tests) has its own ID. With the same one, Windows takes the
+// Start-menu shortcut Electron makes for its notifications for Ink PDF, and shows the app as "Electron".
+app.setAppUserModelId(app.isPackaged ? 'app.inkpdf.reader' : 'app.inkpdf.reader.dev');
 // Tests record from Chromium's fake microphone (a beep), and never ask for permission.
 if (process.env.INK_PDF_FAKE_MIC) {
   app.commandLine.appendSwitch('use-fake-device-for-media-stream');

@@ -166,6 +166,27 @@ await section('split', async () => {
   await w.waitForTimeout(200);
   check('the pen still works on the PDF beside the note', await w.evaluate(() => window.__app.ann.annotating && window.__app.ann.tool === 'pen' || window.__app.ann.annotating));
   await w.keyboard.press('Escape');
+  await w.waitForTimeout(200);
+  // The PDF's tools open at the PDF's edge and never cover the note, also while annotating.
+  const over = () => w.evaluate(() => { const r = document.querySelector('.tab-pane:not([hidden]) > .rail'), n = document.querySelector('.split-half').getBoundingClientRect(); return { state: r.dataset.state, clear: r.getBoundingClientRect().right <= n.left }; });
+  const half = await w.locator('.split-half').boundingBox();
+  await w.mouse.move(half.x - 40, half.y + 300, { steps: 4 });
+  await w.waitForTimeout(600);
+  const peek = await over();
+  await w.keyboard.press('a');
+  await w.waitForTimeout(500);
+  const active = await over();
+  await w.keyboard.press('Escape');
+  const more = await w.locator('.split-note .nv-head button[title="More"]').boundingBox();
+  await w.mouse.move(more.x - 200, more.y + 200);
+  await w.waitForTimeout(1200);
+  await w.mouse.move(more.x + more.width / 2, more.y + more.height / 2, { steps: 10 });
+  await w.waitForTimeout(700);
+  const rest = await over();
+  await w.mouse.click(more.x + more.width / 2, more.y + more.height / 2);
+  const menu = await waitFor(async () => await w.locator('.menu .item', { hasText: 'Export as PDF…' }).count() === 1, 1500);
+  await w.keyboard.press('Escape');
+  check('the tool rail stays on the PDF; pausing on the note\'s More button still opens its menu', peek.state === 'peek' && peek.clear && active.state === 'active' && active.clear && rest.state === 'hidden' && menu, JSON.stringify({ peek, active, rest, menu }));
   // Notes mode takes the same note, and leaving it brings it back beside the PDF.
   await w.locator('.notes-btn').click();
   await w.waitForTimeout(300);
@@ -421,7 +442,7 @@ await section('export', async () => {
   const w = r.win;
   const D = `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="280" viewBox="0 0 720 280"><rect width="720" height="280" fill="#fff"/><path d="M50 200C200 20 400 260 650 60" fill="none" stroke="#1c5fd4" stroke-width="6"/></svg>`;
   await openVault(r, vault, {
-    'Field report.md': `---\ntags: [secretprop]\n---\nVisited [[Itna]] and [the board](https://bwdb.gov.bd).\n\n# Findings\n\n**Depth** was ==4.2 m==. হাওরের পানি বাড়ছে।\n\n- [x] measure depth\n- [ ] upload data\n\n| Station | Depth |\n| ------- | ----: |\n| Itna    |   4.2 |\n\n![[curve.svg]]\n\n![[lost.png]]\n\n${'## Day\n\nLong text to fill the page. '.repeat(1)}${'More text for a second page.\n\n'.repeat(45)}`,
+    'Field report.md': `---\ntags: [secretprop]\n---\nVisited [[Itna]] and [the board](https://bwdb.gov.bd).\n\n# Findings\n\n**Depth** was ==4.2 m==. হাওরের পানি বাড়ছে। কিশোরগঞ্জের বন্যা।\n\n- [x] measure depth\n- [ ] upload data\n\n| Station | Depth |\n| ------- | ----: |\n| Itna    |   4.2 |\n\n![[curve.svg]]\n\n![[lost.png]]\n\n${'## Day\n\nLong text to fill the page. '.repeat(1)}${'More text for a second page.\n\n'.repeat(45)}`,
     'Itna.md': 'x\n', 'curve.svg': D,
   });
   await openNote(w, 'Field report');
@@ -450,7 +471,8 @@ await section('export', async () => {
   await shot(w, 'note-export');
   const has = x => got.text.replace(/\s+/g, ' ').includes(x);
   check('it holds the finished note as real text, with its name on top', got.pages >= 2 && has('Field report') && has('Depth was 4.2 m') && has('Itna') && has('Unsaved last line.') && !has('**') && !has('[[') && !has('secretprop') && /Can[’ʼ]t find lost\.png/.test(got.text), got.text.slice(0, 500));
-  check('Bangla text, web links and headings as contents come along', [...'হাওরপানিবাড়ছে'].every(ch => got.text.includes(ch)) && got.links.includes('https://bwdb.gov.bd/') && got.outlineSub, JSON.stringify([got.links, got.outline, got.text.slice(0, 300)]));
+  // Some fonts store ড় as one code, others as two: compare them taken apart. The order matters: it is what Find and copy use.
+  check('Bangla text, web links and headings as contents come along', got.text.normalize('NFD').includes('হাওরের পানি বাড়ছে।'.normalize('NFD')) && got.text.includes('কিশোরগঞ্জের বন্যা') && got.links.includes('https://bwdb.gov.bd/') && got.outlineSub, JSON.stringify([got.links, got.outline, got.text.slice(0, 300)]));
   check('exporting changes nothing in the note', read(path.join(vault, 'Field report.md')) === note && status === 'Not saved' && asked === target, JSON.stringify([status, asked]));
   // The exported file is open now: it isn't overwritten behind the tab.
   const t0 = fs.statSync(target).mtimeMs;
@@ -534,4 +556,4 @@ await section('edittext', async () => {
   await r.quit();
 });
 
-s.finish();
+await s.finish();

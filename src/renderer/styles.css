@@ -385,6 +385,8 @@ li.open > .tree-item .twisty { transform: rotate(90deg); }
   transition: transform 0.28s var(--ease), opacity 0.18s ease;
   transform: translate(0, -50%);
 }
+/* Beside a note, the tools stay on the PDF and never cover the note. */
+.tab-pane:has(> .split-half.has-note) > .rail { right: calc(50% + 20px); }
 .rail[data-state="hidden"] { opacity: 0; transform: translate(calc(100% + 28px), -50%); pointer-events: none; }
 .rail[data-state="peek"] .done, .rail[data-state="peek"] .done + .rsep { display: none; }
 .rbtn {

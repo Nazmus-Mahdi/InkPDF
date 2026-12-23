@@ -5,6 +5,7 @@ import { _electron as electron } from 'playwright-core';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { removeWork } from './lib/cleanup.mjs';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
@@ -84,6 +85,7 @@ check('Ctrl+N makes a note and selects its name; typing a name renames the file'
 await w.keyboard.type('Hello world, see [[Welc');
 await w.waitForSelector('.cm-tooltip-autocomplete li', { timeout: 4000 });
 const suggested = await w.locator('.cm-tooltip-autocomplete li').first().textContent();
+await w.waitForTimeout(150); // CodeMirror ignores Enter for 75 ms after the list opens (interactionDelay)
 await w.keyboard.press('Enter');
 await w.keyboard.type(' and #exam');
 await w.keyboard.press('Enter');
@@ -356,7 +358,7 @@ await w.keyboard.type(' KEEP');
 await w.locator('.nv-row', { hasText: 'Lecture 1' }).click();
 await w.waitForSelector('dialog[open]');
 await w.locator('dialog[open] .btn.primary', { hasText: 'Save' }).click();
-check('Save in the question writes the note, then opens the other one', await waitFor(() => (read(startFile) ?? '').includes('KEEP')) && await w.locator('.nv-row.active', { hasText: 'Lecture 1' }).count() === 1);
+check('Save in the question writes the note, then opens the other one', await waitFor(() => (read(startFile) ?? '').includes('KEEP')) && await waitFor(async () => await w.locator('.nv-row.active', { hasText: 'Lecture 1' }).count() === 1));
 // Closing the window with an unsaved note asks too (Cancel keeps the window).
 await w.locator('.nv-editor .cm-content').click();
 await w.keyboard.press('Control+End');
@@ -376,7 +378,7 @@ await r.app.evaluate(({ shell }) => { const fs = process.mainModule.require('nod
 await w.locator('.nv-row', { hasText: 'Homework' }).click({ button: 'right' });
 await w.locator('.menu .item', { hasText: 'Delete' }).click();
 await w.locator('dialog .btn.danger').click();
-check('Delete moves a note to the Recycle Bin', await waitFor(() => !fs.existsSync(path.join(vault, 'Homework.md'))) && await w.locator('.nv-row', { hasText: 'Homework' }).count() === 0);
+check('Delete moves a note to the Recycle Bin', await waitFor(() => !fs.existsSync(path.join(vault, 'Homework.md'))) && await waitFor(async () => await w.locator('.nv-row', { hasText: 'Homework' }).count() === 0));
 const outside = await w.evaluate(async p => {
   try { await window.ink.vault.read(p); return 'read'; } catch { return 'refused'; }
 }, path.join(work, 'userdata', 'vaults.json'));
@@ -400,5 +402,5 @@ await quit(r);
 fs.writeFileSync(path.join(out, 'e2e3-results.json'), JSON.stringify(results, null, 1));
 const failed = results.filter(x => !x.ok).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);
-fs.rmSync(work, { recursive: true, force: true });
+await removeWork(work);
 process.exit(failed ? 1 : 0);
