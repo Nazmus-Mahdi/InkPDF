@@ -10,7 +10,7 @@ Everything Ink PDF does, and how. The short version with pictures is in the [REA
 
 ## 1. Install
 
-1. Download `Ink-PDF-Setup-1.5.0.exe` from the repository's **Releases** page, or build it (section 5).
+1. Download `Ink-PDF-Setup-1.5.1.exe` from the repository's **Releases** page, or build it (section 5).
 2. Run it.
 3. Windows SmartScreen may warn, because the installer is not signed. Click **More info**, then **Run anyway**.
 4. Choose the install folder (the default is your user folder, so no admin rights are needed).

@@ -650,6 +650,39 @@ await section('math', async () => {
 });
 
 // ---------------------------------------------------------------- click again to turn off
+// ---------------------------------------------------------------- the title bar in narrow windows
+
+await section('titlebar', async () => {
+  const r = await pdf(copyOf('A fairly long name for a paper about floods.pdf')), w = r.win, size = await w.evaluate(() => [innerWidth, innerHeight]);
+  await w.keyboard.press('n');
+  await w.mouse.click(...await r.at(200, 200));
+  await w.waitForSelector('dialog[open] textarea');
+  await w.keyboard.type('Edited now');
+  await w.locator('dialog[open] .btn.primary').click();
+  await w.waitForTimeout(200);
+  const look = () => w.evaluate(() => {
+    const box = e => e.getBoundingClientRect(), shown = e => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+    const left = [...document.querySelectorAll('.tb-left button, .tb-left .title')].map(box), rest = [...document.querySelectorAll('.titlebar .pill, .tb-center button, .tb-right button')].filter(shown).map(box);
+    const name = document.querySelector('.docname'), dot = box(document.querySelector('.docstate')), meet = rest.some((a, i) => rest.some((b, j) => j > i && a.right > b.left + 0.6 && b.right > a.left + 0.6));
+    return { gap: Math.min(...rest.map(b => b.left)) - Math.max(...left.map(b => b.right)), meet, stub: shown(name) && box(name).width < 40, dotCut: dot.width < 5 || dot.right > box(document.querySelector('.tb-left .title')).right + 0.6, out: Math.max(...rest.map(b => b.right)) > innerWidth - 138 + 0.6 };
+  });
+  const bad = [], widths = [];
+  for (const pages of ['', '1250']) {
+    if (pages) await w.evaluate(n => { document.querySelector('.page-in').value = '1234'; document.querySelector('.page-count').textContent = '/ ' + n; }, pages);
+    for (let x = 640; x <= 1300; x += 20) widths.push([x, pages]);
+    for (let x = 640; x <= 1300; x += 20) {
+      await w.setViewportSize({ width: x, height: 600 });
+      await w.waitForTimeout(20);
+      const l = await look();
+      if (l.gap < 0 || l.meet || l.stub || l.out || l.dotCut) bad.push(`${x}${pages && ' long'} ${JSON.stringify(l)}`);
+    }
+  }
+  check('nothing in the title bar covers the page number, and the dot of “Edited” shows, at any width', bad.length === 0 && widths.length === 68, bad.slice(0, 4).join(' | '));
+  await w.setViewportSize({ width: size[0], height: size[1] });
+  check('no errors in the title bar', r.errors.length === 0, r.errors.slice(0, 3).join(' | '));
+  await r.quit();
+});
+
 await section('toggle', async () => {
   let r = await pdf(copyOf('toggle.pdf')), w = r.win;
   const state = () => w.evaluate(() => { const n = q => [...document.querySelectorAll(q)].filter(e => !e.hidden && e.getClientRects().length).length, a = window.__app.ann; return { tool: a.annotating ? a.toolName : '', open: n('.menu, .flyout, .findbar') }; });

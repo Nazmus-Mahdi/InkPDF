@@ -79,7 +79,7 @@ Ink PDF is made for students, teachers and researchers who read papers, write by
 
 ## Install
 
-1. Download `Ink-PDF-Setup-1.5.0.exe` from [Releases](../../releases/latest) and run it.
+1. Download `Ink-PDF-Setup-1.5.1.exe` from [Releases](../../releases/latest) and run it.
 2. If Windows SmartScreen warns, click **More info**, then **Run anyway**. The installer isn't signed.
 
 ## Build from source

@@ -97,7 +97,7 @@ input, textarea { user-select: text; }
   -webkit-app-region: drag;
 }
 .titlebar button, .titlebar input, .titlebar .pill { -webkit-app-region: no-drag; }
-.tb-left { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.tb-left { display: flex; align-items: center; gap: 4px; min-width: 0; container: tb-left / inline-size; }
 .tb-right { display: flex; align-items: center; gap: 2px; justify-content: flex-end; }
 .tb-right > .tb:first-child { margin-left: 10px; }
 .tb-center { height: 44px; display: flex; align-items: center; gap: 2px; }
@@ -105,11 +105,14 @@ input, textarea { user-select: text; }
 .wco { flex: none; width: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px))); min-width: 138px; }
 .logo { width: 20px; height: 20px; margin: 0 6px 0 2px; flex: none; padding: 0; border: 0; background: transparent; cursor: default; -webkit-app-region: no-drag; }
 .logo svg, .logo img { width: 20px; height: 20px; display: block; }
-.title { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding-left: 4px; }
+.title { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding-left: 4px; overflow: hidden; }
 .docname { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 32vw; }
 .docstate { font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
 .docstate.on { color: var(--text-2); }
 .docstate.on::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--accent); vertical-align: 1px; }
+/* Little room beside the page number: first only the dot is left of “Edited”, then the name goes, never one letter of it. */
+@container tb-left (max-width: 210px) { .docstate.on { font-size: 0; } .docstate.on::before { margin-right: 0; vertical-align: 0; } .title { align-items: center; } }
+@container tb-left (max-width: 150px) { .docname { display: none; } }
 .no-doc .doc-only { display: none !important; }
 
 .tb {
@@ -164,8 +167,16 @@ input, textarea { user-select: text; }
 /* Narrow windows: keep the tools, drop the word. */
 @media (max-width: 1120px) { .annot-btn span { display: none; } .annot-btn { padding: 0 9px; } }
 /* Fit and rotate stay in the zoom and More menus. */
-@media (max-width: 960px) { .tb-center .tb.opt, .tb-center .tsep.opt { display: none; } }
+@media (max-width: 1040px) { .tb-center .tb.opt, .tb-center .tsep.opt { display: none; } }
+@media (max-width: 860px) {
+  .titlebar { gap: 4px; }
+  .tb-center .tsep { margin: 0 2px; }
+  .page-in { width: 31px; }
+  .zoom-btn { min-width: 60px; padding: 0 3px 0 6px; }
+  .annot-group { margin: 0 2px; }
+}
 @media (max-width: 760px) { .quick { display: none; } }
+@media (max-width: 800px) { .titlebar .tb { width: 31px; } }
 
 /* ================================================================ tabs */
 /* Only shown while two or more documents are open. */

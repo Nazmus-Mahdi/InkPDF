@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.1
+
+Fixed:
+- In a narrow window, “Edited” covered the page number, the name of the file shrank to one letter, and the Pages button touched the page box. Now the dot stays, and the name goes when there is no room for it. Fit, rotate and split leave the title bar a little earlier (under 1040 px); they are in the zoom and More menus.
+
 ## 1.5.0
 
 For those who leave Obsidian: the same notes, without setting anything up.

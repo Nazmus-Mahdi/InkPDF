@@ -18,5 +18,5 @@ Fixes are made for the newest version only.
 Get the installer only from the [Releases](https://github.com/Nazmus-Mahdi/InkPDF/releases/latest) page. It isn't signed, so Windows SmartScreen may warn. GitHub shows the SHA-256 of the file beside it; to compare it with yours, run this in PowerShell:
 
 ```powershell
-Get-FileHash .\Ink-PDF-Setup-1.5.0.exe
+Get-FileHash .\Ink-PDF-Setup-1.5.1.exe
 ```
