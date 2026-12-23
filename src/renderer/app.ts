@@ -2519,7 +2519,6 @@ export class App {
       ...(this.canvas ? [
         { label: 'Background', icon: 'canvas', hint: '›', action: () => this.canvasBgMenu() },
       ] : [
-        { label: 'Edit the PDF’s text', icon: 'textEdit', hint: 'Ctrl+Shift+E', checked: this.editText.on ? true : undefined, disabled: !has, action: () => this.toggleEditText() },
         sub('Pages', 'pageAdd', () => this.pagesMenu(), !has),
         sub('Add to page', 'stamp', () => [
           { label: 'Stamp', icon: 'stamp', action: () => this.stampMenu(this.el.more) },
@@ -2546,6 +2545,8 @@ export class App {
   private pagesMenu(): MenuItem[] {
     const p = this.view.page;
     return [
+      { label: 'Edit the PDF’s text', icon: 'textEdit', hint: 'Ctrl+Shift+E', checked: this.editText.on ? true : undefined, action: () => this.toggleEditText() },
+      { separator: true },
       { label: 'Insert page…', icon: 'pageAdd', action: () => void this.insertPageFlow() },
       { label: 'Duplicate this page', icon: 'copy', action: () => void this.duplicatePage(p) },
       { label: 'Delete this page', icon: 'pageRemove', disabled: this.view.pageCount <= 1, action: () => void this.deletePage(p) },

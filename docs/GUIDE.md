@@ -79,7 +79,7 @@ PDFs you open in Edge from the web are not affected.
 
 ### Edit the PDF's own text
 
-More → **Edit the PDF's text** (Ctrl+Shift+E). Every line you can change gets a thin frame.
+More → Pages → **Edit the PDF's text** (Ctrl+Shift+E). Every line you can change gets a thin frame.
 
 1. Click a line, type, and press **Enter**. **Esc** drops the change. Clicking another line keeps the first one.
 2. **Undo** in the bar (or Ctrl+Z) takes back the last change.
