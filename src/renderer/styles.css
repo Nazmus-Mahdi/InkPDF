@@ -1076,3 +1076,13 @@ kbd { display: inline-block; font: 11.5px var(--font); padding: 1px 6px; border:
 .dp-grip span { width: 44px; height: 5px; border-radius: 3px; background: var(--accent); }
 .dp:hover .dp-grip { opacity: 0.6; }
 .dp.editing .dp-grip, .dp-grip:hover { opacity: 1; }
+
+/* A note beside the PDF (split view) */
+.split-note { display: none; }
+.split-half.has-note .split-note { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.split-half.has-note .doc-scroll.split-view { display: none; }
+.split-pick-row.note svg { color: #6b3fd6; }
+.nv-main.in-split { flex: 1; border: 0; }
+.nv-main.in-split .nv-doc { padding: 18px 26px 90px; }
+.nv-main.in-split .nv-title { font-size: 21px; }
+.nv-main.in-split .nv-right-btn, .nv-main.in-split .nv-crumbs .dim, .nv-main.in-split .nv-crumbs .sep { display: none; }

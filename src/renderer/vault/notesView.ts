@@ -24,6 +24,8 @@ export interface NotesHost {
   /** Back to the PDFs. */
   leave(): void;
   setTitle(title: string): void;
+  /** Shows the open note beside the PDF being read (split view). */
+  besidePdf(): void;
   /** The open note gained or lost unsaved changes (the window asks before closing). */
   dirtyChanged(): void;
 }
@@ -117,7 +119,7 @@ export class NotesView {
     ui.fwdBtn = tb('arrow', 'Forward (Alt+→)', () => void this.go(1));
     ui.crumbs = h('div', { class: 'nv-crumbs' });
     ui.modeBtn = tb('reading', 'Reading view (Ctrl+E)', () => this.toggleMode());
-    ui.rightBtn = tb('panelRight', 'Links and outline', () => this.toggleRight(), this.rightOpen ? 'on' : '');
+    ui.rightBtn = tb('panelRight', 'Links and outline', () => this.toggleRight(), 'nv-right-btn' + (this.rightOpen ? ' on' : ''));
     const linkPdf = tb('link', 'Link to the PDF page you are reading', () => this.linkPdfPage(), 'nv-linkpdf');
     const more = tb('more', 'More', e => this.noteMenu(e.currentTarget as HTMLElement));
     ui.title = h('input', { class: 'nv-title', type: 'text', spellcheck: false, 'aria-label': 'Note name' });
@@ -137,7 +139,7 @@ export class NotesView {
       h('div', { class: 'nv-empty-actions' },
         h('button', { type: 'button', class: 'btn primary', onclick: () => void this.newNote() }, icon('newNote', 16), 'New note'),
         h('button', { type: 'button', class: 'btn', onclick: () => void this.dailyNote() }, icon('calendar', 16), 'Today’s note'),
-        h('button', { type: 'button', class: 'btn', onclick: () => this.quickSwitcher() }, icon('search', 16), 'Find a note'),
+        h('button', { type: 'button', class: 'btn', onclick: () => void this.quickSwitcher() }, icon('search', 16), 'Find a note'),
       ),
       h('p', { class: 'nv-empty-hint' }, 'Ctrl+N new note · Ctrl+O find a note · Ctrl+Shift+F search all notes'),
     );
@@ -169,6 +171,41 @@ export class NotesView {
   }
 
   get active() { return !this.el.hidden; }
+
+  /** True while the note is shown beside a PDF (split view) instead of in the notes workspace. */
+  embedded = false;
+
+  /** Moves the note's part of the workspace into another element (the right half of split view). */
+  attach(into: HTMLElement) {
+    if (this.ui.main.parentElement === into) return;
+    this.embedded = true;
+    this.ui.main.classList.add('in-split');
+    into.append(this.ui.main);
+    this.editor.requestMeasure();
+  }
+
+  /** Puts it back into the notes workspace. */
+  dock() {
+    if (!this.embedded) return;
+    this.embedded = false;
+    this.ui.main.classList.remove('in-split');
+    this.ui.right.before(this.ui.main);
+    this.editor.requestMeasure();
+  }
+
+  get noteTitle() {
+    const n = this.cur ? noteName(this.cur.rel) : 'Notes';
+    return this.unsaved ? '● ' + n : n;
+  }
+
+  /** Asks which note to open. False when none was. */
+  pickNote() {
+    return this.quickSwitcher(true);
+  }
+
+  focusEditor() {
+    if (this.cur && this.mode === 'edit') this.editor.focus();
+  }
 
   show(on: boolean) {
     this.el.hidden = !on;
@@ -225,7 +262,7 @@ export class NotesView {
 
   /** Back from another app: pick up notes changed outside (Obsidian, Explorer). */
   async onFocus() {
-    if (!this.vault || !this.active || this.loading) return;
+    if (!this.vault || !(this.active || this.embedded) || this.loading) return;
     const c = this.cur;
     await this.refresh();
     if (c && c === this.cur && c.text === c.saved) {
@@ -618,7 +655,7 @@ export class NotesView {
   }
 
   private updateTitle() {
-    if (!this.active) return;
+    if (!this.active) return; // beside a PDF, the split's header shows the name (host.dirtyChanged)
     const n = this.cur ? noteName(this.cur.rel) : this.vault?.name ?? 'Notes';
     this.host.setTitle(this.unsaved ? '● ' + n : n);
   }
@@ -1109,8 +1146,9 @@ export class NotesView {
       { label: 'Save', icon: 'save', hint: 'Ctrl+S', disabled: !c, action: () => void this.save() },
       { separator: true },
       { label: 'New note', icon: 'newNote', hint: 'Ctrl+N', action: () => void this.newNote() },
-      { label: 'Find a note…', icon: 'search', hint: 'Ctrl+O', action: () => this.quickSwitcher() },
+      { label: 'Find a note…', icon: 'search', hint: 'Ctrl+O', action: () => void this.quickSwitcher() },
       { label: 'Link to the PDF page you are reading', icon: 'link', hint: 'Ctrl+Shift+L', disabled: !c, action: () => this.linkPdfPage() },
+      ...(this.embedded ? [] : [{ label: 'Show beside the PDF', icon: 'split', disabled: !c || !this.host.activePdf(), action: () => this.host.besidePdf() }]),
       { separator: true },
       { label: this.mode === 'read' ? 'Edit' : 'Reading view', icon: this.mode === 'read' ? 'edit' : 'reading', hint: 'Ctrl+E', disabled: !c, action: () => this.toggleMode() },
       { label: 'Rename…', icon: 'text', disabled: !e, action: () => e && void this.renameEntry(e) },
@@ -1241,15 +1279,17 @@ export class NotesView {
 
   // ================================================================== quick switcher
 
-  quickSwitcher() {
-    if (!this.vault) return;
+  /** Finds or creates a note by name. `notesOnly` leaves PDFs out. Resolves to whether a note was opened. */
+  async quickSwitcher(notesOnly = this.embedded): Promise<boolean> {
+    if (!this.vault) return false;
     const input = h('input', { type: 'text', class: 'field qs-in', placeholder: 'Find or create a note…', spellcheck: false, autofocus: true });
     const list = h('div', { class: 'qs-list', role: 'listbox' });
     let sel = 0;
-    let rows: { label: string; detail: string; run: () => void }[] = [];
+    let rows: { label: string; detail: string; run: () => Promise<boolean> }[] = [];
+    let result: Promise<boolean> | null = null;
     const render = () => {
       const q = input.value.trim();
-      const notes = this.entries.filter(e => e.kind === 'note' || e.kind === 'pdf');
+      const notes = this.entries.filter(e => e.kind === 'note' || (e.kind === 'pdf' && !notesOnly));
       const scored = notes
         .map(e => {
           if (!q) return { e, s: 0 };
@@ -1260,9 +1300,9 @@ export class NotesView {
         .filter(x => Number.isFinite(x.s) && x.s >= 0)
         .sort((a, b) => a.s - b.s || b.e.mtime - a.e.mtime)
         .slice(0, 50);
-      rows = scored.map(({ e }) => ({ label: e.kind === 'note' ? noteName(e.rel) : e.name, detail: this.dirOf(e.rel), run: () => void this.openNote(e.path) }));
+      rows = scored.map(({ e }) => ({ label: e.kind === 'note' ? noteName(e.rel) : e.name, detail: this.dirOf(e.rel), run: () => this.openNote(e.path) }));
       if (q && !notes.some(e => noteName(e.rel).toLowerCase() === q.toLowerCase())) {
-        rows.push({ label: `Create “${q}”`, detail: 'new note', run: () => void this.openLink(q, '') });
+        rows.push({ label: `Create “${q}”`, detail: 'new note', run: async () => { const was = this.cur; await this.openLink(q, ''); return this.cur !== was; } });
       }
       sel = Math.min(sel, Math.max(0, rows.length - 1));
       clear(list);
@@ -1276,8 +1316,8 @@ export class NotesView {
     let close: () => void = () => {};
     const done = (i: number) => {
       const r = rows[i];
+      result = r?.run() ?? null;
       close();
-      r?.run();
     };
     input.addEventListener('input', () => { sel = 0; render(); });
     input.addEventListener('keydown', e => {
@@ -1285,12 +1325,14 @@ export class NotesView {
       else if (e.key === 'ArrowUp') { sel = Math.max(0, sel - 1); render(); e.preventDefault(); }
       else if (e.key === 'Enter') { e.preventDefault(); done(sel); }
     });
-    void showDialog({ title: 'Find a note', body: h('div', { class: 'qs' }, input, list), actions: [] });
+    const shown = showDialog({ title: 'Find a note', body: h('div', { class: 'qs' }, input, list), actions: [] });
     const dlg = input.closest('dialog') as HTMLDialogElement;
     dlg.classList.add('qs-dialog');
     close = () => (dlg.querySelector('header button.icon') as HTMLButtonElement | null)?.click();
     render();
     requestAnimationFrame(() => input.focus());
+    await shown;
+    return (await (result as Promise<boolean> | null)) ?? false;
   }
 
   // ================================================================== keys
@@ -1301,10 +1343,10 @@ export class NotesView {
     const k = e.key.toLowerCase();
     if (document.querySelector('dialog[open]')) return false;
     const run = (fn: () => void) => { e.preventDefault(); e.stopPropagation(); fn(); return true; };
-    if (ctrl && e.shiftKey && k === 'f') return run(() => this.showLeft('search'));
+    if (ctrl && e.shiftKey && k === 'f') return this.embedded ? false : run(() => this.showLeft('search'));
     if (ctrl && e.shiftKey && k === 'l') return run(() => this.linkPdfPage());
     if (ctrl && !e.shiftKey && k === 'n') return run(() => void this.newNote());
-    if (ctrl && !e.shiftKey && k === 'o') return run(() => this.quickSwitcher());
+    if (ctrl && !e.shiftKey && k === 'o') return run(() => void this.quickSwitcher());
     if (ctrl && !e.shiftKey && k === 'e') return run(() => this.toggleMode());
     if (ctrl && e.shiftKey && k === 'h' && this.cur && this.mode === 'edit') return run(() => wrap(this.editor, '=='));
     if (ctrl && e.shiftKey && k === 'd') return run(() => this.addDrawing());
