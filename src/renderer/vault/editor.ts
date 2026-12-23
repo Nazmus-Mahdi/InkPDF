@@ -10,6 +10,7 @@ import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, t
 import { search, searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import { tags as t } from '@lezer/highlight';
 import type { MarkdownConfig } from '@lezer/markdown';
+import { cleanStyle } from './format';
 
 /** YAML front matter (--- … --- at the very top) is one block, so its closing --- isn't read as a heading underline. */
 const frontMatter: MarkdownConfig = {
@@ -253,9 +254,29 @@ function livePreview(host: EditorHost, exists: () => (target: string) => boolean
         const shown = alias || (target ? target.split('/').pop()! : '') + (sub ? (target ? ' › ' : '') + sub.replace(/^page=/, 'page ') : '');
         add(a, b, Decoration.replace({ widget: new LinkChip(shown || target, target, sub, !!target && !known(target)) }));
       }
+      // ==highlight== and the colour/size HTML the toolbar writes: shown finished, marks hidden off the line being edited.
+      for (const m of text.matchAll(/==([^=\n]+)==/g)) {
+        const a = from + m.index!, b = a + m[0].length;
+        if (inCode(a)) continue;
+        const hideMarks = !onActive(a);
+        if (hideMarks) add(a, a + 2, Decoration.replace({}));
+        add(a + 2, b - 2, Decoration.mark({ class: 'md-hl' }));
+        if (hideMarks) add(b - 2, b, Decoration.replace({}));
+      }
+      for (const m of text.matchAll(/<(span|mark)(?:\s+style\s*=\s*"([^"<>\n]*)")?\s*>([^<\n]*)<\/\1\s*>/gi)) {
+        const a = from + m.index!, b = a + m[0].length;
+        if (inCode(a)) continue;
+        const openLen = m[0].indexOf('>') + 1, closeLen = m[1].length + 3;
+        const style = m[2] !== undefined ? cleanStyle(m[2]) : '';
+        const hideMarks = !onActive(a);
+        if (hideMarks) add(a, a + openLen, Decoration.replace({}));
+        add(a + openLen, b - closeLen, Decoration.mark({ class: m[1].toLowerCase() === 'mark' && !style ? 'md-hl' : 'md-styled', attributes: style ? { style } : {} }));
+        if (hideMarks) add(b - closeLen, b, Decoration.replace({}));
+      }
+      const htmlTags = [...text.matchAll(/<\/?[a-z][^<>\n]*>/gi)].map(m => [from + m.index!, from + m.index! + m[0].length] as const);
       for (const m of text.matchAll(TAG)) {
         const a = from + m.index! + m[1].length, b = a + m[2].length;
-        if (inCode(a)) continue;
+        if (inCode(a) || htmlTags.some(([x, y]) => a > x && a < y)) continue;
         // Not a heading ("# x" has a space) and not inside a link.
         add(a, b, Decoration.mark({ class: 'md-tag', attributes: { 'data-tag': m[2] } }));
       }

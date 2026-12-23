@@ -30,7 +30,7 @@ PDFs you open in Edge from the web are not affected.
 | Open a PDF | Ctrl+O, drag a file onto the window, or pick from Recent |
 | Open where you left off | A PDF you open again goes to the page you were last on, and a toast says so (with **Go to page 1** if you want the start). Kept for your last 300 files, on this PC only |
 | Several PDFs in one window | When a PDF is open, the next one opens in a new tab (Open, New PDF, drag and drop, or a PDF opened from Explorer). Click a tab or press Ctrl+Tab / Ctrl+Shift+Tab to switch. Ctrl+W or the × closes a tab and asks first if it has unsaved changes. Middle-click or right-click a tab for more. The tab bar shows only while two or more PDFs are open |
-| Split view | The split button in the title bar, Ctrl+\ or More → View → Split view shows the same PDF again on the right, so a figure, a table or the references stay in view while you read on the left. Each side scrolls on its own. The right side shows your annotations and follows your changes, but you draw and edit on the left. Ctrl+\ again closes it |
+| Split view | The split button in the title bar, Ctrl+\ or More → View → Split view. The right half asks what to show: this PDF, another open PDF (or click its tab), or Open another PDF…. Its header changes it or closes it. Before 1.2 it always showed shows the same PDF again on the right, so a figure, a table or the references stay in view while you read on the left. Each side scrolls on its own. The right side shows your annotations and follows your changes, but you draw and edit on the left. Ctrl+\ again closes it |
 | New PDF | **New PDF** on the start screen, More → New PDF, or Ctrl+Shift+N. Pick **Pages** (A4, Letter, A5, Legal; portrait or landscape; blank, lined, grid or dotted; up to 500 pages) or **Infinite canvas** (blank, dotted or grid) |
 | Add or remove pages | More → Pages → Insert page… / Delete this page, or right-click a page in the sidebar. The new page matches the current page's size unless you pick another. A toast offers Undo |
 | Duplicate a page | More → Pages → Duplicate this page, or right-click a page in the sidebar → Duplicate page. The copy goes right after it, with its annotations. Handy for a filled-in template or a worksheet you want to try again. Links and form fields from the original are not copied. A toast offers Undo |
@@ -122,6 +122,7 @@ Notes live in a **notes folder** (Obsidian calls it a vault): a normal folder of
 | Delete | Right-click → Delete (Del). It goes to the Recycle Bin |
 | Links | Type `[[` and pick a note. `[[Note|other text]]` shows other text, `[[Note#Heading]]` goes to a heading. Click a link to open it; a link to a note that doesn't exist yet creates it |
 | PDF pages | `[[paper.pdf#page=3]]` opens that PDF at page 3. While a PDF is open, Ctrl+Shift+L (or the link button) in a note adds a link to the page you are reading |
+| Formatting toolbar | Above the note: heading level, bold (Ctrl+B), italic (Ctrl+I), strikethrough, highlighter (Ctrl+Shift+H; the arrow beside it picks a colour), text colour, text size, bulleted / numbered / check lists, quote, code, link to a note, insert a picture, clear formatting. Colour and size are saved as small HTML tags that Obsidian shows too |
 | Live preview | Headings, bold, lists, checkboxes, links and pictures look finished; the Markdown marks show on the line you are editing. Ctrl+E switches to reading view and back |
 | Pictures | Paste or drop a picture into a note: it is saved next to the note and shown with `![[name.png]]` |
 | Tags | Write `#tag` (or `#topic/sub`) or put `tags:` in the note's front matter. The Tags list counts them; click one to find its notes |
@@ -163,7 +164,7 @@ npm start
 | Command | Does |
 |---|---|
 | `npm run typecheck` | TypeScript check |
-| `npm test` | End-to-end tests of the real app (`tools/e2e.mjs`, 315 checks, then `tools/e2e2.mjs`, 47 checks for the 1.1 features and split view, then `tools/e2e3.mjs`, 31 checks for notes; it borrows the clipboard and restores your text) |
+| `npm test` | End-to-end tests of the real app (`tools/e2e.mjs`, 315 checks, then `tools/e2e2.mjs`, 51 checks for the 1.1 features and split view, then `tools/e2e3.mjs`, 36 checks for notes; it borrows the clipboard and restores your text) |
 | `node tools/screenshots.mjs` | Makes the README pictures in `docs\images` from the real app |
 | `npm run test:unit` | Quick checks of safe saving (no app window) |
 | `npm run dist` | Builds `release\Ink-PDF-Setup-<version>.exe`. To publish a release, see [RELEASING.md](RELEASING.md) |

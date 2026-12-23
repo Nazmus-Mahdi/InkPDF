@@ -502,6 +502,11 @@ if (run('split')) {
   const it = w.locator('.menu .item', { hasText: 'Split view' });
   const en = await it.isEnabled();
   await it.click();
+  // The right half asks what to show; this PDF is one choice.
+  const picks = await w.locator('.split-pick-row .sp-name').allTextContents();
+  check('split view asks what to show instead of copying this PDF', picks.includes('split-btn.pdf') && picks.includes('Open another PDF…') && await w.locator('.split-view').isHidden(), JSON.stringify(picks));
+  await w.screenshot({ path: path.join(out, 'split-pick-one.png') });
+  await w.locator('.split-pick-row', { hasText: 'This PDF' }).click();
   await w.waitForSelector('.split-view .pdfViewer .page canvas', { timeout: 15000 });
   const state = () => w.evaluate(() => ({ open: !!document.querySelector('.split-view'), btn: document.querySelector('.split-btn')?.classList.contains('on'), pages: window.__app.splits.get(window.__app.tab)?.view.pageCount }));
   const s1 = await state();
@@ -512,6 +517,7 @@ if (run('split')) {
   await w.waitForTimeout(400);
   const s2 = await state();
   await w.locator('.split-btn').click();
+  await w.locator('.split-pick-row', { hasText: 'This PDF' }).click();
   await w.waitForSelector('.split-view .pdfViewer .page canvas', { timeout: 15000 });
   const s3 = await state();
   check('the title-bar split button closes and opens it', !s2.open && !s2.btn && s3.open && s3.btn, JSON.stringify({ s2, s3 }));
@@ -523,6 +529,39 @@ if (run('split')) {
   await w.waitForTimeout(500);
   const top1 = await w.evaluate(() => document.querySelector('.split-view').scrollTop);
   check('the right side scrolls with the wheel', top1 > top0 + 300, `${top0} → ${top1}`);
+  // Another open PDF on the right: open a second file, go back, split, click the other tab.
+  await w.keyboard.press('Control+\\');
+  await w.waitForTimeout(300);
+  const other = path.join(work, 'split-other.pdf');
+  fs.copyFileSync(path.join(root, 'test-fixtures', 'mixed-pages.pdf'), other);
+  await r.app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }); }, other);
+  await w.keyboard.press('Control+o');
+  await w.waitForFunction(() => window.__app.tabs.length === 2 && window.__app.doc?.name === 'split-other.pdf', null, { timeout: 15000 });
+  const otherPages = await w.evaluate(() => window.__app.view.pageCount);
+  await w.locator('.tabbar .tab', { hasText: 'split-btn.pdf' }).click();
+  await w.waitForTimeout(400);
+  await w.locator('.split-btn').click();
+  await w.waitForTimeout(300);
+  const picks2 = await w.locator('.split-pick-row .sp-name').allTextContents();
+  await w.screenshot({ path: path.join(out, 'split-pick.png') });
+  await w.locator('.tabbar .tab', { hasText: 'split-other.pdf' }).click();
+  await w.waitForSelector('.split-view .pdfViewer .page canvas', { timeout: 15000 });
+  await w.waitForTimeout(600);
+  const s4 = await w.evaluate(() => ({ left: window.__app.doc.name, leftPages: window.__app.view.pageCount, right: window.__app.splits.get(window.__app.tab)?.src?.name, rightPages: window.__app.splits.get(window.__app.tab)?.view.pageCount, head: document.querySelector('.split-name')?.textContent }));
+  check('with two PDFs open, the empty half lists both and clicking the other tab shows it there', picks2.length === 3 && s4.left === 'split-btn.pdf' && s4.leftPages === 5 && s4.right === 'split-other.pdf' && s4.rightPages === otherPages && s4.head.includes('split-other.pdf'), JSON.stringify({ picks2, s4 }));
+  await w.screenshot({ path: path.join(out, 'split-two-pdfs.png') });
+  // The header's menu switches the right half to this PDF.
+  await w.locator('.split-name').click();
+  await w.locator('.menu .item', { hasText: '(this PDF)' }).click();
+  await w.waitForFunction(() => window.__app.splits.get(window.__app.tab)?.view.pageCount === 5, null, { timeout: 15000 });
+  check('the header menu changes what the right half shows', await w.evaluate(() => window.__app.splits.get(window.__app.tab).src.name) === 'split-btn.pdf');
+  // Back to the other PDF, then close that PDF's tab: the right half asks again.
+  await w.locator('.split-name').click();
+  await w.locator('.menu .item', { hasText: 'split-other.pdf' }).click();
+  await w.waitForTimeout(800);
+  await w.evaluate(() => window.__app.closeTab(window.__app.tabs.find(t => t.doc?.name === 'split-other.pdf')));
+  await w.waitForTimeout(500);
+  check('closing the PDF shown on the right makes the half ask again', await w.evaluate(() => window.__app.splits.get(window.__app.tab)?.picking === true && window.__app.doc.name === 'split-btn.pdf'));
   // Closing the tab closes split view too (it used to stay on the start screen).
   await w.keyboard.press('Control+w');
   await w.waitForTimeout(600);

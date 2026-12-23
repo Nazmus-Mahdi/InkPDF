@@ -25,7 +25,7 @@ import { compressPdf, type CompressLevel } from './pdf/compress';
 import { pdfjsLib } from './pdf/pdfjs';
 import { addInvisibleText, ocrFont, placeWords, recognize, type PlacedWord } from './pdf/ocr';
 import { describePages, extractPages, insertPdf, parsePageRange, unmarkInk } from './pdf/combine';
-import { SplitView } from './ui/splitView';
+import { SplitView, type SplitSource } from './ui/splitView';
 import { NotesView } from './vault/notesView';
 import { DocViewer } from './pdf/viewer';
 import { cleanBookmarks, remapBookmarks, type Bookmark } from './pdf/bookmarks';
@@ -565,7 +565,11 @@ export class App {
 
   private selectTab(id: number) {
     const t = this.tabs.find(x => x.id === id);
-    if (!t || t === this.tab || this.busy) return;
+    if (!t || this.busy) return;
+    // While the right half of split view waits for a pick, clicking a tab fills it.
+    const s = this.splits.get(this.tab);
+    if (s?.picking && t.doc && !t.canvas) return void s.show(this.splitSource(t));
+    if (t === this.tab) return;
     this.activate(t);
   }
 
@@ -629,6 +633,7 @@ export class App {
     if (this.player.clip && tab.doc?.audio.includes(this.player.clip)) this.closePlayer();
     this.splits.get(tab)?.close();
     this.splits.delete(tab);
+    for (const s of this.splits.values()) s.sourceGone(tab.id);
     this.syncSplitBtn();
     tab.view.close();
     tab.ann.reset({});
@@ -2323,11 +2328,11 @@ export class App {
     const tab = this.tab;
     // Never a silent no-op (in 1.0.9 the item was greyed out here and clicking did nothing).
     if (!this.doc) {
-      toast('Open a PDF first, then split view shows it twice, side by side', 4000, { label: 'Open PDF', run: () => void this.openDialog() });
+      toast('Open a PDF first, then split view shows a second PDF beside it', 4000, { label: 'Open PDF', run: () => void this.openDialog() });
       return;
     }
     if (this.canvas) {
-      toast('Split view works with PDF pages. This file is an infinite canvas, which has no pages to show twice.', 4500);
+      toast('Split view works with PDF pages. This file is an infinite canvas, which has no pages to split.', 4500);
       return;
     }
     const cur = this.splits.get(tab);
@@ -2335,13 +2340,32 @@ export class App {
       cur.close();
       this.splits.delete(tab);
     } else {
-      const s = new SplitView(tab.pane, { view: tab.view, ann: tab.ann, password: () => tab.doc?.password });
+      // The right half waits for a pick: this PDF or another open one (PPC's wish: not automatically this one).
+      const s = new SplitView(tab.pane, {
+        choices: () => this.tabs.filter(t => t.doc && !t.canvas).map(t => ({ source: this.splitSource(t), same: t === tab })),
+        openOther: () => this.openForSplit(tab),
+        close: () => { if (this.splits.get(tab) === s) void this.toggleSplit(); },
+      });
       this.splits.set(tab, s);
-      await s.load(tab.view.page);
     }
     // The left side changed width: fit its pages again.
     tab.view.setScale(tab.view.scaleValue as any);
     this.syncSplitBtn();
+  }
+
+  /** A tab as something the right half of split view can show. */
+  private splitSource(t: DocTab): SplitSource {
+    return { id: t.id, name: t.doc?.name ?? 'PDF', view: t.view, ann: t.ann, password: () => t.doc?.password };
+  }
+
+  /** "Open another PDF…" in the right half: opens it in its own tab, then comes back here. */
+  private async openForSplit(home: DocTab): Promise<SplitSource | null> {
+    const paths = await api.openDialog();
+    if (!paths?.[0]) return null;
+    await this.queueOpen(paths[0]);
+    const t = this.tabs.find(x => x.doc?.path && x.doc.path.toLowerCase() === paths[0].toLowerCase());
+    if (this.tabs.includes(home) && this.tab !== home) this.activate(home);
+    return t && !t.canvas && t !== home ? this.splitSource(t) : t === home ? this.splitSource(home) : null;
   }
 
   /** The title-bar split button shows whether the active tab is split. */
