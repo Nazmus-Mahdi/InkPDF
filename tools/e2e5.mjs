@@ -291,4 +291,33 @@ await section('tables', async () => {
   await r.quit();
 });
 
+// ---------------------------------------------------------------- word count
+await section('words', async () => {
+  const vault = path.join(work, 'words');
+  const r = await launch(path.join(work, 'w'));
+  const w = r.win;
+  await openVault(r, vault, { 'Abstract.md': '# Abstract\n\nFloods in **Kishoreganj** haors.\n', 'Empty.md': '' });
+  await openNote(w, 'Abstract');
+  const count = () => w.locator('.nv-count-words').textContent();
+  const first = await count();
+  await w.locator('.nv-editor .cm-content').click();
+  await w.keyboard.press('Control+End');
+  await w.keyboard.type('Two more');
+  await w.waitForTimeout(350);
+  const typed = await count();
+  await w.keyboard.press('Shift+Home');
+  await w.waitForTimeout(350);
+  const sel = await count();
+  await shot(w, 'note-words');
+  await w.keyboard.press('Control+s');
+  await w.keyboard.press('Control+e');
+  await w.waitForTimeout(200);
+  const reading = await count();
+  await openNote(w, 'Empty');
+  await w.waitForTimeout(200);
+  check('the note shows its word count, live, and for a selection', first === '5 words' && typed === '7 words' && sel === '2 of 7 words' && reading === '7 words' && await count() === '0 words', JSON.stringify([first, typed, sel, reading, await count()]));
+  check('no errors with the word count', r.errors.length === 0, r.errors.slice(0, 3).join(' | '));
+  await r.quit();
+});
+
 s.finish();

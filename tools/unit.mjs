@@ -149,6 +149,15 @@ const load = async (...parts) => {
   check('tables in code and setext headings are not tables', JSON.stringify(T.findTables(doc.length, i => doc[i])) === '[[4,6]]', JSON.stringify(T.findTables(doc.length, i => doc[i])));
 }
 
+// Word count (src/renderer/vault/words.ts).
+{
+  const W = await load('vault', 'words');
+  const n = t => W.countWords(t).words;
+  check('words are counted as a reader sees them, without Markdown marks', n('---\ntags: [a, b]\n---\n# My title\n\nSome **bold** text with [[Note|two words]] and [a link](https://x.org/a/b).\n\n- [ ] one task\n\n| A | B |\n| --- | --- |\n| 1 | 2.5 |\n\n![[pic.png]]\n') === 17, String(n('---\ntags: [a, b]\n---\n# My title\n\nSome **bold** text with [[Note|two words]] and [a link](https://x.org/a/b).\n\n- [ ] one task\n\n| A | B |\n| --- | --- |\n| 1 | 2.5 |\n\n![[pic.png]]\n')));
+  check('hyphens, apostrophes and Bangla words count as one word each', n("It's well-known: হাওরের জলের স্তর") === 5 && n('') === 0 && n('   \n') === 0, String(n("It's well-known: হাওরের জলের স্তর")));
+  check('the label shows the selection too', W.countLabel({ words: 1204, chars: 1 }, { words: 12, chars: 1 }) === '12 of 1,204 words' && W.countLabel({ words: 1, chars: 1 }, null) === '1 word');
+}
+
 fs.rmSync(work, { recursive: true, force: true });
 const failed = results.filter(r => !r).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);
