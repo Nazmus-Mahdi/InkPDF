@@ -109,6 +109,26 @@ await section('drawing', async () => {
   check('a pen writes straight away, without opening the tools first', await w.locator('.dp-sheet g path').count() === n0 + 1);
   await w.keyboard.press('Control+s');
   await w.waitForTimeout(300);
+  // Scribble to erase, as on a PDF: over writing it erases, on empty paper it stays.
+  await w.locator('.dp-color[title="Black pen"]').click();
+  const sb = await w.locator('.dp-sheet').boundingBox();
+  const zig = (x, y) => Array.from({ length: 8 }, (_, i) => [sb.x + (i % 2 ? x + 150 : x), sb.y + y + i * 4]);
+  const count = () => w.locator('.dp-sheet g path').count();
+  await drag(w, [[sb.x + 480, sb.y + 40], [sb.x + 510, sb.y + 60], [sb.x + 540, sb.y + 40], [sb.x + 590, sb.y + 58]]);
+  const c0 = await count();
+  await drag(w, zig(460, 34));
+  await w.waitForTimeout(150);
+  const c1 = await count();
+  await w.keyboard.press('Control+z');
+  await w.waitForTimeout(150);
+  const c2 = await count();
+  await w.keyboard.press('Control+y');
+  await drag(w, zig(460, 34));
+  await w.waitForTimeout(150);
+  const c3 = await count();
+  check('scribbling over writing in a note erases it, Undo brings it back, and on empty paper it stays as ink', c1 === c0 - 1 && c2 === c0 && c3 === c0, JSON.stringify([c0, c1, c2, c3]));
+  await w.keyboard.press('Control+s');
+  await w.waitForTimeout(300);
   check('no errors with drawings', r.errors.length === 0, r.errors.slice(0, 3).join(' | '));
   await r.quit();
 });

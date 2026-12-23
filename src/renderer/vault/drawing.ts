@@ -4,6 +4,7 @@
 // no DOM, unit-tested in tools/unit.mjs. The box you write in is drawingPad.ts.
 import { getStroke } from 'perfect-freehand';
 import { outlineToSvg } from '../canvas/outline';
+import { isScribble, scribbleCovers } from '../canvas/scribble';
 
 export type Paper = 'plain' | 'lines' | 'grid';
 
@@ -110,6 +111,23 @@ export function strokesAt(d: Drawing, ax: number, ay: number, bx: number, by: nu
       if (segDist(s.p[i], s.p[i + 1], s.p[j], s.p[j + 1], ax, ay, bx, by) <= reach) return true;
     }
     return false;
+  });
+}
+
+/** Scribble to erase, as on a PDF: the strokes under `s` when it is a back-and-forth scrub, else none. `zoom`: screen px per drawing unit. */
+export function scribbledOut(d: Drawing, s: Stroke, zoom = 1): Stroke[] {
+  if (s.hl) return [];
+  const pts: { x: number; y: number }[] = [];
+  for (let i = 0; i + 2 < s.p.length; i += 3) pts.push({ x: s.p[i], y: s.p[i + 1] });
+  if (!isScribble(pts, zoom)) return [];
+  const covers = scribbleCovers(pts);
+  return d.strokes.filter(o => {
+    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+    for (let i = 0; i + 2 < o.p.length; i += 3) {
+      l = Math.min(l, o.p[i]); r = Math.max(r, o.p[i]);
+      t = Math.min(t, o.p[i + 1]); b = Math.max(b, o.p[i + 1]);
+    }
+    return covers({ left: l - o.w / 2, top: t - o.w / 2, width: r - l + o.w, height: b - t + o.w });
   });
 }
 

@@ -127,6 +127,12 @@ const load = async (...parts) => {
   doc.change(x => { x.strokes.pop(); });
   const changed = doc.dirty;
   doc.undo();
+  const line = (...xy) => ({ c: '#1f1f1f', w: 3, p: xy.flatMap(([x, y]) => [x, y, 0.5]) });
+  const zig = (x0, x1, y, n) => line(...Array.from({ length: n * 8 + 1 }, (_, i) => { const k = Math.floor(i / 8), f = (i % 8) / 8; return [k % 2 ? x1 + (x0 - x1) * f : x0 + (x1 - x0) * f, y + i / 4]; }));
+  const word = line([100, 50], [110, 60], [130, 48], [150, 60], [180, 52]), far = line([100, 150], [180, 150]);
+  const sheet = { ...D.newDrawing(), strokes: [word, far] };
+  const hit = D.scribbledOut(sheet, zig(90, 190, 44, 7));
+  check('a scribble in a note takes the writing under it only; a wave, empty paper and the highlighter take nothing', hit.length === 1 && hit[0] === word && !D.scribbledOut(sheet, zig(90, 190, 44, 3)).length && !D.scribbledOut(sheet, zig(400, 500, 44, 7)).length && !D.scribbledOut(sheet, { ...zig(90, 190, 44, 7), hl: 1 }).length, JSON.stringify(hit));
   check('undo brings a drawing back to its saved state', changed && !doc.dirty && doc.data.strokes.length === 2 && doc.canRedo);
 }
 

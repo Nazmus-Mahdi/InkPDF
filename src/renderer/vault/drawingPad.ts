@@ -1,7 +1,8 @@
 // The box you write in, inside a note (see drawing.ts for the file it makes). At rest it looks like a
 // picture; a click, or a pen coming near, brings up a small row of tools and you write right there.
+import { toolSettings } from '../canvas/settings';
 import { h, icon } from '../ui/dom';
-import { type Drawing, type DrawingDoc, inkBottom, MAX_HEIGHT, MIN_HEIGHT, PAPER_COLOR, paperPath, type Paper, type Stroke, strokePath, strokesAt } from './drawing';
+import { type Drawing, type DrawingDoc, inkBottom, MAX_HEIGHT, MIN_HEIGHT, PAPER_COLOR, paperPath, type Paper, scribbledOut, type Stroke, strokePath, strokesAt } from './drawing';
 
 const COLORS: [string, string][] = [['Black', '#1f1f1f'], ['Blue', '#1c5fd4'], ['Red', '#d92d20'], ['Green', '#2b8a3e']];
 const HL_COLOR = '#ffd400';
@@ -163,7 +164,12 @@ export class DrawingPad {
     this.stroke = null;
     this.erased = null;
     this.live.setAttribute('d', '');
-    if (s) this.doc.change(d => { d.strokes.push(s); });
+    if (s) {
+      // A back-and-forth scrub over writing erases it and isn't kept; one over empty paper stays as ink.
+      const zoom = this.sheet.getBoundingClientRect().width / this.doc.data.w;
+      const out = new Set(e.type === 'pointerup' && toolSettings.pen.scribble ? scribbledOut(this.doc.data, s, zoom) : []);
+      this.doc.change(d => { if (out.size) d.strokes = d.strokes.filter(x => !out.has(x)); else d.strokes.push(s); });
+    }
     if (gone?.size) this.doc.change(d => { d.strokes = d.strokes.filter(x => !gone.has(x)); });
   }
 

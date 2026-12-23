@@ -49,16 +49,22 @@ export function isScribble(pts: P[], zoom = 1) {
   return scribbleTurns(pts, zoom) >= 4;
 }
 
-/** The objects mostly under the scribble: at least 40% of each one's box lies in the scribble's box. */
-export function underScribble(objects: FabricObject[], pts: P[]): FabricObject[] {
+export interface Box { left: number; top: number; width: number; height: number }
+
+/** Tells whether a box is mostly under the scribble: at least 40% of it lies in the scribble's box. */
+export function scribbleCovers(pts: P[]): (box: Box) => boolean {
   const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
   const s = { l: Math.min(...xs), t: Math.min(...ys), r: Math.max(...xs), b: Math.max(...ys) };
-  return objects.filter(o => {
-    if (!ERASABLE.has(o.kind ?? '') || o.locked) return false;
-    const r = o.getBoundingRect();
+  return r => {
     // Thin lines still have some area.
     const l = r.left - 1, t = r.top - 1, rr = r.left + r.width + 1, bb = r.top + r.height + 1;
     const w = Math.max(0, Math.min(rr, s.r) - Math.max(l, s.l)), h = Math.max(0, Math.min(bb, s.b) - Math.max(t, s.t));
     return w * h >= 0.4 * (rr - l) * (bb - t);
-  });
+  };
+}
+
+/** The objects mostly under the scribble. */
+export function underScribble(objects: FabricObject[], pts: P[]): FabricObject[] {
+  const covers = scribbleCovers(pts);
+  return objects.filter(o => ERASABLE.has(o.kind ?? '') && !o.locked && covers(o.getBoundingRect()));
 }
