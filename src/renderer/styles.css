@@ -1086,3 +1086,18 @@ kbd { display: inline-block; font: 11.5px var(--font); padding: 1px 6px; border:
 .nv-main.in-split .nv-doc { padding: 18px 26px 90px; }
 .nv-main.in-split .nv-title { font-size: 21px; }
 .nv-main.in-split .nv-right-btn, .nv-main.in-split .nv-crumbs .dim, .nv-main.in-split .nv-crumbs .sep { display: none; }
+
+/* Tables in notes (vault/tableEditor.ts) */
+.nv-editor .md-tableline { font-family: var(--mono); font-size: 13.5px; line-height: 1.75; white-space: pre; overflow-wrap: normal; padding: 0 !important; background: var(--accent-softer); }
+.nv-editor .md-tablehead { font-weight: 700; border-radius: 6px 6px 0 0; }
+.nv-editor .md-tablerule, .nv-editor .md-tablebar { color: var(--text-3); font-weight: 400; }
+.md-tablewidget { padding: 4px 0; cursor: text; overflow-x: auto; }
+.md-tablewidget table, .markdown table { font-size: 14.5px; line-height: 1.5; }
+.md-tablewidget table { min-width: 40%; }
+.md-tablewidget th, .markdown th { background: var(--hover); font-weight: 600; text-align: left; }
+.markdown .md-props th { background: none; }
+.md-tablewidget td:empty::after, .md-tablewidget th:empty::after { content: "\00a0"; }
+.nt-grid { display: grid; grid-template-columns: repeat(6, 22px); gap: 3px; }
+.nt-grid button { width: 22px; height: 22px; padding: 0; border: 1px solid var(--stroke-2); border-radius: 3px; background: var(--card); }
+.nt-grid button.on { border-color: var(--accent); background: var(--accent-soft); }
+.nt-label { display: grid; place-items: center; background: none !important; color: var(--text-2) !important; height: 20px !important; }

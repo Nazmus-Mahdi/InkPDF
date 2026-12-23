@@ -130,6 +130,25 @@ const load = async (...parts) => {
   check('undo brings a drawing back to its saved state', changed && !doc.dirty && doc.data.strokes.length === 2 && doc.canRedo);
 }
 
+// Easy tables (src/renderer/vault/tables.ts).
+{
+  const T = await load('vault', 'tables');
+  const src = ['Intro', '', '|Name|Depth (m)|', '|:--|--:|', '|Flume A|0.25', '| B \\| C | 12 | x |', '', 'after'];
+  const line = i => src[i];
+  const t = T.tableAt(src.length, line, 4);
+  check('a table is found around any of its lines, short rows filled up, \\| kept as text', t.first === 2 && t.last === 5 && JSON.stringify(t.rows) === JSON.stringify([['Name', 'Depth (m)', ''], ['Flume A', '0.25', ''], ['B \\| C', '12', 'x']]) && t.align.join() === 'left,right,' && T.tableAt(src.length, line, 7) === null, JSON.stringify(t));
+  const f = T.formatTable(t.rows, t.align);
+  check('its columns are lined up', JSON.stringify(f) === JSON.stringify(['| Name    | Depth (m) |     |', '| :------ | --------: | --- |', '| Flume A |      0.25 |     |', '| B \\| C  |        12 | x   |']), JSON.stringify(f));
+  check('lining up twice changes nothing', JSON.stringify(T.formatTable(T.tableAt(4, i => f[i], 0).rows, t.align)) === JSON.stringify(f));
+  const c = T.cellAt('| ab |c|', 4);
+  check('the cursor keeps its place in the cell', c.col === 0 && c.at === 2 && T.offsetIn('| ab     | c |', 0, 3) === 5 && T.cellAt('|  |c|', 2).at === 0, JSON.stringify(c));
+  check('accents and vowel signs take no width, wide letters two', T.textWidth('জলের') === 3 && T.textWidth('水位') === 4 && T.textWidth('e\u0301') === 1, String(T.textWidth('জলের')));
+  const ed = T.editTable(t, 1, 1, 'deleteCol'), up = T.editTable(t, 0, 0, 'rowAbove');
+  check('rows and columns are added and deleted; the header stays first', ed.align.join() === 'left,' && ed.rows[1].join() === 'Flume A,' && up.row === 1 && up.rows[0][0] === 'Name' && up.rows[1].join('') === '' && T.editTable({ first: 0, last: 1, rows: [['a']], align: [''] }, 0, 0, 'deleteCol') === null);
+  const doc = ['```', '| a | b |', '| - | - |', '```', '| a | b |', '| - | - |', '| 1 | 2 |', 'x', 'a | b', '---'];
+  check('tables in code and setext headings are not tables', JSON.stringify(T.findTables(doc.length, i => doc[i])) === '[[4,6]]', JSON.stringify(T.findTables(doc.length, i => doc[i])));
+}
+
 fs.rmSync(work, { recursive: true, force: true });
 const failed = results.filter(r => !r).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);

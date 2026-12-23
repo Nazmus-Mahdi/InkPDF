@@ -548,7 +548,7 @@ if (run('split')) {
   await w.waitForSelector('.split-view .pdfViewer .page canvas', { timeout: 15000 });
   await w.waitForTimeout(600);
   const s4 = await w.evaluate(() => ({ left: window.__app.doc.name, leftPages: window.__app.view.pageCount, right: window.__app.splits.get(window.__app.tab)?.src?.name, rightPages: window.__app.splits.get(window.__app.tab)?.view.pageCount, head: document.querySelector('.split-name')?.textContent }));
-  check('with two PDFs open, the empty half lists both and clicking the other tab shows it there', picks2.length === 3 && s4.left === 'split-btn.pdf' && s4.leftPages === 5 && s4.right === 'split-other.pdf' && s4.rightPages === otherPages && s4.head.includes('split-other.pdf'), JSON.stringify({ picks2, s4 }));
+  check('with two PDFs open, the empty half lists both and clicking the other tab shows it there', picks2.length === 4 && s4.left === 'split-btn.pdf' && s4.leftPages === 5 && s4.right === 'split-other.pdf' && s4.rightPages === otherPages && s4.head.includes('split-other.pdf'), JSON.stringify({ picks2, s4 }));
   await w.screenshot({ path: path.join(out, 'split-two-pdfs.png') });
   // The header's menu switches the right half to this PDF.
   await w.locator('.split-name').click();

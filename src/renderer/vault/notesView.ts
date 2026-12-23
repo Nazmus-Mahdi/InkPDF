@@ -10,6 +10,7 @@ import { confirmDialog, promptDialog, showDialog, showMenu, toast, type MenuItem
 import { createEditor } from './editor';
 import { renderNote, toggleTask } from './reading';
 import { clearFormatting, HIGHLIGHTS, insert, setHeading, setLinePrefix, SIZES, TEXT_COLORS, wrap, wrapStyle } from './format';
+import { changeTable, insertTable, inTable } from './tableEditor';
 import { DrawingDoc, fromSvg, newDrawing, toSvg } from './drawing';
 import { backlinks, fuzzyScore, makeNote, noteName, relink, resolveLink, search, tagCounts, unlinkedMentions, type NoteInfo } from './model';
 
@@ -571,6 +572,21 @@ export class NotesView {
     const color = tb('fmtColor', 'Text colour', e => swatches('Text colour', TEXT_COLORS, v => wrapStyle(ed(), 'span', 'color', v), 'Default colour')(e.currentTarget as HTMLElement), 'nf-menu');
     color.append(icon('chevronDown', 11));
     const size = menuBtn('fmtSize', 'Text size', () => SIZES.map(([label, v]) => ({ label, action: () => wrapStyle(ed(), 'span', 'font-size', v) })));
+    // In a table: rows, columns and alignment. Elsewhere: pick a size, like Word.
+    const table = tb('table', 'Table', () => (inTable(ed()) ? showMenu(table, [
+      { label: 'Row below', icon: 'plus', hint: 'Enter', action: () => changeTable(ed(), 'rowBelow') },
+      { label: 'Row above', action: () => changeTable(ed(), 'rowAbove') },
+      { label: 'Column right', icon: 'plus', action: () => changeTable(ed(), 'colRight') },
+      { label: 'Column left', action: () => changeTable(ed(), 'colLeft') },
+      { separator: true },
+      { label: 'Align left', icon: 'alignLeft', action: () => changeTable(ed(), 'left') },
+      { label: 'Align centre', icon: 'alignCenter', action: () => changeTable(ed(), 'center') },
+      { label: 'Align right', icon: 'alignRight', action: () => changeTable(ed(), 'right') },
+      { separator: true },
+      { label: 'Delete row', icon: 'trash', action: () => changeTable(ed(), 'deleteRow') },
+      { label: 'Delete column', icon: 'trash', action: () => changeTable(ed(), 'deleteCol') },
+    ]) : this.tableSize(table)), 'nf-menu');
+    table.append(icon('chevronDown', 11));
     const bar = h('div', { class: 'nv-format', role: 'toolbar', 'aria-label': 'Formatting' },
       heading,
       sep(),
@@ -586,6 +602,7 @@ export class NotesView {
       tb('fmtTasks', 'Checklist', () => setLinePrefix(ed(), 'task')),
       tb('quote', 'Quote', () => setLinePrefix(ed(), 'quote')),
       tb('fmtCode', 'Code', () => wrap(ed(), '`')),
+      table,
       sep(),
       tb('link', 'Link to a note ([[ ]])', () => this.linkSelection()),
       tb('fmtImage', 'Insert a picture', () => void this.insertPicture()),
@@ -596,6 +613,32 @@ export class NotesView {
     // Clicking a toolbar button must not take the cursor out of the note.
     bar.addEventListener('mousedown', e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); });
     return bar;
+  }
+
+  /** A grid of squares: point at the size of the new table and click. */
+  private tableSize(anchor: HTMLElement) {
+    const COLS = 6, ROWS = 6;
+    const label = h('div', { class: 'nf-none nt-label' }, 'Pick a size');
+    const squares: HTMLElement[] = [];
+    const grid = h('div', { class: 'nt-grid' });
+    const pop = h('div', { class: 'nf-pop', role: 'dialog', 'aria-label': 'New table' }, grid, label);
+    const close = () => { pop.remove(); document.removeEventListener('pointerdown', off, true); };
+    const off = (e: Event) => { if (!pop.contains(e.target as Node)) close(); };
+    for (let y = 1; y <= ROWS; y++) for (let x = 1; x <= COLS; x++) {
+      const b = h('button', { type: 'button', title: `${x} columns, ${y} rows`, onclick: () => { close(); insertTable(this.editor, x, y); } });
+      b.addEventListener('pointerenter', () => {
+        squares.forEach((s, i) => s.classList.toggle('on', i % COLS < x && Math.floor(i / COLS) < y));
+        label.textContent = `${x} × ${y}`;
+      });
+      squares.push(b);
+      grid.append(b);
+    }
+    pop.addEventListener('mousedown', e => e.preventDefault());
+    document.body.append(pop);
+    const r = anchor.getBoundingClientRect();
+    pop.style.left = Math.min(r.left, innerWidth - pop.offsetWidth - 8) + 'px';
+    pop.style.top = r.bottom + 4 + 'px';
+    setTimeout(() => document.addEventListener('pointerdown', off, true));
   }
 
   /** Link button: [[selection]], or [[ ]] with the cursor inside (the note list then opens). */

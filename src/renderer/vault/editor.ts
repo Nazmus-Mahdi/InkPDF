@@ -13,6 +13,7 @@ import type { MarkdownConfig } from '@lezer/markdown';
 import { cleanStyle } from './format';
 import type { DrawingDoc } from './drawing';
 import { DrawingPad } from './drawingPad';
+import { tables } from './tableEditor';
 
 /** YAML front matter (--- … --- at the very top) is one block, so its closing --- isn't read as a heading underline. */
 const frontMatter: MarkdownConfig = {
@@ -180,6 +181,7 @@ function livePreview(host: EditorHost, exists: () => (target: string) => boolean
     const items: { from: number; to: number; deco: Decoration }[] = [];
     const add = (from: number, to: number, deco: Decoration) => items.push({ from, to, deco });
     const codeRanges: [number, number][] = [];
+    const tableRanges: [number, number][] = [];
     const known = exists();
 
     for (const { from, to } of view.visibleRanges) {
@@ -208,6 +210,15 @@ function livePreview(host: EditorHost, exists: () => (target: string) => boolean
               const line = state.doc.line(l);
               add(line.from, line.from, Decoration.line({ class: 'md-codeblock' }));
             }
+            return false;
+          }
+          if (n === 'Table') {
+            // The table being edited: fixed-width letters, so the columns line up, with every mark
+            // showing (hiding ** or [[ ]] would push them out of line).
+            const first = state.doc.lineAt(node.from).number, last = state.doc.lineAt(node.to).number;
+            for (let l = first; l <= last && state.doc.line(l).text.includes('|'); l++) add(state.doc.line(l).from, state.doc.line(l).from, Decoration.line({ class: 'md-tableline' + (l === first ? ' md-tablehead' : l === first + 1 ? ' md-tablerule' : '') }));
+            tableRanges.push([node.from, node.to]);
+            for (const d of node.node.getChildren('TableHeader').concat(node.node.getChildren('TableRow'))) for (const b of d.getChildren('TableDelimiter')) add(b.from, b.to, Decoration.mark({ class: 'md-tablebar' }));
             return false;
           }
           if (n === 'InlineCode') codeRanges.push([node.from, node.to]);
@@ -264,7 +275,7 @@ function livePreview(host: EditorHost, exists: () => (target: string) => boolean
       });
       // Wiki links, embeds and tags: not part of CommonMark, found by pattern.
       const text = state.doc.sliceString(from, to);
-      const inCode = (p: number) => codeRanges.some(([a, b]) => p >= a && p < b);
+      const inCode = (p: number) => codeRanges.some(([a, b]) => p >= a && p < b) || tableRanges.some(([a, b]) => p >= a && p < b);
       for (const m of text.matchAll(WIKI)) {
         const a = from + m.index!, b = a + m[0].length;
         if (inCode(a)) continue;
@@ -441,6 +452,7 @@ export function extensions(host: EditorHost, exists: () => (target: string) => b
     placeholder('Start writing…'),
     autocompletion({ override: [linkCompletion(host)], icons: false }),
     livePreview(host, exists),
+    tables(host, exists),
     Prec.high(keymap.of([
       // Like Obsidian: Enter continues a list, and Enter on an empty item ends it.
       { key: 'Enter', run: insertNewlineContinueMarkupCommand({ nonTightLists: false }) },
