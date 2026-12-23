@@ -471,7 +471,7 @@ export function changeLine(doc: PDFDocument, pageIndex: number, line: number, wa
     // Spaces stay wide enough to be seen (and read) as spaces.
     let thin = Infinity, stop = -Infinity;
     outs.forEach((o, i) => { if (at[i]) thin = Math.min(thin, o.u - stop); if (o.text.trim()) stop = o.u + o.w * o.show.sx; });
-    const each = Math.max(min * l.size, Math.min(0, 0.2 * l.size - thin), Math.min(max * l.size, total / k));
+    const each = Math.max(min * l.size, Math.min(0, 0.18 * l.size - thin), Math.min(max * l.size, total / k));
     let sum = 0;
     outs.forEach((o, i) => { if (at[i]) sum += each; o.u += sum; });
   };
@@ -479,6 +479,12 @@ export function changeLine(doc: PDFDocument, pageIndex: number, line: number, wa
   if (room.justified && outs.length) spread(l.u1 - end, -0.1, 0.25);
   else if (end > room.limit) spread(room.limit - end, -0.1, 0);
   end = endOf();
+  // Still a little too long: letters may sit a hair closer (too little to notice).
+  if (end > room.limit && outs.length > 8) {
+    const each = Math.max(-0.012 * l.size, (room.limit - end) / (outs.length - 1));
+    outs.forEach((o, i) => { o.u += each * i; });
+    end = endOf();
+  }
   // Spaces after the last letter stay after it, or they would sit inside the new words.
   for (const g of l.tail) outs.push(keep(g, g.u0 + (outs.length ? end : l.u0) - l.u1, false));
   const tooLong = end > room.limit + 0.15 * l.size && end > l.u1 + 0.05 * l.size;

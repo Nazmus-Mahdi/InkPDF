@@ -463,4 +463,74 @@ await section('export', async () => {
   await r.quit();
 });
 
+// ---------------------------------------------------------------- editing the PDF's own text
+await section('edittext', async () => {
+  const file = path.join(work, 'letter.pdf'), src = path.join(root, 'tools', 'fixtures', 'edit-word.pdf');
+  fs.copyFileSync(src, file);
+  const r = await launch(path.join(work, 'et'), [file]);
+  const w = r.win;
+  await w.waitForSelector('.page[data-loaded] canvas', { timeout: 15000 });
+  const pageText = () => w.evaluate(async () => (await (await window.__app.view.doc.getPage(1)).getTextContent()).items.map(x => x.str).join('').replace(/\s+/g, ' ')).catch(() => ''); // empty while it reloads
+  const lineEl = t => w.locator(`.et-line[aria-label^="Edit: ${t}"]`);
+  const toastText = () => w.locator('#toast').textContent();
+  await w.locator('.titlebar button[title^="More options"]').click();
+  await w.locator('.menu .item', { hasText: 'Edit the PDF’s text' }).click();
+  await w.waitForSelector('.et-line', { timeout: 8000 });
+  const frames = await w.evaluate(() => {
+    const el = [...document.querySelectorAll('.et-line')].find(e => e.textContent === '' && e.getAttribute('aria-label') === 'Edit: 1,250 tk').getBoundingClientRect();
+    const span = [...document.querySelectorAll('.textLayer span')].find(s => s.textContent.startsWith('1,250')).getBoundingClientRect();
+    return { n: document.querySelectorAll('.et-line:not(.no)').length, off: Math.hypot(el.left - span.left, el.bottom - span.bottom), w: el.width / span.width };
+  });
+  check('the menu starts the mode; every line gets a frame at its place', frames.n === 15 && frames.off < 6 && Math.abs(frames.w - 1) < 0.5, JSON.stringify(frames));
+  // Scrolled a little, to see that the place is kept.
+  await w.evaluate(() => { document.querySelector('.tab-pane:not([hidden]) .doc-scroll').scrollTop = 90; });
+  await lineEl('hills to the sea').click();
+  await w.waitForSelector('.et-input');
+  const typed = await w.evaluate(() => { const i = document.querySelector('.et-input'); return { v: i.value, sel: i.selectionEnd - i.selectionStart }; });
+  await w.locator('.et-input').fill(typed.v.replace('hills', 'mountains').replace(' the flow', ' flow'));
+  await shot(w, 'edit-text');
+  await w.keyboard.press('Enter');
+  await waitFor(async () => (await pageText()).includes('mountains'));
+  await w.waitForSelector('.et-line[aria-label^="Edit: mountains"]', { timeout: 6000 });
+  const kept = await w.evaluate(() => ({ top: document.querySelector('.tab-pane:not([hidden]) .doc-scroll').scrollTop, still: document.querySelectorAll('.page-still').length }));
+  check('Enter puts the new words in the page, and the view stays where it was', typed.v.startsWith('hills to the sea') && typed.sel === typed.v.length && Math.abs(kept.top - 90) < 2 && (await pageText()).includes('mountains to the sea. In the dry season flow is small'), JSON.stringify([typed.sel, kept]));
+  check('the file on disk is untouched before Save', fs.readFileSync(file).equals(fs.readFileSync(src)));
+  // Clicking the next line keeps the one being typed.
+  await lineEl('Rahim').click();
+  await w.locator('.et-input').fill('Karim');
+  await lineEl('1,250 tk').click();
+  await w.waitForFunction(() => document.querySelector('.et-input')?.value === '1,250 tk', null, { timeout: 6000 }).catch(() => {});
+  const next = await w.evaluate(() => document.querySelector('.et-input')?.value);
+  await w.keyboard.press('Escape');
+  check('clicking another line keeps the first one and opens the next; Esc changes nothing', next === '1,250 tk' && (await pageText()).includes('Karim') && (await pageText()).includes('1,250 tk') && !(await w.locator('.et-input').count()), String(next));
+  await w.locator(".et-line.no").first().click({ timeout: 4000 });
+  check('a Bangla line says why it can’t be edited', /can’t be edited/.test(await toastText()) && !(await w.locator('.et-input').count()), await toastText());
+  // Zooming while typing keeps the words.
+  await lineEl('Amount').click();
+  await w.locator('.et-input').fill('Amounts');
+  await w.keyboard.press('Control+=');
+  await w.waitForTimeout(900);
+  const zoomed = await w.evaluate(() => document.querySelector('.et-input')?.value);
+  await w.keyboard.press('Control+z');
+  await w.keyboard.press('Escape');
+  await w.keyboard.press('Control+z');
+  await waitFor(async () => (await pageText()).includes('Rahim'));
+  check('zooming keeps what is being typed; Ctrl+Z takes back the last change only', zoomed === 'Amounts' && (await pageText()).includes('Rahim') && (await pageText()).includes('mountains'), String(zoomed));
+  // Save while still typing.
+  await w.waitForSelector('.et-line[aria-label="Edit: 12 March"]', { timeout: 6000 });
+  await lineEl('12 March').click();
+  await w.locator('.et-input').fill('13 March');
+  await w.keyboard.press('Control+s');
+  await waitFor(() => !fs.readFileSync(file).equals(fs.readFileSync(src)), 8000);
+  await w.waitForTimeout(400);
+  const { getDocument } = await import('../node_modules/pdfjs-dist/legacy/build/pdf.mjs');
+  const saved = (await (await (await getDocument({ data: new Uint8Array(fs.readFileSync(file)), verbosity: 0 }).promise).getPage(1)).getTextContent()).items.map(x => x.str).join('').replace(/\s+/g, ' ');
+  check('Ctrl+S keeps the line being typed and writes everything to the file', saved.includes('13 March') && saved.includes('mountains to the sea') && saved.includes('Rahim') && !saved.includes('12 March'), saved.slice(0, 300));
+  await w.keyboard.press('Escape');
+  await w.waitForTimeout(200);
+  check('Esc ends the mode and the page works as before', !(await w.locator('.et-line').count()) && !(await w.locator('.et-bar').isVisible()));
+  check('no errors editing text', r.errors.length === 0, r.errors.slice(0, 3).join(' | '));
+  await r.quit();
+});
+
 s.finish();

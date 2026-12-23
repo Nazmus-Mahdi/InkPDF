@@ -12,7 +12,17 @@
 
 <p align="center"><img src="docs/images/hero.png" alt="A paper open in Ink PDF with highlights and handwritten notes" width="860"></p>
 
-## New in 1.2: notes, like Obsidian
+## New in 1.3
+
+| | |
+|:---:|:---:|
+| <img src="docs/images/edit-text.png" alt="A line of a PDF being changed in place" width="420"><br>**Edit the PDF's own text:** click a line and type | <img src="docs/images/note-handwriting.png" alt="A handwritten formula inside a typed note" width="420"><br>**Handwriting inside a note** |
+| <img src="docs/images/note-beside-pdf.png" alt="A paper on the left and a note on the right" width="420"><br>**A note beside the PDF** | <img src="docs/images/note-table.png" alt="A table in a note with the row and column menu" width="420"><br>**Easy tables** |
+| <img src="docs/images/note-icons.png" alt="Folders with coloured icons and the icon picker" width="420"><br>**Icons and colours for folders** | <img src="docs/images/note-pdf.png" alt="A note exported as a PDF" width="420"><br>**Export a note as PDF** |
+
+Also: a word count for notes, and merging or splitting notes.
+
+## Notes, like Obsidian
 
 Start Ink PDF and pick **Open notes** or **Create notes**. Your notes are plain Markdown files in a folder, so Obsidian opens the same folder too.
 
@@ -26,7 +36,7 @@ A formatting toolbar (headings, bold, highlighter, colours, text size, lists, pi
 
 A **Chrome button** saves web pages into your notes: [how to add it](clipper/README.md).
 
-## New in 1.1
+## Find, listen and select
 
 | | |
 |:---:|:---:|
@@ -46,7 +56,7 @@ Plus: shapes, text boxes, comments, ruler, zoom box for small writing, laser poi
 
 ## Install
 
-1. Download `Ink-PDF-Setup-1.2.0.exe` from [Releases](../../releases/latest) and run it.
+1. Download `Ink-PDF-Setup-1.3.0.exe` from [Releases](../../releases/latest) and run it.
 2. If Windows SmartScreen warns, click **More info → Run anyway** (the installer isn't signed).
 
 ## Build from source

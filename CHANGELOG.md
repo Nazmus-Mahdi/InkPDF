@@ -1,6 +1,20 @@
 # Changelog
 
+## 1.3.0
+
+New:
+- **Edit the PDF's own text.** More → Edit the PDF's text (Ctrl+Shift+E): click a line, type, press Enter. The PDF's own letters are used again, the rest of the page stays exactly as it was, and nothing is written before you save. Scans, Bangla, Arabic and other joined scripts can't be edited; Ink PDF says so.
+- **Handwriting inside a note.** A drawing box in the note for pen or mouse: colours, widths, highlighter, eraser, paper. Saved as an `.svg` picture next to the note, so Obsidian shows it.
+- **A note beside the PDF.** Split view can show a note in the other half, to write while you read.
+- **Easy tables.** Pick a size, Tab and Enter move between cells, columns line up while you type; add, delete and align rows and columns from the toolbar.
+- **Word count** in the corner of a note, also for the selected text.
+- **Merge and split notes.** Links to moved notes are updated.
+- **Export a note as PDF** (A4, real text, pictures, headings as contents).
+- **Icons and colours** for folders and notes in the list (they show in Ink PDF only).
+
 ## 1.2.0
+
+(Never published on its own: these changes go out in 1.3.0.)
 
 New:
 - **Notes, like Obsidian.** Open or create a notes folder from the start screen (or the Notes button). Notes are plain Markdown files, so Obsidian can open the same folder. File tree with folders, live preview editing, [[links]] with suggestions, linked mentions, tags, search across notes, quick switcher (Ctrl+O), reading view, checklists, pasted pictures, today's note, and links that open a PDF at a page. Renaming a note updates links to it. Notes save only when you press Ctrl+S or the Save button; leaving a note with changes asks first.
@@ -15,7 +29,7 @@ Fixed:
 
 ## 1.1.0
 
-(Never published on its own: these changes went out in 1.2.0.)
+(Never published on its own: these changes go out in 1.3.0.)
 
 New:
 - **Reference preview on hover.** Point at a citation, figure or equation link to see where it goes, without leaving your page. View → Preview links on hover turns it off.
